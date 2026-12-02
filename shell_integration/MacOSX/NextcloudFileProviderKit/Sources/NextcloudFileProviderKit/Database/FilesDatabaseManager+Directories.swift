@@ -206,6 +206,7 @@ public extension FilesDatabaseManager {
 
         // TODO: Parent is deleted even when a child upload is pending. The child will
         // orphan after upload. Follow-up: defer parent deletion or re-parent after upload.
+        var childrenToDelete: [RealmItemMetadata] = []
         for result in results {
             if result.status >= Status.inUpload.rawValue {
                 // Preserve the child metadata and its resumable chunks. Item deletion applies
@@ -217,13 +218,23 @@ public extension FilesDatabaseManager {
                 logger.info("Skipping deletion of local-origin lock file during directory delete.", [.item: result.ocId, .name: result.fileName])
                 continue
             }
-            let inactiveItemMetadata = SendableItemMetadata(value: result)
-            do {
-                try database.write { result.deleted = true }
-                deletedMetadatas.append(inactiveItemMetadata)
-            } catch {
-                logger.error("Failure to delete directory metadata child in recursive delete", [.error: error, .eTag: directoryEtag, .item: directoryOcId, .url: directoryUrlPath])
+            childrenToDelete.append(result)
+        }
+
+        // One transaction for all children: each commit costs time in proportion to the size of the database, so a
+        // commit per child keeps the write lock busy for minutes when a large folder is deleted.
+        do {
+            var inactiveItemMetadatas: [SendableItemMetadata] = []
+            try database.write {
+                // A child removed from the database meanwhile can no longer be written to.
+                for child in childrenToDelete where !child.isInvalidated {
+                    inactiveItemMetadatas.append(SendableItemMetadata(value: child))
+                    child.deleted = true
+                }
             }
+            deletedMetadatas.append(contentsOf: inactiveItemMetadatas)
+        } catch {
+            logger.error("Failure to delete directory metadata children in recursive delete", [.error: error, .eTag: directoryEtag, .item: directoryOcId, .url: directoryUrlPath])
         }
 
         logger.debug("Completed deletions in directory recursive delete.", [.eTag: directoryEtag, .item: directoryOcId, .url: directoryUrlPath])

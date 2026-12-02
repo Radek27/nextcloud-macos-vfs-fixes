@@ -39,6 +39,45 @@ final class MoveSafeDeletionTests: NextcloudFileProviderKitTestCase {
         super.tearDown()
     }
 
+    func testDeleteDirectoryWithManyChildrenInLargeDatabase() throws {
+        let dir = RealmItemMetadata()
+        dir.ocId = "many-dir"
+        dir.account = "TestAccount"
+        dir.updateLocation(serverUrl: "https://cloud.example.com/files", fileName: "many")
+        dir.directory = true
+
+        let realm = Self.dbManager.ncDatabase()
+        try realm.write {
+            realm.add(dir)
+
+            for index in 0 ..< 3000 {
+                let child = RealmItemMetadata()
+                child.ocId = "many-child-\(index)"
+                child.account = "TestAccount"
+                child.updateLocation(serverUrl: "https://cloud.example.com/files/many", fileName: "file-\(index).jpg")
+                realm.add(child)
+            }
+
+            for index in 0 ..< 20000 {
+                let other = RealmItemMetadata()
+                other.ocId = "other-\(index)"
+                other.account = "TestAccount"
+                other.updateLocation(serverUrl: "https://cloud.example.com/files/other", fileName: "file-\(index).jpg")
+                realm.add(other)
+            }
+        }
+
+        let start = ContinuousClock.now
+        let deleted = Self.dbManager.deleteDirectoryAndSubdirectoriesMetadata(ocId: "many-dir")
+        let elapsed = ContinuousClock.now - start
+
+        XCTAssertEqual(deleted?.count, 3001)
+        XCTAssertEqual(realm.objects(RealmItemMetadata.self).where { $0.ocId.starts(with: "many-child-") && $0.deleted }.count, 3000)
+        XCTAssertEqual(realm.objects(RealmItemMetadata.self).where { $0.ocId.starts(with: "other-") && $0.deleted }.count, 0)
+        // A commit per child kept the write lock busy for minutes in a real account.
+        XCTAssertLessThan(elapsed, .seconds(1))
+    }
+
     func testDeleteDirectorySkipsChildrenWithPendingUpload() throws {
         let dir = RealmItemMetadata()
         dir.ocId = "upload-dir"
