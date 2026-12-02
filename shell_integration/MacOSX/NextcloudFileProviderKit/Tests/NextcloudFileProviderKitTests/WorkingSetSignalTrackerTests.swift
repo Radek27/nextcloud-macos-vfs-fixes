@@ -110,4 +110,14 @@ struct WorkingSetSignalTrackerTests {
         #expect(tracker.scanStarted() == .folders(["a"]))
     }
 
+    @Test("Every marked scan is counted, so a scan the system started by itself can be told apart")
+    func scanCount() {
+        let tracker = WorkingSetSignalTracker()
+        let before = tracker.scanCount
+        tracker.scanStarted()
+        _ = tracker.scanFinished()
+        #expect(tracker.scanCount == before + 1)
+        tracker.scanStarted()
+        #expect(tracker.scanCount == before + 2)
+    }
 }

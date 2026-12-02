@@ -30,6 +30,16 @@ final class WorkingSetSignalTracker: @unchecked Sendable {
     private var signalCountAtScanStart: Int?
     private var everythingRequested = false
     private var requestedFolders = Set<String>()
+    private var scansStarted = 0
+
+    ///
+    /// How many scans have been marked by ``scanStarted()``, to tell whether the system started another scan by itself.
+    ///
+    var scanCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return scansStarted
+    }
 
     ///
     /// Whether a scan has been marked by ``scanStarted()`` and its changes are not delivered yet.
@@ -74,6 +84,7 @@ final class WorkingSetSignalTracker: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         signalCountAtScanStart = signalCount
+        scansStarted += 1
 
         let scope: ScanScope = everythingRequested || requestedFolders.isEmpty ? .everything : .folders(requestedFolders)
         everythingRequested = false
