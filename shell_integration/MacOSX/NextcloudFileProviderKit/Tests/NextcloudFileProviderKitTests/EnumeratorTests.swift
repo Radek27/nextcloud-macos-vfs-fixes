@@ -2298,6 +2298,73 @@ final class EnumeratorTests: NextcloudFileProviderKitTestCase {
         )
     }
 
+    func testPendingWorkingSetChangesLeaveOutTrashedItems() throws {
+        // Trashing moves `serverUrl` into the trashbin without setting `deleted`. Such a row has no parent the
+        // working set can resolve, so reporting it would fail the whole change batch.
+        let db = Self.dbManager.ncDatabase()
+        debugPrint(db)
+
+        let since = Date().addingTimeInterval(-300)
+
+        var trashedFolder = SendableItemMetadata(ocId: "trashed-folder-id", fileName: "trashed-folder", account: Self.account)
+        trashedFolder.directory = true
+        trashedFolder.visitedDirectory = true
+        trashedFolder.serverUrl = Self.account.trashUrl
+        trashedFolder.syncTime = Date()
+        Self.dbManager.addItemMetadata(trashedFolder)
+
+        var visibleFolder = SendableItemMetadata(ocId: "visible-folder-id", fileName: "visible-folder", account: Self.account)
+        visibleFolder.directory = true
+        visibleFolder.visitedDirectory = true
+        visibleFolder.serverUrl = Self.account.davFilesUrl
+        visibleFolder.syncTime = Date()
+        Self.dbManager.addItemMetadata(visibleFolder)
+
+        let changes = Self.dbManager.pendingWorkingSetChanges(since: since)
+        let updatedIds = Set(changes.updated.map(\.ocId))
+
+        XCTAssertTrue(updatedIds.contains(visibleFolder.ocId))
+        XCTAssertFalse(updatedIds.contains(trashedFolder.ocId), "A trashed row must not be reported as a working-set update.")
+    }
+
+    func testWorkingSetChangeWithUnrecoverableParentDoesNotHoldBackOtherChanges() async throws {
+        // The system retries a failed batch with the same items. One item whose parent can be neither found
+        // locally nor read from the server must be left out instead of failing the batch again and again.
+        let db = Self.dbManager.ncDatabase()
+        debugPrint(db)
+
+        let anchor = Enumerator.syncAnchor(at: Date().addingTimeInterval(-300))
+        let expectedOcIds = seedMaterialisedWorkingSetFiles(count: 3, syncTime: Date())
+
+        // itemA is known locally, its parent folder is not, and reading that folder fails.
+        var itemAMetadata = remoteItemA.toItemMetadata(account: Self.account)
+        itemAMetadata.etag = "OLD"
+        itemAMetadata.downloaded = true
+        itemAMetadata.syncTime = Date()
+        Self.dbManager.addItemMetadata(itemAMetadata)
+        XCTAssertNil(Self.dbManager.itemMetadata(ocId: remoteFolder.identifier))
+
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
+        remoteInterface.enumerateErrorBySuffix = ["/folder": NKError(statusCode: 404, fallbackDescription: "Not found")]
+
+        let enumerator = try Enumerator(
+            enumeratedItemIdentifier: .workingSet,
+            account: Self.account,
+            remoteInterface: remoteInterface,
+            dbManager: Self.dbManager,
+            log: FileProviderLogMock()
+        )
+        let observer = MockChangeObserver(enumerator: enumerator)
+
+        try await observer.enumerateChanges(from: anchor)
+
+        XCTAssertNil(observer.error, "One unrecoverable item must not fail the batch.")
+        let reportedOcIds = Set(observer.changedItems.map(\.itemIdentifier.rawValue))
+        XCTAssertTrue(expectedOcIds.isSubset(of: reportedOcIds), "The other changes must still be delivered.")
+        XCTAssertFalse(reportedOcIds.contains(remoteItemA.identifier))
+        XCTAssertEqual(observer.finishes.last?.moreComing, false)
+    }
+
     func testWorkingSetChangesReportSingleBatchWhenUnderCap() async throws {
         // With no system suggestion the default batch size applies, so a small change set is delivered in
         // exactly one batch — preserving the pre-existing single-batch behaviour and the final anchor.
