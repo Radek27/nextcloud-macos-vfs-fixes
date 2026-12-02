@@ -31,10 +31,11 @@ private final class ExclusionMarkerRecorder: @unchecked Sendable {
 }
 
 final class ItemModifyTests: NextcloudFileProviderKitTestCase {
+    @discardableResult
     private func assertFailedContentModificationRemainsUnuploaded(
         errorCode: Int,
         chunkSize: Int?
-    ) async throws {
+    ) async throws -> Error? {
         let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
         let uploadError = NKError(errorCode: errorCode, errorDescription: "Upload did not complete")
         remoteInterface.uploadError = uploadError
@@ -85,6 +86,7 @@ final class ItemModifyTests: NextcloudFileProviderKitTestCase {
         XCTAssertEqual(storedMetadata.sessionError, uploadError.errorDescription)
         XCTAssertEqual(storedMetadata.etag, itemMetadata.etag)
         XCTAssertEqual(remoteItem.data, originalRemoteData)
+        return error
     }
 
     static let account = Account(
@@ -175,6 +177,15 @@ final class ItemModifyTests: NextcloudFileProviderKitTestCase {
     func testFailedContentModificationRemainsUnuploaded() async throws {
         try await assertFailedContentModificationRemainsUnuploaded(errorCode: 500, chunkSize: nil)
         try await assertFailedContentModificationRemainsUnuploaded(errorCode: 500, chunkSize: 2)
+    }
+
+    func testLockedContentModificationIsRetriedLater() async throws {
+        for chunkSize in [nil, 2] {
+            let error = try await assertFailedContentModificationRemainsUnuploaded(errorCode: 423, chunkSize: chunkSize)
+            let nsError = try XCTUnwrap(error as NSError?)
+            XCTAssertEqual(nsError.domain, NSCocoaErrorDomain)
+            XCTAssertEqual(nsError.code, NSFileWriteUnknownError)
+        }
     }
 
     func testCancelledContentModificationRemainsUnuploaded() async throws {
@@ -769,7 +780,10 @@ final class ItemModifyTests: NextcloudFileProviderKitTestCase {
         )
 
         XCTAssertNil(modifiedItem)
-        XCTAssertEqual((error as? NSFileProviderError)?.code, .cannotSynchronize)
+        // A lock ends by itself, so the error must let the system retry the upload later.
+        let nsError = try XCTUnwrap(error as NSError?)
+        XCTAssertEqual(nsError.domain, NSCocoaErrorDomain)
+        XCTAssertEqual(nsError.code, NSFileWriteUnknownError)
         let updatedMetadata = Self.dbManager.itemMetadata(ocId: itemMetadata.ocId)
         XCTAssertNil(updatedMetadata?.lockToken, "Stale lock token must be cleared on 423.")
     }
@@ -996,14 +1010,16 @@ final class ItemModifyTests: NextcloudFileProviderKitTestCase {
         }
     }
 
-    func testMoveReportsCannotSynchronizeWhenLocked() async throws {
-        try await assertMove(statusCode: 423, expected: .failure(.cannotSynchronize))
+    func testMoveIsRetriedLaterWhenLocked() async throws {
+        try await assertMove(statusCode: 423, expected: .transient)
     }
 
     private enum ExpectedMoveOutcome: Equatable {
         case success
         case failure(NSFileProviderError.Code)
         case cancelled
+        /// A temporary condition such as a lock: an error the system retries later.
+        case transient
     }
 
     private enum MoveLookupResponse: Sendable {
@@ -1236,6 +1252,11 @@ final class ItemModifyTests: NextcloudFileProviderKitTestCase {
             case .cancelled:
                 XCTAssertNil(moved)
                 XCTAssertEqual((error as? CocoaError)?.code, .userCancelled)
+            case .transient:
+                XCTAssertNil(moved)
+                let nsError = try XCTUnwrap(error as NSError?)
+                XCTAssertEqual(nsError.domain, NSCocoaErrorDomain)
+                XCTAssertEqual(nsError.code, NSFileWriteUnknownError)
         }
     }
 
