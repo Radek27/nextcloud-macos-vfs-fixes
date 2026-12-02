@@ -82,7 +82,7 @@ extension Enumerator {
             )
 
             if !moreComing, dbManager.workingSetSignals.scanFinished() {
-                signalWorkingSetAgain()
+                signalWorkingSetAgain(unlessScanStartedSince: dbManager.workingSetSignals.scanCount)
             }
         }
     }
@@ -95,18 +95,26 @@ extension Enumerator {
 
     ///
     /// Signal the working set once more because a change notification arrived during the scan whose changes were
-    /// just delivered. The system drops a signal for an enumeration already in progress, so without this the
-    /// announced change would stay invisible until an unrelated notification arrives.
+    /// just delivered. The system may drop a signal for an enumeration already in progress, and then the announced
+    /// change would stay invisible until an unrelated notification arrives.
     ///
-    func signalWorkingSetAgain() {
+    /// - Parameter scanCount: The ``WorkingSetSignalTracker/scanCount`` when the scan ended. The system often answers the
+    ///   notification itself with another scan right away, and signalling then would only cause one more scan.
+    ///
+    func signalWorkingSetAgain(unlessScanStartedSince scanCount: Int) {
         logger.info("A change notification arrived during the working-set scan; signalling the working set again.", [.account: account])
 
         guard let domain else {
             return
         }
 
-        Task { [logger] in
+        Task { [logger, dbManager] in
             try? await Task.sleep(for: Self.workingSetResignalDelay)
+
+            guard dbManager.workingSetSignals.scanCount == scanCount else {
+                logger.info("The system already started another working-set scan; not signalling again.")
+                return
+            }
 
             guard let manager = NSFileProviderManager(for: domain) else {
                 logger.error("Could not get the file provider manager to signal the working set again.")
