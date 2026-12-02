@@ -523,6 +523,22 @@ struct WorkingSetScanTests {
         #expect(pass.anchor?.rawValue == anchor.rawValue, "Nothing could be checked, so nothing is claimed as synchronised.")
     }
 
+    @Test func aSubtreeCarriesBackOnlyTheDirectoriesItListed() {
+        var parent = WorkingSetScanState(scannedRemoteStates: [:], deadline: ContinuousClock.now)
+        _ = parent.markListed("a")
+        _ = parent.markListed("b")
+
+        var subtree = parent.forSubtree()
+        let listedAgain = subtree.markListed("a")
+        let listedNew = subtree.markListed("x")
+        #expect(!listedAgain, "Listed before the subtree began.")
+        #expect(listedNew)
+        #expect(subtree.listedOcIds == ["x"])
+
+        parent.merge(subtree)
+        #expect(parent.listedOcIds == ["a", "b", "x"])
+    }
+
     // MARK: - Policies
 
     @Test(arguments: ["external", "external-session"])

@@ -29,8 +29,11 @@ struct WorkingSetScanState {
     /// The directories whose listings tombstoned something, and their ancestors. A pass which stopped early cannot tell a deletion from a move into a part it did not reach, so it revives the tombstones and forgets these, and the next pass decides.
     var tombstoningChains: Set<String> = []
 
-    /// Directories listed in this pass, so a directory reached twice is listed once.
-    var listedOcIds: Set<String> = []
+    /// Directories listed before this subtree began, shared with its siblings and never changed.
+    private(set) var listedBefore: Set<String> = []
+
+    /// Directories listed by this state's own walk, so a directory reached twice is listed once.
+    private(set) var listedOcIds: Set<String> = []
 
     /// Rows the listings reported as created or updated, in listing order.
     var createdAndUpdated: [SendableItemMetadata] = []
@@ -64,9 +67,14 @@ struct WorkingSetScanState {
     ///
     func forSubtree() -> WorkingSetScanState {
         var subtree = WorkingSetScanState(scannedRemoteStates: scannedRemoteStates, deadline: deadline)
-        subtree.listedOcIds = listedOcIds
+        subtree.listedBefore = listedBefore.union(listedOcIds)
         subtree.listFirst = listFirst
         return subtree
+    }
+
+    /// Record that `ocId` is listed in this pass. Returns whether it was not listed yet.
+    mutating func markListed(_ ocId: String) -> Bool {
+        !listedBefore.contains(ocId) && listedOcIds.insert(ocId).inserted
     }
 
     /// Take over what the subtree below one child accumulated.

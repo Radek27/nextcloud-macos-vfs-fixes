@@ -360,7 +360,7 @@ extension Enumerator {
         let children = listedRows.dropFirst()
 
         for child in children.filter({ state.listFirst.contains($0.ocId) }) + children.filter({ !state.listFirst.contains($0.ocId) }) where child.directory {
-            guard !isLockFileName(child.fileName), state.listedOcIds.insert(child.ocId).inserted else {
+            guard !isLockFileName(child.fileName), state.markListed(child.ocId) else {
                 continue
             }
 
