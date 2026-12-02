@@ -221,6 +221,27 @@ final class FilesDatabaseManagerTests: NextcloudFileProviderKitTestCase {
 
         XCTAssertTrue(Self.dbManager.containsAnyItemMetadata(fileIds: ["11915767", "13347012"]))
         XCTAssertFalse(Self.dbManager.containsAnyItemMetadata(fileIds: ["13347012"]))
+        XCTAssertFalse(Self.dbManager.containsAnyItemMetadata(fileIds: []))
+    }
+
+    func testContainsAnyItemMetadataFileIdsAmongManyItems() throws {
+        let realm = Self.dbManager.ncDatabase()
+        try realm.write {
+            for index in 0 ..< 20000 {
+                let metadata = RealmItemMetadata()
+                metadata.ocId = "many-\(index)"
+                metadata.fileId = String(index)
+                realm.add(metadata)
+            }
+        }
+
+        let start = ContinuousClock.now
+        XCTAssertTrue(Self.dbManager.containsAnyItemMetadata(fileIds: ["19999", "absent"]))
+        XCTAssertFalse(Self.dbManager.containsAnyItemMetadata(fileIds: ["absent", "also-absent"]))
+        let elapsed = ContinuousClock.now - start
+
+        // The client waits only one second for the answer to a push.
+        XCTAssertLessThan(elapsed, .milliseconds(500))
     }
 
     /// `ancestorContainerIdentifiers` returns every directory on a file's path to
