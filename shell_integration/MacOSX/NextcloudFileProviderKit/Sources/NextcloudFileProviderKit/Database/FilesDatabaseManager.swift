@@ -137,6 +137,27 @@ public final class FilesDatabaseManager: Sendable {
         return realm
     }
 
+    ///
+    /// Concurrent queue for synchronous database calls made from an `async` context. Realm serialises writes itself,
+    /// and every call opens a refreshed instance for its own thread.
+    ///
+    private static let blockingCallQueue = DispatchQueue(
+        label: "com.nextcloud.desktopclient.fileprovider.database", qos: .userInitiated, attributes: .concurrent
+    )
+
+    ///
+    /// Run `work` on a queue of its own, suspending the caller rather than blocking a thread of the cooperative pool
+    /// while Realm waits for the write lock.
+    ///
+    /// `work` calls the synchronous methods of this type, each of which opens the database on its own.
+    ///
+    public func perform<T: Sendable>(
+        _ work: @escaping @Sendable (FilesDatabaseManager) -> T
+    ) async -> T {
+        await withCheckedContinuation { continuation in
+            Self.blockingCallQueue.async { continuation.resume(returning: work(self)) }
+        }
+    }
 
     public func anyItemMetadatasForAccount(_ account: String) -> Bool {
         !itemMetadatas.where { $0.account == account }.isEmpty
