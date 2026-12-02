@@ -46,6 +46,9 @@ public final class FilesDatabaseManager: Sendable {
     /// Downloads of this domain which the system has not yet reported as materialized, kept here because one process can host several domains and each has its own manager.
     let pendingMaterializations = PendingMaterializationRegistry()
 
+    /// Change notifications of this domain that arrived while its working set was being scanned.
+    let workingSetSignals = WorkingSetSignalTracker()
+
     ///
     /// Convenience initializer which defines a default configuration for Realm.
     ///
