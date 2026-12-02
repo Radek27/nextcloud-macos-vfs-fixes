@@ -974,7 +974,9 @@ public final class FilesDatabaseManager: Sendable {
     public func pendingWorkingSetChanges(since date: Date) -> (updated: [SendableItemMetadata], deleted: [SendableItemMetadata]) {
         logger.debug("Gathering pending working set changes...")
         let pendingChanges = managedMaterialisedItemMetadatas().where { $0.syncTime > date }
-        var updatedItems = pendingChanges.where { !$0.deleted }.toUnmanagedResults()
+        // Trashed rows are left out, as in the working-set scan: their parent lives in the trashbin, which the
+        // working set cannot represent, so reporting them fails the whole change batch.
+        var updatedItems = pendingChanges.where { !$0.deleted }.toUnmanagedResults().filter { !$0.isTrashed }
         var deletedItems = pendingChanges.where { $0.deleted }.toUnmanagedResults()
 
         for item in updatedItems {
