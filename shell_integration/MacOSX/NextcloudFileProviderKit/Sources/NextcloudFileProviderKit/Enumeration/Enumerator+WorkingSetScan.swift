@@ -175,6 +175,34 @@ extension Enumerator {
         // activated domain triggers a full recursive PROPFIND of every changed branch down to its
         // leaves (every never-enumerated descendant looks "new"), hammering the server. Unchanged
         // subtrees are likewise never enqueued, so the "skip unchanged directories" optimisation holds.
+        // Lookups prepared once per scan. Searching every materialised item for each listed subfolder made the scan
+        // of a large account bound by that search instead of by the server.
+        let materialisedItemsByOcId = Dictionary(materialisedItems.map { ($0.ocId, $0) }, uniquingKeysWith: { first, _ in first })
+        var materialisedOcIdsByPath = [String: Set<String>]()
+        var materialisedOcIdsBelowPath = [String: Set<String>]()
+
+        for item in materialisedItems {
+            let path = item.remotePath().precomposedStringWithCanonicalMapping
+            materialisedOcIdsByPath[path, default: []].insert(item.ocId)
+
+            var end = path.endIndex
+            while let slash = path[..<end].lastIndex(of: "/") {
+                materialisedOcIdsBelowPath[String(path[..<slash]), default: []].insert(item.ocId)
+                end = slash
+            }
+        }
+
+        /// Whether a materialised item other than `ocId` is below `path`, or at it when `includingPath` is set.
+        func hasOtherMaterialisedItem(below path: String, excluding ocId: String, includingPath: Bool) -> Bool {
+            let path = path.precomposedStringWithCanonicalMapping
+
+            if includingPath, materialisedOcIdsByPath[path]?.contains(where: { $0 != ocId }) == true {
+                return true
+            }
+
+            return materialisedOcIdsBelowPath[path]?.contains(where: { $0 != ocId }) == true
+        }
+
         var itemsToScan = materialisedItems
 
         // Change notifications which named their folders only require those folders to be read. Changes elsewhere
@@ -282,11 +310,9 @@ extension Enumerator {
                                 // via `accumulatedUpdates` / `accumulatedCreations`.
                                 if changedChildOcIds.contains(childDirectory.ocId) {
                                     let childPath = childDirectory.remotePath()
-                                    let childHasMaterialisedDescendant = materialisedItems.contains {
-                                        $0.ocId != childDirectory.ocId
-                                            && ($0.hasSameRemotePath(as: childPath)
-                                                || $0.isDescendant(of: childPath))
-                                    }
+                                    let childHasMaterialisedDescendant = hasOtherMaterialisedItem(
+                                        below: childPath, excluding: childDirectory.ocId, includingPath: true
+                                    )
                                     if childHasMaterialisedDescendant,
                                        enqueuedDirectoryIds.insert(childDirectory.ocId).inserted
                                     {
@@ -297,16 +323,15 @@ extension Enumerator {
 
                                 // Only skip unchanged child directories with no materialised descendants.
                                 // Lock changes don't propagate etags, so dirs with visible children must be enumerated.
-                                guard let localItem = materialisedItems.first(
-                                    where: { $0.ocId == childDirectory.ocId }
-                                ), localItem.isInSameDatabaseStoreableRemoteState(childDirectory) else {
+                                guard let localItem = materialisedItemsByOcId[childDirectory.ocId],
+                                      localItem.isInSameDatabaseStoreableRemoteState(childDirectory)
+                                else {
                                     continue
                                 }
 
-                                let hasMaterialisedDescendants = materialisedItems.contains {
-                                    $0.ocId != localItem.ocId
-                                        && $0.isDescendant(of: localItem.remotePath())
-                                }
+                                let hasMaterialisedDescendants = hasOtherMaterialisedItem(
+                                    below: localItem.remotePath(), excluding: localItem.ocId, includingPath: false
+                                )
 
                                 if !hasMaterialisedDescendants {
                                     childrenCoveredByThisRead.insert(childDirectory.ocId)

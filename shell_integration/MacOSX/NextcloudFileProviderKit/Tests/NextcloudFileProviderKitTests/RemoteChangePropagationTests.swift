@@ -1059,4 +1059,35 @@ final class RemoteChangePropagationTests: NextcloudFileProviderKitTestCase {
         XCTAssertEqual(Self.dbManager.itemMetadata(ocId: file.identifier)?.deleted, false)
         XCTAssertEqual(Self.dbManager.itemMetadata(ocId: file.identifier)?.serverUrl, Self.account.davFilesUrl + "/A")
     }
+
+    ///
+    /// Benchmark: a listing with many visited subfolders in an account with many downloaded files. Checking each
+    /// subfolder for materialised descendants must not search every materialised item, or a scan of a large
+    /// account is bound by that search instead of by the server.
+    ///
+    func testScanOfManyVisitedSubfoldersIsNotBoundByTheMaterialisedItemSearch() async throws {
+        let db = Self.dbManager.ncDatabase(); debugPrint(db)
+
+        let big = makeFolder(name: "big", parent: rootItem, etag: "big-v1")
+        seed(big, visitedDirectory: true)
+        for index in 0 ..< 1000 {
+            let subfolder = makeFolder(name: "sub\(index)", parent: big, etag: "sub\(index)-v1")
+            seed(subfolder, visitedDirectory: true)
+        }
+
+        let other = makeFolder(name: "other", parent: rootItem, etag: "other-v1")
+        seed(other, visitedDirectory: true)
+        for index in 0 ..< 6000 {
+            seed(makeFile(name: "file\(index).jpg", parent: other, etag: "file\(index)-v1"), downloaded: true)
+        }
+
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
+        let start = ContinuousClock.now
+        let observer = try await runWorkingSetChanges(remoteInterface)
+        let elapsed = ContinuousClock.now - start
+
+        XCTAssertNil(observer.error)
+        // Searching every materialised item per subfolder took 12.6 s here; the lookups take about 1 s.
+        XCTAssertLessThan(elapsed, .seconds(5))
+    }
 }
