@@ -159,7 +159,13 @@ public final class FilesDatabaseManager: Sendable {
 
     /// Return whether metadata exists for any numeric WebDAV file ID received from notify-push.
     public func containsAnyItemMetadata(fileIds: Set<String>) -> Bool {
-        itemMetadatas.contains { fileIds.contains($0.fileId) }
+        guard !fileIds.isEmpty else {
+            return false
+        }
+
+        // Queried by the database instead of loading every row: the client waits only briefly for the answer,
+        // and when it times out the push bypasses the extension and can be lost.
+        return !itemMetadatas.where { $0.fileId.in(fileIds) }.isEmpty
     }
 
     ///
