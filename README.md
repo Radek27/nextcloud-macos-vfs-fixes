@@ -5,6 +5,14 @@
 -->
 # Nextcloud Desktop Client
 
+> [!IMPORTANT]
+> **This is an unofficial fork** with fixes for Files-on-demand (virtual files) on macOS,
+> based on Nextcloud desktop 35. The fixes are on branch `vfs-fixes-35.0`.
+> - What is fixed and why: [FIXES.md](FIXES.md)
+> - How to build it yourself (free Apple account is enough): [HOW-TO-BUILD.md](HOW-TO-BUILD.md)
+>
+> Not supported by Nextcloud GmbH. For the official app see [nextcloud.com/install](https://nextcloud.com/install/#install-clients).
+
 [![REUSE status](https://api.reuse.software/badge/github.com/nextcloud/desktop)](https://api.reuse.software/info/github.com/nextcloud/desktop)
 
 The Nextcloud Desktop Client is an app to synchronize files from Nextcloud Server with your computer available for Windows, macOS and Linux.
