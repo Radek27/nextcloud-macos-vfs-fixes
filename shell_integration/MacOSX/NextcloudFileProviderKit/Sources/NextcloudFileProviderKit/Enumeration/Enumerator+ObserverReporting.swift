@@ -217,8 +217,29 @@ extension Enumerator {
                         dbManager: dbManager,
                         handleInvalidParent: false
                     )
-                } catch {
-                    observer.finishEnumeratingWithError(error)
+                } catch let recoveryError {
+                    // The system retries a failed batch with the same items, so one item whose parent cannot be
+                    // recovered (e.g. moved to the trash meanwhile) would hold back every later change for good.
+                    // Leave that item out and report the rest.
+                    guard let childIdentifier = error.userInfo[FilesDatabaseManager.missingParentChildIdentifierKey] as? String,
+                          updated.contains(where: { $0.ocId == childIdentifier })
+                    else {
+                        observer.finishEnumeratingWithError(recoveryError)
+                        return
+                    }
+
+                    logger.error("Leaving out an item whose parent cannot be recovered so the other changes are not held back.", [.item: childIdentifier, .error: recoveryError])
+
+                    reportBatchUpdates(
+                        observer,
+                        updated: updated.filter { $0.ocId != childIdentifier },
+                        anchor: anchor,
+                        moreComing: moreComing,
+                        acknowledgement: acknowledgement,
+                        account: account,
+                        remoteInterface: remoteInterface,
+                        dbManager: dbManager
+                    )
                 }
             }
         }
