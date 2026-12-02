@@ -263,7 +263,8 @@ import OSLog
             guard let dbManager else {
                 logger.debug("Not fetching contents for item because database is unavailable.", [.item: itemIdentifier])
                 insertErrorAction(actionId)
-                completionHandler(nil, nil, NSFileProviderError(.cannotSynchronize))
+                // Retried once the setup signals that `.notAuthenticated` is resolved, unlike `.cannotSynchronize`.
+                completionHandler(nil, nil, NSFileProviderError(.notAuthenticated))
                 return
             }
 
@@ -329,7 +330,8 @@ import OSLog
         guard let dbManager else {
             logger.debug("Not creating item because database is unavailable.", [.item: itemTemplate.itemIdentifier])
             insertErrorAction(actionId)
-            completionHandler(itemTemplate, [], false, NSFileProviderError(.cannotSynchronize))
+            // Retried once the setup signals that `.notAuthenticated` is resolved, unlike `.cannotSynchronize`.
+            completionHandler(itemTemplate, [], false, NSFileProviderError(.notAuthenticated))
             return Progress()
         }
 
@@ -414,7 +416,8 @@ import OSLog
         guard let dbManager else {
             logger.debug("Not modifying item because the database is unavailable.")
             insertErrorAction(actionId)
-            completionHandler(item, [], false, NSFileProviderError(.cannotSynchronize))
+            // Retried once the setup signals that `.notAuthenticated` is resolved, unlike `.cannotSynchronize`.
+            completionHandler(item, [], false, NSFileProviderError(.notAuthenticated))
             return Progress()
         }
 
@@ -502,7 +505,8 @@ import OSLog
         guard let dbManager else {
             logger.debug("Not deleting item because database unavailable.", [.item: identifier])
             insertErrorAction(actionId)
-            completionHandler(NSFileProviderError(.cannotSynchronize))
+            // Retried once the setup signals that `.notAuthenticated` is resolved, unlike `.cannotSynchronize`.
+            completionHandler(NSFileProviderError(.notAuthenticated))
             return Progress()
         }
 
