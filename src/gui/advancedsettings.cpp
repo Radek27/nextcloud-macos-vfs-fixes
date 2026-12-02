@@ -65,6 +65,11 @@ struct ZipEntry {
     QString zipFilename;
 };
 
+QString lookupFilePath(const QString &archivePath)
+{
+    return QStringLiteral("%1-lookup.txt").arg(archivePath);
+}
+
 void seedAnonymizer(OCC::Anonymizer &anonymizer)
 {
     // A stock server reports these values, which are not a brand, so only custom values are hidden.
@@ -108,14 +113,18 @@ void seedAnonymizer(OCC::Anonymizer &anonymizer)
         }
     }
 
+    const OCC::ConfigFile configFile;
+    anonymizer.seedServer(configFile.proxyHostName());
+    anonymizer.seedUser(configFile.proxyUser());
+
     anonymizer.seedUser(QFileInfo(QDir::homePath()).fileName());
 
+    const auto homePrefix = QDir::homePath() + QLatin1Char('/');
     const auto folders = OCC::FolderMan::instance()->map().values();
     for (const auto folder : folders) {
         anonymizer.seedPath(folder->path());
         anonymizer.seedPath(folder->remotePath());
         // Logs also print the sync root relative to the home folder, e.g. "Documents/Nextcloud".
-        const QString homePrefix = QDir::homePath() + QLatin1Char('/');
         if (folder->path().startsWith(homePrefix)) {
             anonymizer.seedPath(folder->path().mid(homePrefix.size()));
         }
@@ -158,9 +167,7 @@ void seedNamesFromJournals(OCC::Anonymizer &anonymizer, const QList<QPointer<OCC
 bool addAnonymizedText(OCC::Anonymizer &anonymizer, KZip &zip, const QString &content, const QString &zipName)
 {
     const auto anonymized = anonymizer.anonymizeText(content).toUtf8();
-    zip.prepareWriting(zipName, {}, {}, anonymized.size());
-    zip.writeData(anonymized, anonymized.size());
-    return zip.finishWriting(anonymized.size());
+    return zip.prepareWriting(zipName, {}, {}, anonymized.size()) && zip.writeData(anonymized, anonymized.size()) && zip.finishWriting(anonymized.size());
 }
 
 struct DebugArchiveResult {
@@ -202,8 +209,13 @@ DebugArchiveResult createDebugArchive(const QString &filename, OCC::Anonymizer &
         if (!zipName.endsWith(QStringLiteral(".gz"))) {
             zipName.append(QStringLiteral(".gz"));
         }
+        // "a.log" and "a.log.gz" in the log folder would otherwise end up as the same zip entry.
+        const auto isDuplicate = std::any_of(entries.cbegin(), entries.cend(), [&zipName](const ZipEntry &entry) {
+            return entry.zipFilename == zipName;
+        });
         const auto staged = stagingDir.filePath(zipName);
-        if (QDir().mkpath(QFileInfo(staged).absolutePath()) && OCC::DebugArchiveAnonymizer::anonymizeLogFile(anonymizer, logInfo.absoluteFilePath(), staged)) {
+        if (!isDuplicate && QDir().mkpath(QFileInfo(staged).absolutePath())
+            && OCC::DebugArchiveAnonymizer::anonymizeLogFile(anonymizer, logInfo.absoluteFilePath(), staged)) {
             entries.append({staged, zipName});
         } else {
             skippedFiles.append(logInfo.fileName());
@@ -258,7 +270,7 @@ DebugArchiveResult createDebugArchive(const QString &filename, OCC::Anonymizer &
         return {false, QObject::tr("Could not move debug archive to selected location!")};
     }
 
-    const auto lookupFile = QStringLiteral("%1-lookup.txt").arg(filename);
+    const auto lookupFile = lookupFilePath(filename);
     const auto lookupFileWritten = OCC::DebugArchiveAnonymizer::writeLookupTable(anonymizer, lookupFile);
     if (!lookupFileWritten) {
         qWarning() << "Failed to write anonymization lookup table to" << lookupFile;
@@ -508,7 +520,6 @@ void AdvancedSettings::slotCreateDebugArchive()
     seedAnonymizer(anonymizer);
     const auto journals = folderJournals();
 
-    // Archiving reads and compresses every log, so run it off the GUI thread to avoid freezing.
     _ui->debugArchiveButton->setEnabled(false);
 
     auto watcher = new QFutureWatcher<DebugArchiveResult>(this);
@@ -524,7 +535,7 @@ void AdvancedSettings::slotCreateDebugArchive()
         }
 
         const auto archiveInfo = QFileInfo(archiveLocalFile);
-        const auto lookupInfo = QFileInfo(QStringLiteral("%1-lookup.txt").arg(archiveLocalFile));
+        const auto lookupInfo = QFileInfo(lookupFilePath(archiveLocalFile));
 
         QStringList messageLines;
         //: %1 is the archive file name, %2 the folder it was saved in.
