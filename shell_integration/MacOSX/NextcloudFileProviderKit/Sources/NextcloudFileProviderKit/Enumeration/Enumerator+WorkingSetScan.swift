@@ -162,6 +162,7 @@ extension Enumerator {
             scannedRemoteStates: dbManager.scannedRemoteStates() ?? [:],
             deadline: ContinuousClock.now + scanLimits.listingBudget
         )
+        state.listFirst = postponedListings.take()
 
         let rootMetadata = dbManager.itemMetadata(ocId: NSFileProviderItemIdentifier.rootContainer.rawValue)
         _ = await listDirectory(
@@ -183,6 +184,7 @@ extension Enumerator {
             deletions = expandMissingDirectories(state: &state)
         }
         dbManager.recordScannedRemoteStates(state.reconciled, forgetting: state.forgotten)
+        postponedListings.store(state.postponed)
 
         // Deduplicate the discovered new/updated metadata by ocId, preserving order; the root row is the system's, not ours to report.
         var seenUpdatedOcIds = Set<String>()
@@ -326,8 +328,9 @@ extension Enumerator {
 
         var allDescentsSucceeded = true
         var descendedBelowThisDirectory = false
+        let children = listedRows.dropFirst()
 
-        for child in listedRows.dropFirst() where child.directory {
+        for child in children.filter({ state.listFirst.contains($0.ocId) }) + children.filter({ !state.listFirst.contains($0.ocId) }) where child.directory {
             guard !isLockFileName(child.fileName), state.listedOcIds.insert(child.ocId).inserted else {
                 continue
             }
@@ -356,6 +359,7 @@ extension Enumerator {
             guard !descendedBelowThisDirectory || ContinuousClock.now < state.deadline else {
                 logger.debug("Not starting another listing in this pass; the listing budget is spent.", [.url: childPath])
                 state.stoppedAtDeadline = true
+                state.postponed.insert(child.ocId)
                 allDescentsSucceeded = false
                 break
             }
