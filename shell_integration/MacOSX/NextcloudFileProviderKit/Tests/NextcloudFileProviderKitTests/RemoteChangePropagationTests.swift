@@ -163,7 +163,7 @@ final class RemoteChangePropagationTests: NextcloudFileProviderKitTestCase {
     }
 
     private func runWorkingSetChanges(
-        _ remoteInterface: MockRemoteInterface
+        _ remoteInterface: MockRemoteInterface, since date: Date? = nil
     ) async throws -> MockChangeObserver {
         let enumerator = try Enumerator(
             enumeratedItemIdentifier: .workingSet,
@@ -173,7 +173,7 @@ final class RemoteChangePropagationTests: NextcloudFileProviderKitTestCase {
             log: FileProviderLogMock()
         )
         let observer = MockChangeObserver(enumerator: enumerator)
-        try await observer.enumerateChanges(from: Enumerator.syncAnchor(at: anchorDate))
+        try await observer.enumerateChanges(from: Enumerator.syncAnchor(at: date ?? anchorDate))
         return observer
     }
 
@@ -696,6 +696,100 @@ final class RemoteChangePropagationTests: NextcloudFileProviderKitTestCase {
             Self.dbManager.containsAnyItemMetadata(fileIds: ["9001", "9002"]),
             "A push with no locally known ids is correctly ignored."
         )
+    }
+
+    ///
+    /// A notification naming the folders it changed only needs those folders read, so a new item appears without
+    /// waiting for every visited folder of a large account. Changes elsewhere are left to the next full scan.
+    ///
+    func testNotificationNamingAFolderScansOnlyThatFolder() async throws {
+        let db = Self.dbManager.ncDatabase(); debugPrint(db)
+        let tracker = Self.dbManager.workingSetSignals
+        _ = tracker.scanStarted()
+        _ = tracker.scanFinished()
+
+        let namedFolder = makeFolder(name: "named", parent: rootItem, etag: "named-v1")
+        let otherFolder = makeFolder(name: "other", parent: rootItem, etag: "other-v1")
+        seed(namedFolder, visitedDirectory: true)
+        seed(otherFolder, visitedDirectory: true)
+
+        let newInNamed = makeFile(name: "newInNamed.jpg", parent: namedFolder, etag: "a-v1")
+        let newInOther = makeFile(name: "newInOther.jpg", parent: otherFolder, etag: "b-v1")
+
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
+        let recorder = EnumeratePathRecorder()
+        remoteInterface.enumerateCallHandler = { remotePath, _, _, _, _, _, _, _ in
+            recorder.add(remotePath)
+        }
+
+        tracker.recordSignal(folders: [namedFolder.identifier])
+        let targeted = try await runWorkingSetChanges(remoteInterface, since: anchorDate)
+
+        XCTAssertNil(targeted.error)
+        XCTAssertTrue(reportedIds(targeted).contains(newInNamed.identifier))
+        XCTAssertFalse(reportedIds(targeted).contains(newInOther.identifier))
+        XCTAssertEqual(recorder.paths, [namedFolder.remotePath], "Only the named folder may be read.")
+
+        // The system's own enumeration, or a notification without folders, scans everything again.
+        let full = try await runWorkingSetChanges(remoteInterface, since: anchorDate.addingTimeInterval(1))
+
+        XCTAssertNil(full.error)
+        XCTAssertTrue(reportedIds(full).contains(newInOther.identifier))
+    }
+
+    func testVisitedDirectoryOcIdsKeepOnlyVisitedFolders() {
+        let db = Self.dbManager.ncDatabase(); debugPrint(db)
+
+        let visited = makeFolder(name: "visited", parent: rootItem, etag: "v1")
+        let unvisited = makeFolder(name: "unvisited", parent: rootItem, etag: "u1")
+        let file = makeFile(name: "file.jpg", parent: visited, etag: "f1")
+        seed(visited, visitedDirectory: true)
+        seed(unvisited)
+        seed(file, downloaded: true)
+
+        var deleted = makeFolder(name: "deleted", parent: rootItem, etag: "d1").toItemMetadata(account: Self.account)
+        deleted.visitedDirectory = true
+        deleted.deleted = true
+        Self.dbManager.addItemMetadata(deleted)
+
+        let fileIds: Set<String> = [visited.identifier, unvisited.identifier, file.identifier, deleted.fileId, "unknown"]
+        XCTAssertEqual(Self.dbManager.visitedDirectoryOcIds(fileIds: fileIds), [visited.identifier])
+        XCTAssertEqual(Self.dbManager.visitedDirectoryOcIds(fileIds: []), [])
+    }
+
+    func testPushWithFileIdsNamesTheVisitedFoldersForTheNextScan() async {
+        let db = Self.dbManager.ncDatabase(); debugPrint(db)
+        let tracker = Self.dbManager.workingSetSignals
+        _ = tracker.scanStarted()
+        _ = tracker.scanFinished()
+
+        let folder = makeFolder(name: "folder", parent: rootItem, etag: "folder-v1")
+        folder.identifier = "1234"
+        seed(folder, visitedDirectory: true)
+
+        let provider = FileProviderExtension(domain: NSFileProviderDomain(identifier: NSFileProviderDomainIdentifier(UUID().uuidString), displayName: "Test"))
+        defer { provider.invalidate() }
+        provider.dbManager = Self.dbManager
+
+        // A new item (9001) inside the visited folder 1234: the push carries the ids of both.
+        await withCheckedContinuation { continuation in
+            provider.processFileIdsChanged([1234, 9001]) { _ in continuation.resume() }
+        }
+        XCTAssertEqual(tracker.scanStarted(), .folders(["1234"]))
+        _ = tracker.scanFinished()
+
+        // A push naming only items without a visited folder among them still asks for a scan of everything.
+        await withCheckedContinuation { continuation in
+            provider.processFileIdsChanged([5678]) { _ in continuation.resume() }
+        }
+        let fileOnly = makeFile(name: "known.txt", parent: rootItem, etag: "k1")
+        fileOnly.identifier = "4321"
+        seed(fileOnly, downloaded: true)
+        await withCheckedContinuation { continuation in
+            provider.processFileIdsChanged([4321]) { _ in continuation.resume() }
+        }
+        XCTAssertEqual(tracker.scanStarted(), .everything)
+        _ = tracker.scanFinished()
     }
 
     /// Headline regression for nextcloud/desktop#9688 and #10681: a folder the user creates on the Mac,

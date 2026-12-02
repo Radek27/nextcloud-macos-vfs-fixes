@@ -137,6 +137,7 @@ public final class FilesDatabaseManager: Sendable {
         return realm
     }
 
+
     public func anyItemMetadatasForAccount(_ account: String) -> Bool {
         !itemMetadatas.where { $0.account == account }.isEmpty
     }
@@ -166,6 +167,24 @@ public final class FilesDatabaseManager: Sendable {
         // Queried by the database instead of loading every row: the client waits only briefly for the answer,
         // and when it times out the push bypasses the extension and can be lost.
         return !itemMetadatas.where { $0.fileId.in(fileIds) }.isEmpty
+    }
+
+    ///
+    /// Return the `ocId` of each visited folder among the given numeric WebDAV file IDs received from notify-push.
+    ///
+    /// A notification carries the file IDs of the changed item and of all its ancestors, so these are the folders
+    /// whose contents may have changed.
+    ///
+    public func visitedDirectoryOcIds(fileIds: Set<String>) -> Set<String> {
+        guard !fileIds.isEmpty else {
+            return []
+        }
+
+        let directories = itemMetadatas.where {
+            $0.fileId.in(fileIds) && $0.directory && $0.visitedDirectory && !$0.deleted
+        }
+
+        return Set(directories.map(\.ocId))
     }
 
     ///
