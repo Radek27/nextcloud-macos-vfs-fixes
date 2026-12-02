@@ -1343,6 +1343,51 @@ final class ItemCreateTests: NextcloudFileProviderKitTestCase {
     /// must inherit that flag so the Finder overlay decoration matches its
     /// siblings; see nextcloud/desktop #10018.
     ///
+    /// A folder moved to the trash while items were still being copied into it must not take the extension down.
+    func testCreateFileInTrashedFolderIsRefused() async throws {
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
+
+        var trashedFolderMetadata = SendableItemMetadata(
+            ocId: "trashed-folder-id", fileName: "trashed-folder", account: Self.account
+        )
+        trashedFolderMetadata.directory = true
+        trashedFolderMetadata.classFile = NKTypeClassFile.directory.rawValue
+        trashedFolderMetadata.serverUrl = Self.account.trashUrl
+        Self.dbManager.addItemMetadata(trashedFolderMetadata)
+
+        var fileItemMetadata = SendableItemMetadata(
+            ocId: "file-in-trashed-folder-id", fileName: "photo.jpg", account: Self.account
+        )
+        fileItemMetadata.classFile = NKTypeClassFile.image.rawValue
+        fileItemMetadata.serverUrl = Self.account.trashUrl + "/trashed-folder"
+
+        let fileItemTemplate = Item(
+            metadata: fileItemMetadata,
+            parentItemIdentifier: NSFileProviderItemIdentifier(trashedFolderMetadata.ocId),
+            account: Self.account,
+            remoteInterface: remoteInterface,
+            dbManager: Self.dbManager
+        )
+
+        let tempUrl = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data("Hello world".utf8).write(to: tempUrl)
+        defer { try? FileManager.default.removeItem(at: tempUrl) }
+
+        let (createdItem, error) = await Item.create(
+            basedOn: fileItemTemplate,
+            contents: tempUrl,
+            account: Self.account,
+            remoteInterface: remoteInterface,
+            progress: Progress(),
+            dbManager: Self.dbManager,
+            log: FileProviderLogMock()
+        )
+
+        XCTAssertNil(createdItem)
+        XCTAssertEqual((error as? NSFileProviderError)?.code, .cannotSynchronize)
+        XCTAssertNil(Self.dbManager.itemMetadata(ocId: fileItemMetadata.ocId))
+    }
+
     func testCreateFileInheritsKeepDownloadedFromPinnedParentFolder() async throws {
         let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
 

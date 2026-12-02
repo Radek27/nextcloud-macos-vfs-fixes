@@ -342,7 +342,12 @@ public extension Item {
             parentItemRelativePath = parentItemRemotePath.replacingOccurrences(
                 of: account.davFilesUrl, with: ""
             )
-            assert(parentItemRelativePath.starts(with: "/"))
+            // The parent can have left the account's files meanwhile, e.g. moved to the trash while
+            // items were still being copied into it. There is nowhere to create the item then.
+            guard parentItemRelativePath.starts(with: "/") else {
+                logger.error("Not creating item because its parent is no longer in the files of the account.", [.item: itemTemplate.itemIdentifier, .url: parentItemRemotePath])
+                return (nil, NSFileProviderError(.cannotSynchronize))
+            }
         }
 
         let itemTemplateIsFolder = itemTemplate.contentType?.conforms(to: .directory) ?? false
