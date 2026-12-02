@@ -19,18 +19,26 @@ extension NKError {
     }
 
     ///
-    /// An error for a condition that ends by itself, such as a file locked on the server, so that the system retries the operation on this item later.
+    /// An error for a condition that ends by itself, such as a file locked on the server or a chunked upload that must start over, so that the system retries the operation on this item later.
     ///
     /// It is deliberately outside the `NSFileProviderError` domain: `cannotSynchronize` is not retried until the item changes again, and `serverUnreachable` would report the whole server as unreachable. The modification path returns the same kind of error for a rejected `If-Match`.
     ///
     var transientItemError: Error? {
-        guard isLockedError else {
+        guard isLockedError || isMissingLocalChunkError else {
             return nil
         }
 
         return NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError, userInfo: [
             NSLocalizedDescriptionKey: errorDescription
         ])
+    }
+
+    ///
+    /// NextcloudKit could not find a local chunk file it expected while resuming a chunked upload ("File empty.").
+    ///
+    var isMissingLocalChunkError: Bool {
+        let nsError = error as NSError
+        return nsError.domain == "chunkedFile" && nsError.code == -6
     }
 
     var isUnauthenticatedError: Bool {
