@@ -80,8 +80,17 @@ extension FileProviderExtension: ClientCommunicationProtocol {
             return
         }
 
-        logger.info("Received file ID changes for locally known metadata. Signalling enumerator.")
-        notifyChange()
+        let changedFolders = dbManager.visitedDirectoryOcIds(fileIds: changedFileIds)
+
+        guard changedFolders.isEmpty == false else {
+            logger.info("Received file ID changes for locally known metadata. Signalling enumerator.")
+            notifyChange()
+            completionHandler(true)
+            return
+        }
+
+        logger.info("Received file ID changes for visited folders. Signalling enumerator for these folders.", [.item: changedFolders.sorted().joined(separator: ",")])
+        notifyChange(inFolders: changedFolders)
         completionHandler(true)
     }
 }
