@@ -83,11 +83,12 @@ extension Enumerator {
     /// batch returns the buffered `finalAnchor` (the working set advances to ``currentAnchor``; a regular
     /// container preserves its incoming anchor).
     ///
+    @discardableResult
     func drainChangeBuffer(
         for observer: NSFileProviderChangeObserver,
         finalAnchor: NSFileProviderSyncAnchor,
         suggested: Int?
-    ) {
+    ) -> Bool {
         let batch = changeBuffer.prepareChangeDeliveryBatch(maxItems: effectiveBatchSize(suggested: suggested))
         let reportedAnchor = if let continuationAnchorRawValue = batch.continuationAnchorRawValue {
             NSFileProviderSyncAnchor(rawValue: continuationAnchorRawValue)
@@ -111,6 +112,8 @@ extension Enumerator {
             remoteInterface: remoteInterface,
             dbManager: dbManager
         )
+
+        return batch.moreComing
     }
 
     /// Report one batch of changes and acknowledge it after the observer finishes.

@@ -36,6 +36,7 @@ extension Enumerator {
                 // remainder before deriving anew.
                 changeBuffer.reset()
                 logger.debug("Working-set change buffer not primed for anchor \(anchorKey); deriving changes.", [.account: account])
+                dbManager.workingSetSignals.scanStarted()
 
                 let serverChanges = await scanMaterialisedItemsForRemoteChanges()
                 let pendingLocalChanges = dbManager.pendingWorkingSetChanges(since: date)
@@ -66,11 +67,49 @@ extension Enumerator {
             // Intermediate batches use continuation anchors. If the scan was incomplete, keep the
             // incoming anchor for the final batch so missed changes are retried on the next signal.
             let finalAnchor = changeBuffer.isPrimedIncomplete() ? anchor : currentAnchor
-            drainChangeBuffer(
+            let moreComing = drainChangeBuffer(
                 for: observer,
                 finalAnchor: finalAnchor,
                 suggested: observer.suggestedBatchSize
             )
+
+            if !moreComing, dbManager.workingSetSignals.scanFinished() {
+                signalWorkingSetAgain()
+            }
+        }
+    }
+
+    ///
+    /// How long to wait after handing over the final batch before signalling again, so the system has finished
+    /// that enumeration and does not drop the new signal as well.
+    ///
+    static let workingSetResignalDelay: Duration = .seconds(5)
+
+    ///
+    /// Signal the working set once more because a change notification arrived during the scan whose changes were
+    /// just delivered. The system drops a signal for an enumeration already in progress, so without this the
+    /// announced change would stay invisible until an unrelated notification arrives.
+    ///
+    func signalWorkingSetAgain() {
+        logger.info("A change notification arrived during the working-set scan; signalling the working set again.", [.account: account])
+
+        guard let domain else {
+            return
+        }
+
+        Task { [logger] in
+            try? await Task.sleep(for: Self.workingSetResignalDelay)
+
+            guard let manager = NSFileProviderManager(for: domain) else {
+                logger.error("Could not get the file provider manager to signal the working set again.")
+                return
+            }
+
+            do {
+                try await manager.signalEnumerator(for: .workingSet)
+            } catch {
+                logger.error("Could not signal the working set again.", [.error: error])
+            }
         }
     }
 

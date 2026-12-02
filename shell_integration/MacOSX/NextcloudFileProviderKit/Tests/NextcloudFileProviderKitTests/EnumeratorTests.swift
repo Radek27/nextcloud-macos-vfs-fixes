@@ -2298,6 +2298,64 @@ final class EnumeratorTests: NextcloudFileProviderKitTestCase {
         )
     }
 
+    func testWorkingSetScanStaysMarkedUntilItsFinalBatchIsDelivered() async throws {
+        // A change notification during the scan or its delivery is dropped by the system, so the enumerator
+        // must keep the scan marked until the final batch and only then decide whether to signal again.
+        let db = Self.dbManager.ncDatabase()
+        debugPrint(db)
+
+        let tracker = Self.dbManager.workingSetSignals
+        _ = tracker.scanFinished()
+        // A notification before the scan is answered by this scan itself and must not cause another one.
+        tracker.recordSignal()
+
+        let anchor = Enumerator.syncAnchor(at: Date().addingTimeInterval(-300))
+        _ = seedMaterialisedWorkingSetFiles(count: 10, syncTime: Date())
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
+        let enumerator = try Enumerator(
+            enumeratedItemIdentifier: .workingSet,
+            account: Self.account,
+            remoteInterface: remoteInterface,
+            dbManager: Self.dbManager,
+            log: FileProviderLogMock()
+        )
+
+        func deliverBatch(from anchor: NSFileProviderSyncAnchor) async throws -> (anchor: NSFileProviderSyncAnchor, moreComing: Bool) {
+            let observer = MockChangeObserver(enumerator: enumerator)
+            observer.suggestedBatchSize = 3
+            enumerator.enumerateChanges(for: observer, from: anchor)
+            for _ in 0 ..< 5000 {
+                if !observer.finishes.isEmpty || observer.error != nil {
+                    break
+                }
+                try await Task.sleep(nanoseconds: 1_000_000)
+            }
+            XCTAssertNil(observer.error)
+            let finish = try XCTUnwrap(observer.finishes.first)
+            return (finish.anchor, finish.moreComing)
+        }
+
+        var batch = try await deliverBatch(from: anchor)
+        XCTAssertTrue(batch.moreComing)
+        XCTAssertTrue(tracker.isScanInProgress, "The scan must stay marked while its batches are delivered.")
+
+        // A notification arriving now is lost by the system; it must be remembered.
+        tracker.recordSignal()
+
+        var batchCount = 1
+        while batch.moreComing, batchCount < 10 {
+            batch = try await deliverBatch(from: batch.anchor)
+            batchCount += 1
+            if batch.moreComing {
+                XCTAssertTrue(tracker.isScanInProgress, "Only the final batch may end the scan.")
+            }
+        }
+
+        XCTAssertEqual(batchCount, 4)
+        XCTAssertFalse(tracker.isScanInProgress, "Delivering the final batch must end the scan and consume the notification.")
+        XCTAssertFalse(tracker.scanFinished(), "The notification must be consumed exactly once.")
+    }
+
     func testPendingWorkingSetChangesLeaveOutTrashedItems() throws {
         // Trashing moves `serverUrl` into the trashbin without setting `deleted`. Such a row has no parent the
         // working set can resolve, so reporting it would fail the whole change batch.
