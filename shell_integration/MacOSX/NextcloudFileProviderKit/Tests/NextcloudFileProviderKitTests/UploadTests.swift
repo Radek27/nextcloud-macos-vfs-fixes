@@ -274,6 +274,82 @@ final class UploadTests: NextcloudFileProviderKitTestCase {
         )
     }
 
+    /// A resume whose local chunk files are gone can never succeed; it must be discarded so a retry uploads the whole file again.
+    func testResumeWithMissingLocalChunksStartsOverOnRetry() async throws {
+        let fileUrl = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let data = Data(repeating: 1, count: 8)
+        try data.write(to: fileUrl)
+        defer { try? FileManager.default.removeItem(at: fileUrl) }
+
+        let remoteInterface =
+            MockRemoteInterface(account: Self.account, rootItem: MockRemoteItem.rootItem(account: Self.account))
+        let chunkSize = 3
+        let itemIdentifier = "missing-chunks-\(UUID().uuidString)"
+        let modificationDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let uploadId = chunkUploadIdentifier(
+            forItemWithIdentifier: itemIdentifier,
+            fileSize: Int64(data.count),
+            modificationDate: modificationDate
+        )
+        let chunkDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mock-chunks-\(UUID().uuidString)", isDirectory: true)
+        remoteInterface.chunkUploadDirectory = chunkDirectory
+        defer { try? FileManager.default.removeItem(at: chunkDirectory) }
+
+        // Bookkeeping of an interrupted upload whose chunk files no longer exist.
+        let db = Self.dbManager.ncDatabase()
+        try db.write {
+            db.add([
+                RemoteFileChunk(fileName: "2", size: Int64(chunkSize), remoteChunkStoreFolderName: uploadId),
+                RemoteFileChunk(fileName: "3", size: Int64(data.count - 2 * chunkSize), remoteChunkStoreFolderName: uploadId)
+            ])
+        }
+        // What NextcloudKit reports when a chunk file is missing.
+        remoteInterface.chunkedUploadError = NKError(
+            error: NSError(domain: "chunkedFile", code: -6, userInfo: [NSLocalizedDescriptionKey: "File empty."])
+        )
+
+        let remotePath = Self.account.davFilesUrl + "/file.txt"
+        let failed = await NextcloudFileProviderKit.upload(
+            fileLocatedAt: fileUrl.path,
+            toRemotePath: remotePath,
+            usingRemoteInterface: remoteInterface,
+            withAccount: Self.account,
+            inChunksSized: chunkSize,
+            forItemWithIdentifier: itemIdentifier,
+            dbManager: Self.dbManager,
+            modificationDate: modificationDate,
+            log: FileProviderLogMock()
+        )
+
+        XCTAssertTrue(failed.remoteError.isMissingLocalChunkError)
+        let transientError = try XCTUnwrap(failed.remoteError.transientItemError as NSError?)
+        XCTAssertEqual(transientError.domain, NSCocoaErrorDomain)
+        XCTAssertEqual(transientError.code, NSFileWriteUnknownError)
+        XCTAssertTrue(db.objects(RemoteFileChunk.self).where { $0.remoteChunkStoreFolderName == uploadId }.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: chunkDirectory.path))
+
+        // The retry splits the original file again and uploads every chunk.
+        remoteInterface.chunkedUploadError = nil
+        var uploadedChunks = [RemoteFileChunk]()
+        let retried = await NextcloudFileProviderKit.upload(
+            fileLocatedAt: fileUrl.path,
+            toRemotePath: remotePath,
+            usingRemoteInterface: remoteInterface,
+            withAccount: Self.account,
+            inChunksSized: chunkSize,
+            forItemWithIdentifier: itemIdentifier,
+            dbManager: Self.dbManager,
+            modificationDate: modificationDate,
+            log: FileProviderLogMock(),
+            chunkUploadCompleteHandler: { uploadedChunks.append($0) }
+        )
+
+        XCTAssertEqual(retried.remoteError, .success)
+        XCTAssertEqual(retried.size, Int64(data.count))
+        XCTAssertEqual(uploadedChunks.map(\.fileName), ["1", "2", "3"])
+    }
+
     func testUsingServerCapabilitiesChunkSize() async throws {
         let capabilities = ##"""
         {
