@@ -14,6 +14,23 @@ extension NKError {
         errorCode == -9999 || errorCode == -1001 || errorCode == -1004 || errorCode == -1005
             || errorCode == -1009 || errorCode == -1012 || errorCode == -1200 || errorCode == -1202
             || errorCode == 500 || errorCode == 503 || errorCode == 200
+            // Gateway errors, a request timeout and rate limiting are temporary as well.
+            || errorCode == 502 || errorCode == 504 || errorCode == 408 || errorCode == 429
+    }
+
+    ///
+    /// An error for a condition that ends by itself, such as a file locked on the server, so that the system retries the operation on this item later.
+    ///
+    /// It is deliberately outside the `NSFileProviderError` domain: `cannotSynchronize` is not retried until the item changes again, and `serverUnreachable` would report the whole server as unreachable. The modification path returns the same kind of error for a rejected `If-Match`.
+    ///
+    var transientItemError: Error? {
+        guard isLockedError else {
+            return nil
+        }
+
+        return NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError, userInfo: [
+            NSLocalizedDescriptionKey: errorDescription
+        ])
     }
 
     var isUnauthenticatedError: Bool {
@@ -72,6 +89,9 @@ extension NKError {
     func fileProviderError(
         handlingNoSuchItemErrorUsingItemIdentifier identifier: NSFileProviderItemIdentifier
     ) -> Error? {
+        if let transientItemError {
+            return transientItemError
+        }
         guard fileProviderError?.code == .noSuchItem else {
             return fileProviderError as Error?
         }
@@ -84,6 +104,9 @@ extension NKError {
         remoteInterface: RemoteInterface,
         log: any FileProviderLogging
     ) async -> Error? {
+        if let transientItemError {
+            return transientItemError
+        }
         guard fileProviderError?.code == .filenameCollision else {
             return fileProviderError as Error?
         }
