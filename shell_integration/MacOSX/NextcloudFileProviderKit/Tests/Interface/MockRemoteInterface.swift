@@ -583,6 +583,9 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
 
     /// When set, local chunk removal fails with this error.
     public var removeLocalChunksError: (any Error)?
+
+    /// When set, a chunked upload returns this error before any chunk is written or uploaded.
+    public var chunkedUploadError: NKError?
     public var pagination: Bool
     public var expectedEnumerationPaginationTokens: [String: String] = [:]
     public var forceNextPageOnLastContentPage: Bool = false
@@ -930,6 +933,10 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
             .appendingPathComponent(remoteChunkStoreFolderName, isDirectory: true)
         chunkUploadDirectories[remoteChunkStoreFolderName] = tempDirectoryUrl
         try! fm.createDirectory(atPath: tempDirectoryUrl.path, withIntermediateDirectories: true)
+
+        if let chunkedUploadError {
+            return (account.ncKitAccount, nil, returnsChunkUploadDirectory ? tempDirectoryUrl : nil, chunkedUploadError)
+        }
 
         // Access local file and gather metadata
         let localFileData = try! Data(contentsOf: URL(fileURLWithPath: localPath))
