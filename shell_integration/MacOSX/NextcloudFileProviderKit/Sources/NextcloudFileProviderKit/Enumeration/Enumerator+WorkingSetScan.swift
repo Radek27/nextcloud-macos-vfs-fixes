@@ -36,9 +36,9 @@ extension Enumerator {
                 // remainder before deriving anew.
                 changeBuffer.reset()
                 logger.debug("Working-set change buffer not primed for anchor \(anchorKey); deriving changes.", [.account: account])
-                dbManager.workingSetSignals.scanStarted()
+                let scope = dbManager.workingSetSignals.scanStarted()
 
-                let serverChanges = await scanMaterialisedItemsForRemoteChanges()
+                let serverChanges = await scanMaterialisedItemsForRemoteChanges(scope: scope)
                 let pendingLocalChanges = dbManager.pendingWorkingSetChanges(since: date)
 
                 let changes = ChangeSet(
@@ -126,7 +126,7 @@ extension Enumerator {
     /// - Returns: The discovered creations and updates (combined into `updated`) and the items that
     ///   were marked deleted.
     ///
-    func scanMaterialisedItemsForRemoteChanges() async -> (
+    func scanMaterialisedItemsForRemoteChanges(scope: WorkingSetSignalTracker.ScanScope = .everything) async -> (
         updated: [SendableItemMetadata], deleted: [SendableItemMetadata], hadFailure: Bool
     ) {
         logger.debug("Checking materialised items for changes on the server...")
@@ -168,7 +168,21 @@ extension Enumerator {
         // leaves (every never-enumerated descendant looks "new"), hammering the server. Unchanged
         // subtrees are likewise never enqueued, so the "skip unchanged directories" optimisation holds.
         var scanQueue = materialisedItems
-        var enqueuedDirectoryIds = Set(materialisedItems.filter(\.directory).map(\.ocId))
+
+        // Change notifications which named their folders only require those folders to be read. Changes elsewhere
+        // are found by the next scan of everything, which the system or a notification without folders starts.
+        if case let .folders(folderIds) = scope {
+            let namedFolders = materialisedItems.filter { $0.directory && folderIds.contains($0.ocId) }
+
+            if namedFolders.isEmpty {
+                logger.info("None of the folders named by change notifications is materialised; checking all materialised items instead.")
+            } else {
+                logger.info("Checking only the folders named by change notifications for changes on the server.", [.account: account])
+                scanQueue = namedFolders
+            }
+        }
+
+        var enqueuedDirectoryIds = Set(scanQueue.filter(\.directory).map(\.ocId))
         var scanIndex = 0
 
         while scanIndex < scanQueue.count {

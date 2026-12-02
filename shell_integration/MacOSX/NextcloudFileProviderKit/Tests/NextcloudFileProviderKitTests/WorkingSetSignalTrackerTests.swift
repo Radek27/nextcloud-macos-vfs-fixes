@@ -68,4 +68,46 @@ struct WorkingSetSignalTrackerTests {
         tracker.recordSignal()
         #expect(tracker.scanFinished())
     }
+
+    @Test("A scan the system starts on its own reads everything")
+    func scopeWithoutNotification() {
+        let tracker = WorkingSetSignalTracker()
+        #expect(tracker.scanStarted() == .everything)
+    }
+
+    @Test("Notifications naming their folders limit the scan to those folders")
+    func scopeOfNamedFolders() {
+        let tracker = WorkingSetSignalTracker()
+        tracker.recordSignal(folders: ["a"])
+        tracker.recordSignal(folders: ["b", "c"])
+        #expect(tracker.scanStarted() == .folders(["a", "b", "c"]))
+    }
+
+    @Test("One notification without folders makes the scan read everything")
+    func scopeWithUnnamedNotification() {
+        let tracker = WorkingSetSignalTracker()
+        tracker.recordSignal(folders: ["a"])
+        tracker.recordSignal()
+        #expect(tracker.scanStarted() == .everything)
+    }
+
+    @Test("The named folders are handed to one scan only")
+    func scopeIsConsumed() {
+        let tracker = WorkingSetSignalTracker()
+        tracker.recordSignal(folders: ["a"])
+        #expect(tracker.scanStarted() == .folders(["a"]))
+        _ = tracker.scanFinished()
+        #expect(tracker.scanStarted() == .everything)
+    }
+
+    @Test("Folders named during a scan are kept for the next scan and need a further signal")
+    func foldersNamedDuringScan() {
+        let tracker = WorkingSetSignalTracker()
+        tracker.recordSignal()
+        #expect(tracker.scanStarted() == .everything)
+        tracker.recordSignal(folders: ["a"])
+        #expect(tracker.scanFinished())
+        #expect(tracker.scanStarted() == .folders(["a"]))
+    }
+
 }
