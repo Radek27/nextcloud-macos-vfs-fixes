@@ -103,6 +103,20 @@ folder with 3000 files went from 28 seconds to 0.2 seconds.
 
 ---
 
+## 5. The menu bar icon stays yellow ("Problem") although everything works
+
+**What you see:** the Nextcloud icon in the menu bar shows the yellow warning, but files sync
+fine. It stays like that until something else happens in the app.
+
+**Why:** when the app can't reach the Files-on-demand extension once, it remembers "unreachable"
+for 5 minutes. If the icon is updated during those 5 minutes it turns yellow, and nothing updates
+it again afterwards.
+
+**Fix:** `recompute tray status when the file provider unreachable cache expires` — the icon is
+checked again right after the 5 minutes are over.
+
+---
+
 ## Changes needed to build it yourself
 
 - `fix(mac-crafter): do not skip signing when extension dSYM directory is missing` — the
