@@ -152,6 +152,110 @@ checked again right after the 5 minutes are over.
 
 ---
 
+## 6. Files from the server stop arriving in Finder completely, and nothing tells you
+
+**What you see:** new files from your phone or the web interface never show up in Finder, for
+days. The app looks fine: no error, the menu bar icon is green.
+
+**Why:** if the app is asked for the list of server changes during the first seconds after it
+starts (before its database is open), it answered with an error that macOS treats as serious.
+After three such errors macOS stops asking for server changes **for good** for that account —
+across app restarts and even a Mac restart. Nobody is told about it.
+
+**Fixes (commits):**
+- `retry enumerator requests that arrive before the database is open` — the app now answers
+  "not ready yet, ask again", and tells macOS to ask again as soon as the database is open.
+  (The same idea as the earlier `retry requests that arrive before the database is open`, which
+  covered uploads but not this request.)
+- `warn when the system stops fetching server changes` — if the server announced a change and macOS
+  has not fetched it for 30 minutes, the account turns red in the menu bar with the message
+  "Files on this Mac no longer receive changes from the server. Remove the account and add it again."
+  (Time asleep doesn't count; a long check already running is allowed up to 2 hours.)
+
+**If it already happened to you:** the fix prevents it, but can't undo it. Remove the account
+in the app and add it again — that was the only thing that helped here. Before removing it, copy out
+anything you changed that has not reached the server yet (files with a "cloud with !" icon).
+The warning itself has been tested with automated tests; I have not had a real block since the fix.
+
+## 7. Moving a file fails and leaves a "cloud with !" icon
+
+**What you see:** you move a file to another folder in Finder (for example out of an external
+storage or a share), and it gets the error icon. Nothing is moved on the server.
+
+**Why:** on the server, moving a file to another folder needs permission to **delete** it from the
+old folder. The app allowed the move in Finder whenever the file could be renamed, without
+checking that permission, so the server refused the move (error 403) and the file stayed stuck.
+
+**Fix:** `only allow moving and trashing items the server lets us delete` — Finder now refuses
+the move (and moving to the Trash) right away; renaming in the same folder still works.
+Tested with automated tests; Finder refusing the drag has not been tried by hand yet.
+
+## 8. Files changed while the app was closed keep the error icon for many minutes
+
+**What you see:** you change files while the Nextcloud app is not running (or it restarts). After
+you open it again, those files keep the "cloud with !" icon for up to ~15 minutes.
+
+**Why:** while the app is closed, macOS can't upload, marks those files as failed and waits
+longer and longer before trying again. When the app came back, it did not tell macOS that the
+reason for the failures was gone.
+
+**Fix:** `retry items that failed while the app was closed` — on start the app tells macOS to retry
+them now. Here a stuck file uploaded 3 seconds after the app started instead of 7 minutes later.
+
+## 9. No progress pie next to the file name in Finder
+
+**What you see:** while a file downloads, Finder shows no progress at all. While a big file
+uploads, the small pie next to the name jumps to full and starts again for every piece.
+
+**Why:** downloads did not report their progress to macOS. Uploads reported every small request
+belonging to the upload (asking for free space, server settings) as if it was the upload itself.
+
+**Fixes (commits):** `report download progress for single files to Finder` and
+`show upload progress next to the file name in Finder` — the pie now fills smoothly once from
+empty to full, for downloads and uploads.
+
+## 10. Folder icons flicker and the app keeps asking the server about the same folders
+
+**What you see:** a folder's icon switches between cloud and download arrow every 2–3 seconds,
+and the server is under constant load. Seen with external storage on the server.
+
+**Why:** with some external storage setups, simply *reading* a folder makes the server think it
+changed, and it announces that change back to the app. The app then reads the folder again, which
+announces another change — an endless loop. The fixes for problem 1 made the app react much faster to
+announcements, and that turned "every few minutes" into "every 2–3 seconds".
+
+**Fixes (commits):**
+- `stop push echoes from rescanning the same folders every few seconds` — a folder that was just read
+  is read again at most once a minute. If a check finds new or deleted **files** (for example a
+  series of photos from your phone), the next check runs at once, so photos still arrive within seconds.
+- `signal the working set again when the system ignored a signal` — if macOS doesn't start a check
+  within 5 seconds of being asked, the app asks once more.
+
+The real cure for the loop is on the server: make sure the web server can read the external
+storage folders, or set the external storage's "Check for changes" to "Never" and scan with
+`occ files:scan`.
+
+## New: copy on the server instead of download and upload
+
+Copying an online-only file or folder in Finder downloads it and uploads it again. The app can't
+tell that a new file is a copy, so it can't avoid that. Instead, there are new entries in the
+Finder right-click menu (under the Nextcloud name):
+
+- **Copy on Server** — remember the selected files and folders.
+- **Paste Here on Server** — copy them into this folder (right-click the folder, or any file inside it).
+- **Duplicate on Server** — make a copy next to the original ("name copy", like Finder).
+
+The server copies the files itself; nothing is downloaded and the copies stay online-only.
+Finder's own Copy, Paste and Duplicate work as before.
+
+Commits: `copy items on the server from the Finder context menu`,
+`offer "Paste Here on Server" on files for their folder`, and
+`refresh cached items when their menu flags change without a version change` — the last one makes
+macOS pick up new menu entries for files it already knows. **After updating, relaunch Finder** once
+(Option + right-click the Finder icon in the Dock → Relaunch) or the entries may not show up.
+
+---
+
 ## Changes needed to build it yourself
 
 - `fix(mac-crafter): do not skip signing when extension dSYM directory is missing` — the
@@ -165,6 +269,10 @@ checked again right after the 5 minutes are over.
 - After a network change with VPN / network filter apps (NordVPN, AdGuard, Little Snitch), the
   app sometimes stayed on "host not found" until restarted. I traced this to the network
   filter, not to Nextcloud, so it is not changed here.
+- "Remove Download" is sometimes refused with "The file … cannot be evicted", seen on files
+  inside a folder that was just copied in Finder. This comes from macOS itself, not from this
+  app. Possible workaround (not confirmed yet): turn "Always Keep Downloaded" on for that folder
+  and off again.
 
 ## Upstream
 
