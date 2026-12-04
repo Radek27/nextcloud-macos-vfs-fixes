@@ -106,8 +106,9 @@ public final class Item: NSObject, NSFileProviderItem, Sendable {
         // file bytes did not change. Existing rows without that separately stored value fall back
         // to the etag.
         //
-        // See nextcloud/desktop#10065.
-        let extensionVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        // See nextcloud/desktop#10065. The version also carries `Bundle.itemDerivationRevision`,
+        // so a build that changes these derivations without a new version still refreshes them.
+        let extensionVersion = Bundle.main.itemSnapshotVersion ?? ""
         var metadataVersionString = "\(metadata.etag)|\(extensionVersion)"
 
         // Reacquiring an existing lock can restore the local token without changing the etag.

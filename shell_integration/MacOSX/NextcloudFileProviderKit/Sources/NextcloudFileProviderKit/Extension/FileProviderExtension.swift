@@ -686,7 +686,8 @@ import OSLog
 
         let bundle = Bundle(for: type(of: self))
 
-        guard let currentVersion = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String, currentVersion.isEmpty == false else {
+        // Includes `Bundle.itemDerivationRevision`, so a build that changes how items are derived also refreshes them.
+        guard let currentVersion = bundle.itemSnapshotVersion else {
             logger.error("Cannot refresh framework cache because the extension bundle has no CFBundleShortVersionString.")
             return
         }
