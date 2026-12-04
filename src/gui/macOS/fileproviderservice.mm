@@ -246,6 +246,43 @@ Q_LOGGING_CATEGORY(lcMacFileProviderService, "nextcloud.gui.macfileproviderservi
                               Q_ARG(OCC::SyncResult::Status, syncState));
 }
 
+- (void)reportRemoteChangesStalled:(BOOL)stalled forDomainIdentifier:(NSString *)domainIdentifier
+{
+    const auto domainIdString = QString::fromNSString(domainIdentifier);
+
+    if (!_service) {
+        qCWarning(OCC::lcMacFileProviderService) << "No service available to report stalled remote changes";
+        return;
+    }
+
+    const auto accountState = OCC::AccountManager::instance()->accountFromFileProviderDomainIdentifier(domainIdString);
+    const auto account = accountState ? accountState->account() : OCC::AccountPtr{};
+    if (!account) {
+        qCWarning(OCC::lcMacFileProviderService) << "No account found for domain identifier:" << domainIdString;
+        return;
+    }
+
+    const auto userId = account->userIdAtHostWithPort();
+    if (_service->remoteChangesStalledForAccount(account) == static_cast<bool>(stalled)) {
+        return;
+    }
+
+    if (stalled) {
+        qCWarning(OCC::lcMacFileProviderService) << "macOS stopped asking the file provider extension for server changes for account" << userId;
+    } else {
+        qCInfo(OCC::lcMacFileProviderService) << "macOS asks the file provider extension for server changes again for account" << userId;
+    }
+
+    _service->setRemoteChangesStalled(userId, stalled);
+
+    // Recompute the tray status on the main thread, like a sync status report does.
+    QMetaObject::invokeMethod(_service,
+                              "syncStateChanged",
+                              Qt::QueuedConnection,
+                              Q_ARG(OCC::AccountPtr, account),
+                              Q_ARG(OCC::SyncResult::Status, _service->latestReceivedSyncStatusForAccount(account)));
+}
+
 @end
 
 namespace OCC {
@@ -300,6 +337,23 @@ void FileProviderService::setLatestReceivedSyncStatus(const QString &userId, Syn
 {
     QWriteLocker locker(&_syncStatusLock);
     _latestReceivedSyncStatus.insert(userId, status);
+}
+
+bool FileProviderService::remoteChangesStalledForAccount(const AccountPtr &account) const
+{
+    Q_ASSERT(account);
+    QReadLocker locker(&_syncStatusLock);
+    return _remoteChangesStalled.contains(account->userIdAtHostWithPort());
+}
+
+void FileProviderService::setRemoteChangesStalled(const QString &userId, bool stalled)
+{
+    QWriteLocker locker(&_syncStatusLock);
+    if (stalled) {
+        _remoteChangesStalled.insert(userId);
+    } else {
+        _remoteChangesStalled.remove(userId);
+    }
 }
 
 } // namespace Mac

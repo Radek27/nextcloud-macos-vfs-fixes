@@ -1085,5 +1085,6 @@ import OSLog
         logger.debug("Reporting current synchronization state on request.", [.name: argument])
 
         app?.reportSyncStatus(argument, forDomainIdentifier: domain.identifier.rawValue)
+        reportRemoteChangesStalled()
     }
 }
