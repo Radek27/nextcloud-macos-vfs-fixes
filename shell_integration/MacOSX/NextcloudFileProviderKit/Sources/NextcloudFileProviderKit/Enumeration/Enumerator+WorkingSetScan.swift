@@ -46,6 +46,12 @@ extension Enumerator {
                 let scope = dbManager.workingSetSignals.scanStarted()
 
                 let serverChanges = await scanMaterialisedItemsForRemoteChanges(scope: scope)
+
+                // A server that changes folders whenever they are read makes a scan find only folders with a new
+                // ETag. Anything else is a real change, and further pushes about these folders must not wait.
+                if serverChanges.updated.contains(where: { !$0.directory }) || !serverChanges.deleted.isEmpty {
+                    dbManager.workingSetSignals.scanFoundFileChanges()
+                }
                 let pendingLocalChanges = dbManager.pendingWorkingSetChanges(since: date)
 
                 let changes = ChangeSet(

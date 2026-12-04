@@ -36,6 +36,34 @@ final class WorkingSetSignalTracker: @unchecked Sendable {
     private var scansStarted = 0
     private var oldestUnansweredSignal: SuspendingClock.Instant?
     private var lastScanStart: SuspendingClock.Instant?
+    private var lastTargetedScan = [String: SuspendingClock.Instant]()
+    private var heldBackFolders = Set<String>()
+    private var heldBackReleaseScheduled = false
+    private var currentScanFolders = Set<String>()
+
+    ///
+    /// What to do about a push notification that named folders, see ``recordPushSignal(folders:at:)``.
+    ///
+    struct PushSignalDecision: Equatable {
+        /// Whether some of the folders must be scanned now, so the working set has to be signalled now.
+        var signalNow: Bool
+        /// When set, some folders were held back; call ``releaseHeldBackFolders(at:)`` after this delay and signal
+        /// the working set if it returns `true`.
+        var releaseHeldBackAfter: Duration?
+    }
+
+    ///
+    /// How long a folder read by a targeted scan is not read again because of another push notification, unless
+    /// that scan found changed files (see ``scanFoundFileChanges()``).
+    ///
+    /// Some servers change a folder's ETag whenever it is read, for example an external storage that checks for
+    /// changes on every access and cannot scan an unreadable subfolder. The server then announces the change it made
+    /// itself, the next targeted scan reads the folder again, and the loop runs every few seconds. Such a scan finds
+    /// nothing but folders with a new ETag. Holding those folders back bounds the loop to one round per cooldown.
+    /// Folders where a scan found changed files are not held back, so a series of uploads, such as photos from a phone,
+    /// keeps appearing one by one.
+    ///
+    static let pushedFolderScanCooldown: Duration = .seconds(60)
 
     ///
     /// How long a signal may stay unanswered before the system is considered to have stopped asking for changes.
@@ -92,6 +120,74 @@ final class WorkingSetSignalTracker: @unchecked Sendable {
     }
 
     ///
+    /// Note that a push notification from the server named the given folders as changed.
+    ///
+    /// Folders that a targeted scan started reading less than ``pushedFolderScanCooldown`` ago are held back until
+    /// the cooldown has passed; the others are requested for the next scan as in ``recordSignal(folders:at:)``.
+    ///
+    /// - Parameter folders: The `ocId` of each materialised folder the notification named.
+    /// - Returns: Whether to signal now, and when to release held-back folders. No release delay is returned while
+    ///   an earlier release is still scheduled; that release takes the newly held-back folders along.
+    ///
+    func recordPushSignal(folders: Set<String>, at now: SuspendingClock.Instant = .now) -> PushSignalDecision {
+        lock.lock()
+        defer { lock.unlock() }
+
+        var dueFolders = Set<String>()
+        var latestCooldownEnd: SuspendingClock.Instant?
+
+        for folder in folders {
+            if let lastScan = lastTargetedScan[folder], now < lastScan + Self.pushedFolderScanCooldown {
+                let cooldownEnd = lastScan + Self.pushedFolderScanCooldown
+                latestCooldownEnd = max(latestCooldownEnd ?? cooldownEnd, cooldownEnd)
+                heldBackFolders.insert(folder)
+            } else {
+                dueFolders.insert(folder)
+            }
+        }
+
+        if !dueFolders.isEmpty {
+            signalCount += 1
+            requestedFolders.formUnion(dueFolders)
+        }
+
+        if !folders.isEmpty {
+            oldestUnansweredSignal = oldestUnansweredSignal ?? now
+        }
+
+        var releaseDelay: Duration?
+
+        if let latestCooldownEnd, !heldBackReleaseScheduled {
+            heldBackReleaseScheduled = true
+            releaseDelay = now.duration(to: latestCooldownEnd)
+        }
+
+        return PushSignalDecision(signalNow: !dueFolders.isEmpty, releaseHeldBackAfter: releaseDelay)
+    }
+
+    ///
+    /// Request the folders held back by ``recordPushSignal(folders:at:)`` for the next scan.
+    ///
+    /// - Returns: `true` when folders were released, so the working set must be signalled.
+    ///
+    func releaseHeldBackFolders(at now: SuspendingClock.Instant = .now) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+
+        heldBackReleaseScheduled = false
+
+        guard !heldBackFolders.isEmpty else {
+            return false
+        }
+
+        signalCount += 1
+        requestedFolders.formUnion(heldBackFolders)
+        heldBackFolders = []
+        oldestUnansweredSignal = oldestUnansweredSignal ?? now
+        return true
+    }
+
+    ///
     /// Note that the working set is being scanned for changes. Calling it again, for a scan the system restarted,
     /// replaces the earlier mark.
     ///
@@ -108,9 +204,47 @@ final class WorkingSetSignalTracker: @unchecked Sendable {
         lastScanStart = now
 
         let scope: ScanScope = everythingRequested || requestedFolders.isEmpty ? .everything : .folders(requestedFolders)
+
+        lastTargetedScan = lastTargetedScan.filter { now < $0.value + Self.pushedFolderScanCooldown }
+
+        if case let .folders(folders) = scope {
+            for folder in folders {
+                lastTargetedScan[folder] = now
+            }
+            currentScanFolders = folders
+        } else {
+            currentScanFolders = []
+        }
+
         everythingRequested = false
         requestedFolders = []
         return scope
+    }
+
+    ///
+    /// Note that the scan marked by ``scanStarted(at:)`` found changed, new or deleted files, or deleted folders, so
+    /// the pushes about its folders were real changes and not the server announcing that it was read.
+    ///
+    /// Ends the cooldown of the scan's folders and requests those of them held back meanwhile for the next scan; the
+    /// working set then has to be signalled again after the scan, as ``scanFinished()`` reports.
+    ///
+    func scanFoundFileChanges() {
+        lock.lock()
+        defer { lock.unlock() }
+
+        for folder in currentScanFolders {
+            lastTargetedScan[folder] = nil
+        }
+
+        let released = heldBackFolders.intersection(currentScanFolders)
+
+        guard !released.isEmpty else {
+            return
+        }
+
+        heldBackFolders.subtract(released)
+        requestedFolders.formUnion(released)
+        signalCount += 1
     }
 
     ///
