@@ -103,4 +103,16 @@ struct DatabaseNotReadyTests {
 
         #expect((error as? NSFileProviderError)?.code == .notAuthenticated)
     }
+
+    @Test("Providing the working-set enumerator is refused as not yet authenticated")
+    func workingSetEnumerator() {
+        let provider = makeExtension()
+        defer { provider.invalidate() }
+
+        #expect {
+            _ = try provider.enumerator(for: .workingSet, request: NSFileProviderRequest())
+        } throws: { error in
+            (error as? NSFileProviderError)?.code == .notAuthenticated
+        }
+    }
 }
