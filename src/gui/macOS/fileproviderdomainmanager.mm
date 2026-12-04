@@ -108,8 +108,35 @@ public:
             [manager reconnectWithCompletionHandler:^(NSError *error) { reply(nil, error); }];
         });
         if (reconnected) {
+            releaseServerUnreachableThrottle(domain, manager);
             signalEnumerator(domain);
         }
+    }
+
+    /**
+     * @brief Let the system retry what failed while the domain was disconnected.
+     *
+     * While a domain is disconnected (e.g. the app was closed) the system fails every pending
+     * operation with `NSFileProviderErrorServerUnreachable` and throttles it. Reconnecting does
+     * not release that throttle, so items keep their error badge for minutes until the back-off
+     * expires. Telling the system the error is resolved makes it retry them now.
+     */
+    void releaseServerUnreachableThrottle(NSFileProviderDomain *domain, NSFileProviderManager *manager)
+    {
+        const auto domainIdentifier = QString::fromNSString(domain.identifier);
+        NSError * const serverUnreachableError = [NSError errorWithDomain:NSFileProviderErrorDomain
+                                                                     code:NSFileProviderErrorServerUnreachable
+                                                                 userInfo:nil];
+
+        qCInfo(lcMacFileProviderDomainManager) << "Releasing items throttled while disconnected for domain" << domainIdentifier;
+
+        [manager signalErrorResolved:serverUnreachableError completionHandler:^(NSError * const error) {
+            if (error) {
+                qCWarning(lcMacFileProviderDomainManager) << "Could not release throttled items for domain"
+                                                          << domainIdentifier
+                                                          << ":" << QString::fromNSString(error.localizedDescription);
+            }
+        }];
     }
 
     /**
