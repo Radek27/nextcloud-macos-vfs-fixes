@@ -46,11 +46,15 @@ public final class Item: NSObject, NSFileProviderItem, Sendable {
         }
 
         if lockStateAllowsModifications {
-            if permissions.contains("D") { // Deletable
+            let deletable = permissions.contains("D")
+
+            if deletable {
                 capabilities.insert(.allowsDeleting)
             }
 
-            if remoteSupportsTrash, !isLockFileName(filename) {
+            // Trashing is a server-side DELETE, so it needs "D" too; without it the
+            // server answers 403 and the item is stuck with an error badge.
+            if remoteSupportsTrash, deletable, !isLockFileName(filename) {
                 capabilities.insert(.allowsTrashing)
             }
 
@@ -59,7 +63,13 @@ public final class Item: NSObject, NSFileProviderItem, Sendable {
             }
 
             if permissions.contains("NV") { // Renameable, moveable
-                capabilities.formUnion([.allowsRenaming, .allowsReparenting])
+                capabilities.insert(.allowsRenaming)
+                // The server only lets an item leave its folder if it may be deleted
+                // there (MOVE → 403 "… cannot be deleted"). Renaming in place does not
+                // need "D".
+                if deletable {
+                    capabilities.insert(.allowsReparenting)
+                }
             }
 
             if permissions.contains("CK"), metadata.directory { // Folder not changeable but adding sub-files & -folders
