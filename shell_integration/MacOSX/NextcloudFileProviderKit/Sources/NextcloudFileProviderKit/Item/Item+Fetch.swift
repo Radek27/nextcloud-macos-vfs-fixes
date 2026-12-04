@@ -199,15 +199,26 @@ public extension Item {
             }
 
         } else {
+            // Finder draws the download pie from this progress; without a total it shows nothing.
+            let expectedSize = max(updatedMetadata.size, 1)
+            progress.totalUnitCount = expectedSize
+            let itemIdentifier = itemIdentifier
             let (_, _, error) = await remoteInterface.downloadAsync(
                 serverUrlFileName: serverUrlFileName,
                 fileNameLocalPath: localPath.path,
                 account: account.ncKitAccount,
                 options: .init(),
-                requestHandler: { _ in },
-                taskHandler: { _ in },
-                progressHandler: { _ in }
+                requestHandler: { progress.setHandlersFromAfRequest($0) },
+                taskHandler: { task in
+                    if let domain {
+                        NSFileProviderManager(for: domain)?.register(task, forItemWithIdentifier: itemIdentifier, completionHandler: { _ in })
+                    }
+                },
+                progressHandler: { downloadProgress in
+                    progress.completedUnitCount = min(max(downloadProgress.completedUnitCount, 0), expectedSize)
+                }
             )
+            progress.completedUnitCount = expectedSize
 
             if error != .success {
                 logger.error("Could not acquire contents of item.", [.item: ocId, .name: updatedMetadata.fileName, .error: error])
