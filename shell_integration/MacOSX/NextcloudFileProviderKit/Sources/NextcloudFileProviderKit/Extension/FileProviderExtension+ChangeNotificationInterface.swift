@@ -23,6 +23,45 @@ extension FileProviderExtension: ChangeNotificationInterface {
     }
 
     ///
+    /// Signal the working set for changes a push notification from the server located in the given visited folders.
+    ///
+    /// Unlike ``notifyChange(inFolders:)`` this holds back folders a targeted scan read only shortly before (see
+    /// ``WorkingSetSignalTracker/pushedFolderScanCooldown``), so a server that changes folders whenever they are read
+    /// cannot drive an endless scan loop.
+    ///
+    /// - Parameter folders: The `ocId` of each visited folder the notification named.
+    ///
+    func notifyPushedChange(inFolders folders: Set<String>) {
+        guard let tracker = dbManager?.workingSetSignals else {
+            notifyChange()
+            return
+        }
+
+        let decision = tracker.recordPushSignal(folders: folders)
+
+        if decision.signalNow {
+            signalWorkingSet()
+        }
+
+        if let delay = decision.releaseHeldBackAfter {
+            logger.info("Folders named by a push were scanned shortly before; checking them again in \(delay.components.seconds) s.", [.item: folders.sorted().joined(separator: ",")])
+
+            Task { [weak self] in
+                try? await Task.sleep(for: delay)
+
+                guard let self, tracker.releaseHeldBackFolders() else {
+                    return
+                }
+
+                logger.info("Signalling the working set for folders held back after a push.")
+                signalWorkingSet()
+            }
+        }
+
+        reportRemoteChangesStalled()
+    }
+
+    ///
     /// Tell the app whether the system has stopped answering working-set signals, so it can warn that server changes no
     /// longer arrive. Nothing is reported while synchronization is blocked, because then the refusal is intended.
     ///
