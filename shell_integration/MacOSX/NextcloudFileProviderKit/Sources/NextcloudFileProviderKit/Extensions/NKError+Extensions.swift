@@ -19,12 +19,12 @@ extension NKError {
     }
 
     ///
-    /// An error for a condition that ends by itself, such as a file locked on the server or a chunked upload that must start over, so that the system retries the operation on this item later.
+    /// An error for a condition that ends by itself, such as a file locked on the server, a chunked upload that must start over, or a full local disk while preparing an upload chunk, so that the system retries the operation on this item later.
     ///
     /// It is deliberately outside the `NSFileProviderError` domain: `cannotSynchronize` is not retried until the item changes again, and `serverUnreachable` would report the whole server as unreachable. The modification path returns the same kind of error for a rejected `If-Match`.
     ///
     var transientItemError: Error? {
-        guard isLockedError || isMissingLocalChunkError else {
+        guard isLockedError || mustRestartChunkedUpload || isChunkUploadDiskFullError else {
             return nil
         }
 
@@ -39,6 +39,28 @@ extension NKError {
     var isMissingLocalChunkError: Bool {
         let nsError = error as NSError
         return nsError.domain == "chunkedFile" && nsError.code == -6
+    }
+
+    ///
+    /// The stored chunk list cannot be used any more, so the chunked upload must start over from the first chunk.
+    ///
+    var mustRestartChunkedUpload: Bool {
+        if isMissingLocalChunkError {
+            return true
+        }
+        let nsError = error as NSError
+        return nsError.domain == streamingChunkedUploadErrorDomain
+            && nsError.code == (NKError.chunkUploadPlanMismatch.error as NSError).code
+    }
+
+    ///
+    /// Not enough local disk space for the next upload chunk. Ends by itself once other uploads finish or space is
+    /// freed, so it is retried instead of failing the item for good.
+    ///
+    var isChunkUploadDiskFullError: Bool {
+        let nsError = error as NSError
+        return nsError.domain == streamingChunkedUploadErrorDomain
+            && nsError.code == (NKError.chunkUploadDiskFull.error as NSError).code
     }
 
     var isUnauthenticatedError: Bool {
