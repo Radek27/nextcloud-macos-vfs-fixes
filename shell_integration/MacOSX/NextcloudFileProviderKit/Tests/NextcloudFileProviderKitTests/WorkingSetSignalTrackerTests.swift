@@ -302,4 +302,40 @@ struct WorkingSetSignalTrackerTests {
         #expect(tracker.scanFinished() == false)
         #expect(tracker.releaseHeldBackFolders(at: start + .seconds(60)))
     }
+
+    // MARK: - Following up signals the system dropped
+
+    @Test("A signal with no scan started since needs a follow-up")
+    func unansweredSignalNeedsFollowUp() {
+        let tracker = WorkingSetSignalTracker()
+        _ = tracker.scanStarted()
+        _ = tracker.scanFinished()
+        let sentAt = tracker.scanCount
+        _ = tracker.recordPushSignal(folders: ["photos"])
+        #expect(tracker.signalNeedsFollowUp(sentAtScanCount: sentAt))
+    }
+
+    @Test("A signal answered by a scan needs no follow-up")
+    func answeredSignalNeedsNoFollowUp() {
+        let tracker = WorkingSetSignalTracker()
+        let sentAt = tracker.scanCount
+        tracker.recordSignal()
+        _ = tracker.scanStarted()
+        #expect(tracker.signalNeedsFollowUp(sentAtScanCount: sentAt) == false, "scan running")
+        _ = tracker.scanFinished()
+        #expect(tracker.signalNeedsFollowUp(sentAtScanCount: sentAt) == false, "scan done")
+    }
+
+    @Test("Nothing waiting for a scan needs no follow-up")
+    func nothingPendingNeedsNoFollowUp() {
+        let tracker = WorkingSetSignalTracker()
+        let start = SuspendingClock.now
+        _ = tracker.recordPushSignal(folders: ["a"], at: start)
+        _ = tracker.scanStarted(at: start)
+        _ = tracker.scanFinished()
+        let sentAt = tracker.scanCount
+        // Only a held-back folder: its release signals later by itself.
+        _ = tracker.recordPushSignal(folders: ["a"], at: start + .seconds(1))
+        #expect(tracker.signalNeedsFollowUp(sentAtScanCount: sentAt) == false)
+    }
 }

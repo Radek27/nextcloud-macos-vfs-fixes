@@ -79,7 +79,17 @@ extension FileProviderExtension: ChangeNotificationInterface {
         app?.reportRemoteChangesStalled?(stalled, forDomainIdentifier: domain.identifier.rawValue)
     }
 
-    private func signalWorkingSet() {
+    ///
+    /// How long to wait for the system to start a scan after a signal before signalling once more.
+    ///
+    static let signalFollowUpDelay: Duration = .seconds(5)
+
+    ///
+    /// Signal the working set. When no scan is running, check after ``signalFollowUpDelay`` whether the system started
+    /// one, and signal once more if not: it sometimes drops a signal that arrives just after a scan ended. While a scan
+    /// runs, the enumerator signals again after it instead.
+    ///
+    private func signalWorkingSet(followingUp: Bool = true) {
         guard let fpManager = NSFileProviderManager(for: domain) else {
             logger.error("Could not get file provider manager for domain \(domain.displayName), cannot notify changes")
             return
@@ -89,6 +99,23 @@ extension FileProviderExtension: ChangeNotificationInterface {
             if error != nil {
                 self.logger.error("Error signalling enumerator for working set, received error: \(error!.localizedDescription)")
             }
+        }
+
+        guard followingUp, let tracker = dbManager?.workingSetSignals, !tracker.isScanInProgress else {
+            return
+        }
+
+        let scanCount = tracker.scanCount
+
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.signalFollowUpDelay)
+
+            guard let self, tracker.signalNeedsFollowUp(sentAtScanCount: scanCount) else {
+                return
+            }
+
+            logger.info("The system did not start a working-set scan after a signal; signalling once more.")
+            signalWorkingSet(followingUp: false)
         }
     }
 }

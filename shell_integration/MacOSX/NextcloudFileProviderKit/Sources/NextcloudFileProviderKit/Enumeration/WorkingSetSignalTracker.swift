@@ -248,6 +248,22 @@ final class WorkingSetSignalTracker: @unchecked Sendable {
     }
 
     ///
+    /// Whether a working-set signal sent when ``scanCount`` was `scanCount` has gone unanswered and should be sent once
+    /// more: no scan has started since, none is running, and a request is still waiting for a scan.
+    ///
+    /// The system sometimes drops a signal that arrives just after it delivered the last batch of a scan. Signals that
+    /// arrive while a scan runs are handled by ``scanFinished()`` instead.
+    ///
+    func signalNeedsFollowUp(sentAtScanCount scanCount: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+
+        return scansStarted == scanCount
+            && signalCountAtScanStart == nil
+            && (everythingRequested || !requestedFolders.isEmpty)
+    }
+
+    ///
     /// Note that the changes of the scan have been delivered.
     ///
     /// - Returns: `true` when a change notification arrived since ``scanStarted()``, so the working set must be
