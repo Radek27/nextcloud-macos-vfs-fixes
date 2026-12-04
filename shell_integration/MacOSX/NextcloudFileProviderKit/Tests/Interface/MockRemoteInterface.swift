@@ -586,6 +586,19 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
 
     /// When set, a chunked upload returns this error before any chunk is written or uploaded.
     public var chunkedUploadError: NKError?
+    /// Replaces the simulated chunked upload, for tests that run the real chunked upload against a simulated server.
+    /// Receives the local path, remote path, upload identifier, chunk size, remaining chunks, chunk directory and the
+    /// start and per-chunk handlers.
+    public var chunkedUploadOverride: ((
+        _ localPath: String,
+        _ remotePath: String,
+        _ uploadIdentifier: String,
+        _ chunkSize: Int,
+        _ remainingChunks: [RemoteFileChunk],
+        _ chunksDirectory: URL,
+        _ chunkUploadStartHandler: @escaping ([RemoteFileChunk]) -> Void,
+        _ chunkUploadCompleteHandler: @escaping (RemoteFileChunk) -> Void
+    ) async -> (file: NKFile?, error: NKError))?
     public var pagination: Bool
     public var expectedEnumerationPaginationTokens: [String: String] = [:]
     public var forceNextPageOnLastContentPage: Bool = false
@@ -941,6 +954,14 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
 
         if let chunkedUploadError {
             return (account.ncKitAccount, nil, returnsChunkUploadDirectory ? tempDirectoryUrl : nil, chunkedUploadError)
+        }
+
+        if let chunkedUploadOverride {
+            let (file, error) = await chunkedUploadOverride(
+                localPath, remotePath, remoteChunkStoreFolderName, chunkSize, remainingChunks, tempDirectoryUrl,
+                chunkUploadStartHandler, chunkUploadCompleteHandler
+            )
+            return (account.ncKitAccount, file, tempDirectoryUrl, error)
         }
 
         // Access local file and gather metadata

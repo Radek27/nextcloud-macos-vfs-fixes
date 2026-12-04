@@ -26,13 +26,20 @@ contents. When a modification date is available, `chunkUploadIdentifier()`
 derives it from:
 
 - the File Provider item identifier;
-- the local file size; and
-- the modification date, rounded to seconds.
+- the local file size;
+- the modification date, rounded to seconds; and
+- a SHA-256 fingerprint of the contents (`contentFingerprint(ofFileAt:)`).
+
+The fingerprint catches changes that keep the size and modification date, for
+example from tools that restore the old date (`cp -p`, `rsync -t`). Without it,
+such a change would resume the old upload and the server would join old and new
+chunks. If the file cannot be read for the fingerprint, the upload uses a unique
+identifier and is not resumed.
 
 The item identifier forms a prefix shared by all upload attempts for that
-item. Repeating an upload with the same size and modification date produces
-the same identifier and can resume the existing attempt. A changed size or
-modification date produces a different identifier, so chunks from an older
+item. Repeating an upload with the same size, modification date and contents produces
+the same identifier and can resume the existing attempt. A changed size,
+modification date or content produces a different identifier, so chunks from an older
 version are not reused for new contents. The File Provider model is expected
 to provide a changed content modification date when contents change.
 

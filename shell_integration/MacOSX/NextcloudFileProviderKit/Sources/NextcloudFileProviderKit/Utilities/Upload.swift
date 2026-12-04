@@ -2,6 +2,7 @@
 //  SPDX-License-Identifier: LGPL-3.0-or-later
 
 import Alamofire
+import CryptoKit
 import Foundation
 import NextcloudCapabilitiesKit
 import NextcloudKit
@@ -32,8 +33,15 @@ func chunkUploadIdentifierPrefix(forItemWithIdentifier itemIdentifier: String) -
 /// id is used: this forgoes resume for that upload but never risks a bad splice. In the File Provider
 /// model a real content change always bumps `contentModificationDate` (that is how the change was
 /// detected), so equal `(size, modificationDate)` reliably means identical content.
+///
+/// `contentFingerprint` (see ``contentFingerprint(ofFileAt:)``) also binds the identifier to the bytes. Without it,
+/// a file changed by a tool that keeps the old size and modification time (`cp -p`, `rsync -t`, `touch -r`) would
+/// resume the old upload: the server would join the old chunks it already has with new ones from the changed file.
 func chunkUploadIdentifier(
-    forItemWithIdentifier itemIdentifier: String, fileSize: Int64, modificationDate: Date?
+    forItemWithIdentifier itemIdentifier: String,
+    fileSize: Int64,
+    modificationDate: Date?,
+    contentFingerprint: String? = nil
 ) -> String {
     let prefix = chunkUploadIdentifierPrefix(forItemWithIdentifier: itemIdentifier)
 
@@ -42,7 +50,41 @@ func chunkUploadIdentifier(
     }
 
     let mtimeSeconds = Int64(modificationDate.timeIntervalSince1970.rounded())
-    return "\(prefix)\(fileSize)_\(mtimeSeconds)"
+    guard let contentFingerprint else {
+        return "\(prefix)\(fileSize)_\(mtimeSeconds)"
+    }
+    return "\(prefix)\(fileSize)_\(mtimeSeconds)_\(contentFingerprint)"
+}
+
+/// A short SHA-256 of the file's content (32 hex characters), or `nil` if the file cannot be read or the task is
+/// cancelled. Reads the whole file once; on a Mac with an SSD that takes seconds even for a file of many gigabytes,
+/// far less than uploading it.
+func contentFingerprint(ofFileAt path: String) -> String? {
+    guard let handle = FileHandle(forReadingAtPath: path) else {
+        return nil
+    }
+    defer { try? handle.close() }
+
+    var hasher = SHA256()
+    while true {
+        if Task.isCancelled {
+            return nil
+        }
+
+        let block: Data?
+        do {
+            block = try autoreleasepool { try handle.read(upToCount: 8 * 1024 * 1024) }
+        } catch {
+            return nil
+        }
+        // `read(upToCount:)` returns nil or empty data at the end of the file.
+        guard let block, !block.isEmpty else {
+            break
+        }
+        hasher.update(data: block)
+    }
+
+    return hasher.finalize().prefix(16).map { String(format: "%02x", $0) }.joined()
 }
 
 func upload(
@@ -142,8 +184,14 @@ func upload(
         return (ocId, etag, date as? Date, size, remoteError)
     }
 
+    // Binds a resume to the exact content. If the file cannot be read for the fingerprint, do not resume at all
+    // (a unique identifier): resuming without knowing the content could mix old and new chunks.
+    let fingerprint = contentFingerprint(ofFileAt: localFilePath)
     let chunkUploadId = chunkUploadIdentifier(
-        forItemWithIdentifier: itemIdentifier, fileSize: fileSize, modificationDate: modificationDate
+        forItemWithIdentifier: itemIdentifier,
+        fileSize: fileSize,
+        modificationDate: fingerprint == nil ? nil : modificationDate,
+        contentFingerprint: fingerprint
     )
 
     uploadLogger.info(

@@ -214,7 +214,8 @@ final class UploadTests: NextcloudFileProviderKitTestCase {
         let uploadId = chunkUploadIdentifier(
             forItemWithIdentifier: itemIdentifier,
             fileSize: Int64(data.count),
-            modificationDate: modificationDate
+            modificationDate: modificationDate,
+            contentFingerprint: contentFingerprint(ofFileAt: fileUrl.path)
         )
 
         let previousUploadedChunkNum = 1
