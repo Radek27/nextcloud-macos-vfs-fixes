@@ -79,6 +79,18 @@ public protocol RemoteInterface: Sendable {
         taskHandler: @Sendable @escaping (_ task: URLSessionTask) -> Void
     ) async -> (account: String, data: Data?, error: NKError)
 
+    ///
+    /// Copy a file or folder on the server (WebDAV `COPY`), without transferring its contents through this device.
+    ///
+    func copy(
+        remotePathSource: String,
+        remotePathDestination: String,
+        overwrite: Bool,
+        account: Account,
+        options: NKRequestOptions,
+        taskHandler: @Sendable @escaping (_ task: URLSessionTask) -> Void
+    ) async -> (account: String, data: Data?, error: NKError)
+
     func downloadAsync(
         serverUrlFileName: Any,
         fileNameLocalPath: String,

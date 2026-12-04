@@ -114,6 +114,12 @@ extension FileProviderExtension: NSFileProviderCustomAction {
                 // a folder-appropriate menu label ("Remove downloaded items").
                 // `evictItem` recurses into a directory's contents (#10085).
                 return performEvictAction(onItemsWithIdentifiers: itemIdentifiers, completionHandler: completionHandler)
+            case .copyOnServer:
+                return performCopyOnServerAction(onItemsWithIdentifiers: itemIdentifiers, completionHandler: completionHandler)
+            case .pasteOnServer:
+                return performPasteOnServerAction(onItemsWithIdentifiers: itemIdentifiers, completionHandler: completionHandler)
+            case .duplicateOnServer:
+                return performDuplicateOnServerAction(onItemsWithIdentifiers: itemIdentifiers, completionHandler: completionHandler)
             default:
                 logger.error("Unsupported action: \(actionIdentifier.rawValue)")
                 completionHandler(NSError(domain: NSCocoaErrorDomain, code: NSFeatureUnsupportedError))

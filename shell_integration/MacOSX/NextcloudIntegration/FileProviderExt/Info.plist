@@ -93,6 +93,30 @@
 				<key>NSExtensionFileProviderActionName</key>
 				<string>Copy Internal Link</string>
 			</dict>
+			<dict>
+				<key>NSExtensionFileProviderActionActivationRule</key>
+				<string>SUBQUERY ( fileproviderItems, $fileproviderItem, $fileproviderItem.userInfo.displayServerCopy == true ).@count &gt; 0</string>
+				<key>NSExtensionFileProviderActionIdentifier</key>
+				<string>com.nextcloud.desktopclient.FileProviderExt.CopyOnServerAction</string>
+				<key>NSExtensionFileProviderActionName</key>
+				<string>Copy on Server</string>
+			</dict>
+			<dict>
+				<key>NSExtensionFileProviderActionActivationRule</key>
+				<string>fileproviderItems.@count == 1 AND SUBQUERY ( fileproviderItems, $fileproviderItem, $fileproviderItem.userInfo.displayPasteOnServer == true ).@count == 1</string>
+				<key>NSExtensionFileProviderActionIdentifier</key>
+				<string>com.nextcloud.desktopclient.FileProviderExt.PasteOnServerAction</string>
+				<key>NSExtensionFileProviderActionName</key>
+				<string>Paste Here on Server</string>
+			</dict>
+			<dict>
+				<key>NSExtensionFileProviderActionActivationRule</key>
+				<string>SUBQUERY ( fileproviderItems, $fileproviderItem, $fileproviderItem.userInfo.displayServerCopy == true ).@count &gt; 0</string>
+				<key>NSExtensionFileProviderActionIdentifier</key>
+				<string>com.nextcloud.desktopclient.FileProviderExt.DuplicateOnServerAction</string>
+				<key>NSExtensionFileProviderActionName</key>
+				<string>Duplicate on Server</string>
+			</dict>
 		</array>
 		<key>NSExtensionFileProviderAllowsContextualMenuDownloadEntry</key>
 		<false/>
