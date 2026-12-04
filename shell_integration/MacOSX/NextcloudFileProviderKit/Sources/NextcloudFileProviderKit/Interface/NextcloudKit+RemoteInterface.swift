@@ -120,7 +120,7 @@ extension NextcloudKit: RemoteInterface {
         chunkCounter _: @escaping (_ counter: Int) -> Void = { _ in },
         log: any FileProviderLogging,
         chunkUploadStartHandler: @escaping (_ filesChunk: [RemoteFileChunk]) -> Void = { _ in },
-        requestHandler _: @escaping (_ request: UploadRequest) -> Void = { _ in },
+        requestHandler: @escaping (_ request: UploadRequest) -> Void = { _ in },
         taskHandler: @escaping (_ task: URLSessionTask) -> Void = { _ in },
         progressHandler: @escaping (Progress) -> Void = { _ in },
         chunkUploadCompleteHandler: @escaping (_ fileChunk: RemoteFileChunk) -> Void = { _ in }
@@ -130,84 +130,69 @@ extension NextcloudKit: RemoteInterface {
         guard let remotePathComponents = chunkedUploadRemotePathComponents(from: remotePath) else {
             return ("", nil, nil, .urlError)
         }
-        let localUrl = URL(fileURLWithPath: localPath)
-
-        let fm = FileManager.default
         let chunksOutputDirectoryUrl =
-            fm.temporaryDirectory.appendingPathComponent(remoteChunkStoreFolderName)
-        do {
-            try fm.createDirectory(at: chunksOutputDirectoryUrl, withIntermediateDirectories: true)
-        } catch {
-            logger.error(
-                """
-                Could not create temporary directory for chunked files: \(error)
-                """
-            )
+            FileManager.default.temporaryDirectory.appendingPathComponent(remoteChunkStoreFolderName)
+
+        guard let nkSession = nkCommonInstance.nksessions.session(forAccount: account.ncKitAccount) else {
+            logger.error("No NextcloudKit session for the account. Cannot upload in chunks.")
             return ("", nil, nil, .urlError)
         }
 
-        var directory = localUrl.deletingLastPathComponent().path
-        if directory.last == "/" {
-            directory.removeLast()
-        }
-        let fileChunksOutputDirectory = chunksOutputDirectoryUrl.path
-        let fileName = localUrl.lastPathComponent
-        let destinationFileName = remotePathComponents.destinationFileName
         let serverUrl = remotePathComponents.serverUrl
-        let fileChunks = remainingChunks.toNcKitChunks()
+        let chunkFolderUrl = nkSession.urlBase + "/" + nkSession.dav + "/uploads/" + nkSession.userId + "/"
+            + remoteChunkStoreFolderName
+        let destinationUrl = NKDav.homeURLString(urlBase: nkSession.urlBase, userId: nkSession.userId)
+            + serverUrl.replacingOccurrences(
+                of: NKDav.homeURLStringNoSlash(urlBase: nkSession.urlBase, userId: nkSession.userId), with: ""
+            )
+            + "/" + remotePathComponents.destinationFileName
 
         logger.info(
             """
-            Beginning chunked upload of: \(localPath)
-                directory: \(directory)
-                fileChunksOutputDirectory: \(fileChunksOutputDirectory)
-                fileName: \(fileName)
-                destinationFileName: \(destinationFileName)
+            Beginning streaming chunked upload of: \(localPath)
+                chunkFolderUrl: \(chunkFolderUrl)
+                destinationUrl: \(destinationUrl)
+                chunksDirectory: \(chunksOutputDirectoryUrl.path)
                 date: \(modificationDate?.debugDescription ?? "")
                 creationDate: \(creationDate?.debugDescription ?? "")
-                serverUrl: \(serverUrl)
-                chunkFolder: \(remoteChunkStoreFolderName)
-                filesChunk: \(fileChunks)
+                remainingChunks: \(remainingChunks.count)
                 chunkSize: \(chunkSize)
             """
         )
 
-        do {
-            let (account, file) = try await uploadChunkAsync(
-                directory: directory,
-                fileChunksOutputDirectory: fileChunksOutputDirectory,
-                fileName: fileName,
-                destinationFileName: destinationFileName,
-                date: modificationDate,
-                creationDate: creationDate,
-                serverUrl: serverUrl,
-                chunkFolder: remoteChunkStoreFolderName,
-                filesChunk: fileChunks,
-                chunkSize: chunkSize,
-                account: account.ncKitAccount,
-                options: options,
-                uploadStart: { processedChunks in
-                    let chunks = RemoteFileChunk.fromNcKitChunks(processedChunks, remoteChunkStoreFolderName: remoteChunkStoreFolderName)
-                    chunkUploadStartHandler(chunks)
-                },
-                uploadTaskHandler: taskHandler,
-                uploadProgressHandler: { totalBytesExpected, totalBytes, _ in
-                    let currentProgress = Progress(totalUnitCount: totalBytesExpected)
-                    currentProgress.completedUnitCount = totalBytes
-                    progressHandler(currentProgress)
-                },
-                uploaded: { uploadedChunk in
-                    let chunk = RemoteFileChunk(ncKitChunk: uploadedChunk, remoteChunkStoreFolderName: remoteChunkStoreFolderName)
-                    chunkUploadCompleteHandler(chunk)
-                }
-            )
+        // Writes one chunk at a time instead of copying the whole file first (StreamingChunkedUpload.swift).
+        let (file, nkError) = await streamChunkedUpload(
+            localPath: localPath,
+            chunkFolderUrl: chunkFolderUrl,
+            destinationUrl: destinationUrl,
+            chunkSize: chunkSize,
+            remainingChunks: remainingChunks.toNcKitChunks(),
+            chunksDirectory: chunksOutputDirectoryUrl,
+            creationDate: creationDate,
+            modificationDate: modificationDate,
+            options: options,
+            transport: NextcloudKitChunkUploadTransport(kit: self, account: account.ncKitAccount),
+            logger: logger,
+            chunkUploadStartHandler: { chunks in
+                chunkUploadStartHandler(
+                    RemoteFileChunk.fromNcKitChunks(chunks, remoteChunkStoreFolderName: remoteChunkStoreFolderName)
+                )
+            },
+            chunkUploadCompleteHandler: { chunk in
+                chunkUploadCompleteHandler(
+                    RemoteFileChunk(ncKitChunk: chunk, remoteChunkStoreFolderName: remoteChunkStoreFolderName)
+                )
+            },
+            requestHandler: requestHandler,
+            taskHandler: taskHandler,
+            progressHandler: { totalBytes, uploadedBytes in
+                let currentProgress = Progress(totalUnitCount: totalBytes)
+                currentProgress.completedUnitCount = uploadedBytes
+                progressHandler(currentProgress)
+            }
+        )
 
-            return (account, file, chunksOutputDirectoryUrl, .success)
-        } catch let nkError as NKError {
-            return (account.ncKitAccount, nil, chunksOutputDirectoryUrl, nkError)
-        } catch {
-            return (account.ncKitAccount, nil, chunksOutputDirectoryUrl, NKError.urlError)
-        }
+        return (account.ncKitAccount, file, chunksOutputDirectoryUrl, nkError)
     }
 
     public func removeLocalChunks(remoteChunkStoreFolderName: String) throws {
@@ -373,5 +358,95 @@ extension NextcloudKit: RemoteInterface {
         } else {
             return .authenticationError
         }
+    }
+}
+
+/// The server requests of a streaming chunked upload, done with NextcloudKit.
+struct NextcloudKitChunkUploadTransport: ChunkUploadTransport {
+    let kit: NextcloudKit
+    let account: String
+
+    func ensureChunkFolder(at url: String, options: NKRequestOptions) async -> (created: Bool, error: NKError) {
+        let readError = await kit.readFileOrFolderAsync(
+            serverUrlFileName: url, depth: "0", account: account, options: options
+        ).error
+
+        guard readError.errorCode == 404 else {
+            return (false, readError)
+        }
+
+        let createError = await kit.createFolderAsync(serverUrlFileName: url, account: account, options: options).error
+        return (createError == .success, createError)
+    }
+
+    func uploadChunk(
+        from localPath: String,
+        to url: String,
+        options: NKRequestOptions,
+        requestHandler: @escaping (UploadRequest) -> Void,
+        taskHandler: @escaping (URLSessionTask) -> Void,
+        progressHandler: @escaping (_ bytesSent: Int64) -> Void
+    ) async -> NKError {
+        await kit.uploadAsync(
+            serverUrlFileName: url,
+            fileNameLocalPath: localPath,
+            account: account,
+            options: options,
+            requestHandler: requestHandler,
+            taskHandler: taskHandler,
+            progressHandler: { progress in progressHandler(progress.completedUnitCount) }
+        ).error
+    }
+
+    func assembleChunks(
+        from sourceUrl: String,
+        to destinationUrl: String,
+        fileSize: Int64,
+        options: NKRequestOptions
+    ) async -> (file: NKFile?, error: NKError) {
+        let result = await kit.moveFileOrFolderAsync(
+            serverUrlFileNameSource: sourceUrl,
+            serverUrlFileNameDestination: destinationUrl,
+            overwrite: true,
+            account: account,
+            options: options
+        )
+
+        guard result.error == .success else {
+            return (nil, result.error)
+        }
+
+        // A successful assembly MOVE returns the new file's OC-FileID and OC-ETag, like a PUT does.
+        let common = kit.nkCommonInstance
+        let headers = result.responseData?.response?.allHeaderFields
+        guard let ocId = common.findHeader("oc-fileid", allHeaderFields: headers) else {
+            return (nil, .success)
+        }
+
+        let etag = common.normalizedETag(
+            common.findHeader("oc-etag", allHeaderFields: headers) ?? common.findHeader("etag", allHeaderFields: headers)
+        ) ?? ""
+        let date = common.findHeader("date", allHeaderFields: headers)?
+            .parsedDate(using: "EEE, dd MMM y HH:mm:ss zzz") ?? Date()
+        let separator = destinationUrl.lastIndex(of: "/") ?? destinationUrl.endIndex
+        let fileName = separator < destinationUrl.endIndex
+            ? String(destinationUrl[destinationUrl.index(after: separator)...])
+            : destinationUrl
+
+        let file = NKFile(
+            account: account,
+            date: date,
+            etag: etag,
+            fileName: fileName,
+            ocId: ocId,
+            size: fileSize,
+            serverUrl: String(destinationUrl[..<separator])
+        )
+        return (file, .success)
+    }
+
+    func readFile(at url: String, options: NKRequestOptions) async -> (file: NKFile?, error: NKError) {
+        let result = await kit.readFileOrFolderAsync(serverUrlFileName: url, depth: "0", account: account, options: options)
+        return (result.files?.first, result.error)
     }
 }

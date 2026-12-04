@@ -259,9 +259,9 @@ func upload(
         .objects(RemoteFileChunk.self)
         .where { $0.remoteChunkStoreFolderName == chunkUploadId }
         .isEmpty
-    // A resume reuses the stored chunk list and needs every chunk file on disk. Without them it can never succeed,
-    // so discard the stored upload: the retry then splits the original file again.
-    shouldRemoveLocalChunkUpload = chunkUploadCompleted || !hasRemainingChunks || nkError.isMissingLocalChunkError
+    // A resume reuses the stored chunk list. If that list cannot be used (chunk files missing, or it does not
+    // match the file's chunk layout), it can never succeed, so discard the stored upload: the retry starts over.
+    shouldRemoveLocalChunkUpload = chunkUploadCompleted || !hasRemainingChunks || nkError.mustRestartChunkedUpload
 
     if nkError == .success, file != nil {
         uploadLogger.info("File successfully uploaded in chunks.", [.url: remotePath])
