@@ -763,7 +763,8 @@ final class ItemCreateTests: NextcloudFileProviderKitTestCase {
         let chunkUploadId = chunkUploadIdentifier(
             forItemWithIdentifier: illegalChunkUploadId,
             fileSize: Int64(tempData.count),
-            modificationDate: modificationDate
+            modificationDate: modificationDate,
+            contentFingerprint: contentFingerprint(ofFileAt: tempUrl.path)
         )
         XCTAssertTrue(
             chunkUploadId.hasPrefix(

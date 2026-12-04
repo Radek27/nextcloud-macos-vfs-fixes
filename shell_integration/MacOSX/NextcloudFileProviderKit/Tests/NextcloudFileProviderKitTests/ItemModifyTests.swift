@@ -2648,7 +2648,8 @@ final class ItemModifyTests: NextcloudFileProviderKitTestCase {
             chunkUploadIdentifier(
                 forItemWithIdentifier: itemMetadata.ocId,
                 fileSize: Int64(newContents.count),
-                modificationDate: modificationDate
+                modificationDate: modificationDate,
+                contentFingerprint: contentFingerprint(ofFileAt: newContentsUrl.path)
             )
         )
     }
@@ -2676,7 +2677,8 @@ final class ItemModifyTests: NextcloudFileProviderKitTestCase {
         let uploadIdentifier = chunkUploadIdentifier(
             forItemWithIdentifier: itemMetadata.ocId,
             fileSize: Int64(newContents.count),
-            modificationDate: modificationDate
+            modificationDate: modificationDate,
+            contentFingerprint: contentFingerprint(ofFileAt: newContentsUrl.path)
         )
         var targetItemMetadata = SendableItemMetadata(value: itemMetadata)
         targetItemMetadata.date = modificationDate
@@ -2729,7 +2731,8 @@ final class ItemModifyTests: NextcloudFileProviderKitTestCase {
         let chunkUploadId = chunkUploadIdentifier(
             forItemWithIdentifier: itemMetadata.ocId,
             fileSize: Int64(newContents.count),
-            modificationDate: modificationDate
+            modificationDate: modificationDate,
+            contentFingerprint: contentFingerprint(ofFileAt: newContentsUrl.path)
         )
 
         let previousUploadedChunkNum = 1
