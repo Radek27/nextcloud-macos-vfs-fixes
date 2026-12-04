@@ -138,6 +138,10 @@ ownCloudGui::ownCloudGui(Application *parent)
 
 
 #ifdef BUILD_FILE_PROVIDER_MODULE
+    // FileProviderXPC caches an unreachable verdict for 5 minutes; check again just after it expires.
+    _fileProviderReachabilityRecheckTimer.setSingleShot(true);
+    _fileProviderReachabilityRecheckTimer.setInterval(std::chrono::seconds(5 * 60 + 5));
+    connect(&_fileProviderReachabilityRecheckTimer, &QTimer::timeout, this, &ownCloudGui::slotComputeOverallSyncStatus);
     connect(Mac::FileProvider::instance()->service(), &Mac::FileProviderService::syncStateChanged, this, &ownCloudGui::slotComputeOverallSyncStatus);
     connect(Mac::FileProvider::instance()->service(), &Mac::FileProviderService::showFileActionsDialog, _tray.data(), &Systray::slotShowFileProviderFileActionsDialog);
     connect(Mac::FileProvider::instance()->service(), &Mac::FileProviderService::showUnifiedSharingDialog, _tray.data(), &Systray::slotShowFileProviderUnifiedSharingDialog);
@@ -374,6 +378,9 @@ void ownCloudGui::slotComputeOverallSyncStatus()
             // domain might just be coming up. Only proper failure states (`Error`/`SetupError`)
             // earn the red icon.
             problemFileProviderAccounts.append(accountTooltipLabel);
+            if (!_fileProviderReachabilityRecheckTimer.isActive()) {
+                _fileProviderReachabilityRecheckTimer.start();
+            }
         } else {
             switch (fileProvider->service()->latestReceivedSyncStatusForAccount(accountState->account())) {
             case SyncResult::Undefined:

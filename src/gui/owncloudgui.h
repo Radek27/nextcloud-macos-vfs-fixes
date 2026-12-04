@@ -142,6 +142,9 @@ private:
     QPointer<Systray> _tray;
     QPointer<SettingsDialog> _settingsDialog;
     QPointer<LogBrowser> _logBrowser;
+    // Re-evaluates the tray icon once a cached "file provider unreachable" verdict expires.
+    // Without it a yellow icon computed during the cache window sticks until some unrelated event.
+    QTimer _fileProviderReachabilityRecheckTimer;
 
 #ifdef WITH_LIBCLOUDPROVIDERS
     QDBusConnection _bus;
