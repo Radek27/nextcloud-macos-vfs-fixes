@@ -564,7 +564,9 @@ import OSLog
 
         guard let dbManager else {
             logger.debug("Not providing enumerator for item because database is unavailable.", [.item: containerItemIdentifier])
-            throw NSFileProviderError(.cannotSynchronize)
+            // Retried once the setup signals that `.notAuthenticated` is resolved. After three `.cannotSynchronize`
+            // the system stops asking for working-set changes for good, so no server change reaches Finder again.
+            throw NSFileProviderError(.notAuthenticated)
         }
 
         return try Enumerator(
