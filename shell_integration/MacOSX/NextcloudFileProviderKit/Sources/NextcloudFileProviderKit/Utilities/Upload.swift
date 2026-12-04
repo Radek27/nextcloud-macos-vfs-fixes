@@ -124,7 +124,7 @@ func upload(
         let parentRemotePath = String(remotePath[..<lastSlash])
 
         if !parentRemotePath.isEmpty {
-            let (_, files, _, propfindError) = await remoteInterface.enumerate(remotePath: parentRemotePath, depth: .target, showHiddenFiles: true, includeHiddenFiles: [], requestBody: nil, account: account, options: options, taskHandler: taskHandler)
+            let (_, files, _, propfindError) = await remoteInterface.enumerate(remotePath: parentRemotePath, depth: .target, showHiddenFiles: true, includeHiddenFiles: [], requestBody: nil, account: account, options: options, taskHandler: { _ in })
 
             if propfindError == .success, let availableBytes = files.first?.quotaAvailableBytes, availableBytes >= 0, fileSize > availableBytes {
                 uploadLogger.info("Refusing upload: file size \(fileSize) bytes exceeds available server quota of \(availableBytes) bytes.", [.url: remotePath])
@@ -142,7 +142,7 @@ func upload(
             return chunkSize
         }
 
-        let (_, capabilities, _, error) = await remoteInterface.currentCapabilities(account: account, options: options, taskHandler: taskHandler)
+        let (_, capabilities, _, error) = await remoteInterface.currentCapabilities(account: account, options: options)
 
         guard error == .success,
               let capabilities,
