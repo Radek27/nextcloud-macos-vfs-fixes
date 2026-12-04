@@ -84,6 +84,21 @@ NS_ASSUME_NONNULL_BEGIN
  */
 - (void)reportSyncStatus:(NSString *)status forDomainIdentifier:(NSString *)domainIdentifier;
 
+@optional
+
+/**
+ * @brief The file provider extension reports whether the system has stopped asking it for changes from the server.
+ *
+ * After repeated errors the system can stop fetching working-set changes for a domain for good. Signals from the extension are then ignored and no server
+ * change reaches the local files, while every other status still looks fine. The extension reports this whenever it signals the working set.
+ *
+ * @param stalled YES when a signal has been left unanswered for too long, NO otherwise.
+ * @param domainIdentifier The file provider domain identifier for which the state is reported.
+ */
+- (void)reportRemoteChangesStalled:(BOOL)stalled forDomainIdentifier:(NSString *)domainIdentifier;
+
+@required
+
 /**
  * @brief The file provider extension reports an item it excluded from synchronization.
  *

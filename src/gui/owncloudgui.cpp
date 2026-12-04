@@ -358,6 +358,7 @@ void ownCloudGui::slotComputeOverallSyncStatus()
     QList<QString> syncingFileProviderAccounts;
     QList<QString> successFileProviderAccounts;
     QList<QString> idleFileProviderAccounts;
+    QList<QString> stalledFileProviderAccounts;
 
     for (const auto &accountState : allAccounts) {
         const auto account = accountState->account();
@@ -381,6 +382,11 @@ void ownCloudGui::slotComputeOverallSyncStatus()
             if (!_fileProviderReachabilityRecheckTimer.isActive()) {
                 _fileProviderReachabilityRecheckTimer.start();
             }
+        } else if (fileProvider->service()->remoteChangesStalledForAccount(account)) {
+            // macOS stopped asking the extension for server changes, so nothing new arrives in Finder
+            // although every other status looks fine. Only removing and adding the account again helps.
+            errorFileProviderAccounts.append(accountTooltipLabel);
+            stalledFileProviderAccounts.append(accountTooltipLabel);
         } else {
             switch (fileProvider->service()->latestReceivedSyncStatusForAccount(accountState->account())) {
             case SyncResult::Undefined:
@@ -529,7 +535,13 @@ void ownCloudGui::slotComputeOverallSyncStatus()
             allStatusStrings += tr("macOS VFS for %1: A problem was encountered.").arg(accountId);
         }
         for (const auto &accountId : errorFileProviderAccounts) {
-            allStatusStrings += tr("macOS VFS for %1: An error was encountered.").arg(accountId);
+            if (stalledFileProviderAccounts.contains(accountId)) {
+                //: %1 is the account name
+                allStatusStrings +=
+                    tr("macOS VFS for %1: Files on this Mac no longer receive changes from the server. Remove the account and add it again.").arg(accountId);
+            } else {
+                allStatusStrings += tr("macOS VFS for %1: An error was encountered.").arg(accountId);
+            }
         }
 #endif
         trayMessage = allStatusStrings.join(QLatin1String("\n"));

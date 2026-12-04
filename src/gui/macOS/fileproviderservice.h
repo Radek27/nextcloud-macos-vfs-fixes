@@ -8,6 +8,7 @@
 #include <QHash>
 #include <QObject>
 #include <QReadWriteLock>
+#include <QSet>
 
 #include "libsync/account.h"
 #include "libsync/syncresult.h"
@@ -50,6 +51,20 @@ public:
      * @param status The sync status to set.
      */
     void setLatestReceivedSyncStatus(const QString &userId, SyncResult::Status status);
+
+    /**
+     * @brief Whether the file provider extension of an account reported that the system stopped asking it for server changes.
+     * @param account The account to look up.
+     * @return true when server changes no longer reach the local files of this account.
+     */
+    [[nodiscard]] bool remoteChangesStalledForAccount(const AccountPtr &account) const;
+
+    /**
+     * @brief Remember whether the system stopped asking the file provider extension of a user for server changes.
+     * @param userId The user ID at host with port.
+     * @param stalled Whether server changes no longer reach the local files.
+     */
+    void setRemoteChangesStalled(const QString &userId, bool stalled);
 
 Q_SIGNALS:
     /**
@@ -153,6 +168,7 @@ private:
 
     mutable QReadWriteLock _syncStatusLock;
     QHash<QString, SyncResult::Status> _latestReceivedSyncStatus;
+    QSet<QString> _remoteChangesStalled;
 };
 
 } // namespace Mac

@@ -5,7 +5,7 @@ import Foundation
 import NextcloudFileProviderXPC
 
 ///
-/// Captures `reportSyncStatus(_:forDomainIdentifier:)` so that what the extension tells the app can be asserted without a real XPC connection.
+/// Captures `reportSyncStatus(_:forDomainIdentifier:)` and `reportRemoteChangesStalled(_:forDomainIdentifier:)` so that what the extension tells the app can be asserted without a real XPC connection.
 ///
 /// Shared between the suites which care about synchronization status reporting, both those asserting what is reported and those asserting that nothing is.
 ///
@@ -17,6 +17,15 @@ final class SyncStatusCapturingAppProxy: NSObject, AppProtocol {
 
     func reportSyncStatus(_ status: String, forDomainIdentifier _: String) {
         reportedSyncStatuses.append(status)
+    }
+
+    ///
+    /// Every stalled state reported so far, in the order it was reported.
+    ///
+    var reportedRemoteChangesStalled: [Bool] = []
+
+    func reportRemoteChangesStalled(_ stalled: Bool, forDomainIdentifier _: String) {
+        reportedRemoteChangesStalled.append(stalled)
     }
 
     // The following are unused by the tests using this proxy but required for protocol conformance.
