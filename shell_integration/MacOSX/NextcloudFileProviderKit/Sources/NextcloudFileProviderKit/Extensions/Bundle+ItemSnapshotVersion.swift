@@ -13,8 +13,9 @@ extension Bundle {
     /// items the system already knows.
     ///
     /// - 1: `displayServerCopy` and `displayPasteOnServer` ("… on Server" actions).
+    /// - 2: `displayPasteOnServer` also on files (pastes into their folder).
     ///
-    static let itemDerivationRevision = 1
+    static let itemDerivationRevision = 2
 
     ///
     /// The version that cached item snapshots are compared against: `CFBundleShortVersionString` plus

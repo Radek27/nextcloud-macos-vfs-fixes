@@ -115,6 +115,22 @@ public enum ServerCopy {
     }
 
     ///
+    /// Whether "Paste Here on Server" is offered on the item. A folder receives the copies itself; a file stands for the
+    /// folder it is in, like Finder's Paste, which pastes into the open folder whatever is right-clicked. Whether that
+    /// folder is writable is checked when the action runs.
+    ///
+    static func offersPaste(on item: Item) -> Bool {
+        if item.metadata.directory {
+            return canPaste(into: item)
+        }
+
+        return item.parentItemIdentifier != .trashContainer
+            && !item.metadata.isTrashed
+            && !item.metadata.e2eEncrypted
+            && !item.metadata.isLockFileOfLocalOrigin
+    }
+
+    ///
     /// The name as the Mac compares it: Unicode-normalised and case-insensitive.
     ///
     static func comparableName(_ name: String) -> String {
@@ -180,10 +196,10 @@ public enum ServerCopy {
                 outcome.createdRemotePaths.append(remotePath)
                 outcome.changedServerUrls.insert(request.destinationServerUrl)
             } catch let error as ServerCopyError {
-                logger.error("Server-side copy failed.", [.url: request.source.remotePath, .error: error])
+                logger.error("Server-side copy failed.", [.url: request.source.remotePath, .error: error.localizedDescription])
                 outcome.failures.append((request.source.fileName, error))
             } catch {
-                logger.error("Server-side copy failed.", [.url: request.source.remotePath, .error: error])
+                logger.error("Server-side copy failed.", [.url: request.source.remotePath, .error: error.localizedDescription])
                 outcome.failures.append((request.source.fileName, .server(reason: error.localizedDescription)))
             }
         }

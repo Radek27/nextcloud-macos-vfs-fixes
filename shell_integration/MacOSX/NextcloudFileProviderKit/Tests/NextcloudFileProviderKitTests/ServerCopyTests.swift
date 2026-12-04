@@ -294,6 +294,25 @@ struct ServerCopyTests {
         #expect(!ServerCopy.canPaste(into: item(directory: false, permissions: "RGDNVW")))
     }
 
+    /// Right-clicking a file offers Paste for its folder, like Finder; a folder offers it only when writable.
+    @Test func pasteIsOfferedOnFilesForTheirFolder() {
+        func item(directory: Bool, permissions: String = "RGDNVW", parent: NSFileProviderItemIdentifier = .rootContainer, configure: (inout SendableItemMetadata) -> Void = { _ in }) -> Item {
+            var metadata = SendableItemMetadata(ocId: UUID().uuidString, fileName: "x", account: account)
+            metadata.directory = directory
+            metadata.permissions = permissions
+            configure(&metadata)
+            return Item(metadata: metadata, parentItemIdentifier: parent, account: account, remoteInterface: remoteInterface, dbManager: dbManager)
+        }
+
+        #expect(ServerCopy.offersPaste(on: item(directory: false)))
+        #expect(ServerCopy.offersPaste(on: item(directory: false, permissions: "RG")), "The folder's permissions are checked when pasting.")
+        #expect(ServerCopy.offersPaste(on: item(directory: true, permissions: "RGDNVCK")))
+        #expect(!ServerCopy.offersPaste(on: item(directory: true, permissions: "RGD")))
+        #expect(!ServerCopy.offersPaste(on: item(directory: false, parent: .trashContainer)))
+        #expect(!ServerCopy.offersPaste(on: item(directory: false) { $0.e2eEncrypted = true }))
+        #expect(!ServerCopy.offersPaste(on: item(directory: false) { $0.isLockFileOfLocalOrigin = true }))
+    }
+
     // MARK: - Refreshing Finder
 
     @Test func onlyListedFoldersNeedReporting() {

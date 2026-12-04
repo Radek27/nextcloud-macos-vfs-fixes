@@ -32,7 +32,7 @@ extension FileProviderExtension {
 
         do {
             try ServerCopyClipboard(domainIdentifier: domain.identifier.rawValue, entries: entries).save(to: .standard)
-            logger.info("Remembered items for a server-side copy.", [.domain: domain.identifier.rawValue, .name: entries.map(\.fileName)])
+            logger.info("Remembered items for a server-side copy.", [.domain: domain.identifier.rawValue, .name: entries.map(\.fileName).joined(separator: ", ")])
             completionHandler(nil)
         } catch {
             logger.error("Could not remember items for a server-side copy.", [.error: error])
@@ -43,7 +43,8 @@ extension FileProviderExtension {
     }
 
     ///
-    /// Copy the items remembered by "Copy on Server" into the selected folder, on the server.
+    /// Copy the items remembered by "Copy on Server" into the selected folder, on the server. A selected file stands for
+    /// the folder it is in; all selected items must lead to the same folder.
     ///
     func performPasteOnServerAction(
         onItemsWithIdentifiers itemIdentifiers: [NSFileProviderItemIdentifier],
@@ -61,11 +62,6 @@ extension FileProviderExtension {
             return Progress()
         }
 
-        guard itemIdentifiers.count == 1, let targetIdentifier = itemIdentifiers.first else {
-            completionHandler(ServerCopyError.notAFolder)
-            return Progress()
-        }
-
         guard let clipboard = ServerCopyClipboard.load(from: .standard), !clipboard.entries.isEmpty else {
             completionHandler(ServerCopyError.clipboardEmpty)
             return Progress()
@@ -79,10 +75,24 @@ extension FileProviderExtension {
         let progress = Progress(totalUnitCount: Int64(clipboard.entries.count))
 
         Task {
-            guard let target = await Item.storedItem(identifier: targetIdentifier, account: ncAccount, remoteInterface: ncKit, dbManager: dbManager, log: log),
-                  ServerCopy.canPaste(into: target)
-            else {
-                logger.error("Cannot paste on the server into an item that is not a writable folder.", [.item: targetIdentifier])
+            var targets = [Item]()
+
+            for identifier in itemIdentifiers {
+                guard let selected = await Item.storedItem(identifier: identifier, account: ncAccount, remoteInterface: ncKit, dbManager: dbManager, log: log) else {
+                    continue
+                }
+
+                let target = selected.metadata.directory
+                    ? selected
+                    : await Item.storedItem(identifier: selected.parentItemIdentifier, account: ncAccount, remoteInterface: ncKit, dbManager: dbManager, log: log)
+
+                if let target, !targets.contains(where: { $0.itemIdentifier == target.itemIdentifier }) {
+                    targets.append(target)
+                }
+            }
+
+            guard targets.count == 1, let target = targets.first, ServerCopy.canPaste(into: target) else {
+                logger.error("Cannot paste on the server because the selection does not lead to one writable folder.", [.item: itemIdentifiers.first])
                 completionHandler(ServerCopyError.notAFolder)
                 return
             }
@@ -158,7 +168,7 @@ extension FileProviderExtension {
             notifyChange(inFolders: shownFolders)
         }
 
-        logger.info("Server-side copy finished.", [.name: outcome.createdRemotePaths, .error: outcome.error])
+        logger.info("Server-side copy finished.", [.url: outcome.createdRemotePaths.joined(separator: ", "), .error: outcome.error?.localizedDescription])
         completionHandler(outcome.error)
     }
 }
