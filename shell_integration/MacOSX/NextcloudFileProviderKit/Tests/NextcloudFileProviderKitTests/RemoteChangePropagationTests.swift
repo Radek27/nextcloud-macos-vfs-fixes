@@ -805,6 +805,114 @@ final class RemoteChangePropagationTests: NextcloudFileProviderKitTestCase {
         _ = tracker.scanFinished()
     }
 
+    /// A server that changes a folder's ETag whenever the folder is read (seen with an external storage holding an
+    /// unreadable folder) announces each of our reads with a push. Without a cooldown every such echo started another
+    /// targeted scan of the same folder, about every 2.5 s.
+    func testPushEchoOfAJustScannedFolderIsHeldBack() async {
+        let db = Self.dbManager.ncDatabase(); debugPrint(db)
+        let tracker = Self.dbManager.workingSetSignals
+        _ = tracker.scanStarted()
+        _ = tracker.scanFinished()
+        _ = tracker.releaseHeldBackFolders()
+
+        let folder = makeFolder(name: "echoing", parent: rootItem, etag: "echo-v1")
+        folder.identifier = "2468"
+        seed(folder, visitedDirectory: true)
+        let quiet = makeFolder(name: "quiet", parent: rootItem, etag: "quiet-v1")
+        quiet.identifier = "1357"
+        seed(quiet, visitedDirectory: true)
+
+        let provider = FileProviderExtension(domain: NSFileProviderDomain(identifier: NSFileProviderDomainIdentifier(UUID().uuidString), displayName: "Test"))
+        defer { provider.invalidate() }
+        provider.dbManager = Self.dbManager
+
+        await withCheckedContinuation { continuation in
+            provider.processFileIdsChanged([2468]) { _ in continuation.resume() }
+        }
+        XCTAssertEqual(tracker.scanStarted(), .folders(["2468"]))
+
+        // The echo of that read arrives during the scan, together with a real change in another folder.
+        await withCheckedContinuation { continuation in
+            provider.processFileIdsChanged([2468, 1357, 9002]) { _ in continuation.resume() }
+        }
+        XCTAssertTrue(tracker.scanFinished(), "the change in the other folder still needs a scan")
+        XCTAssertEqual(tracker.scanStarted(), .folders(["1357"]))
+        XCTAssertFalse(tracker.scanFinished())
+
+        // The held-back folder is requested once its cooldown is over.
+        XCTAssertTrue(tracker.releaseHeldBackFolders())
+        XCTAssertEqual(tracker.scanStarted(), .folders(["2468"]))
+        _ = tracker.scanFinished()
+    }
+
+    /// Photos uploaded one after another to the same folder: the push for the second photo arrives while the scan for
+    /// the first one runs. That scan found a new file, so the folder must not wait for the cooldown.
+    func testPushDuringAScanThatFoundNewFilesIsNotHeldBack() async throws {
+        let db = Self.dbManager.ncDatabase(); debugPrint(db)
+        let tracker = Self.dbManager.workingSetSignals
+        _ = tracker.scanStarted()
+        _ = tracker.scanFinished()
+        _ = tracker.releaseHeldBackFolders()
+
+        let photos = makeFolder(name: "photos", parent: rootItem, etag: "photos-v1")
+        seed(photos, visitedDirectory: true)
+        let firstPhoto = makeFile(name: "IMG_1.HEIC", parent: photos, etag: "p1-v1")
+
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
+        remoteInterface.enumerateCallHandler = { _, _, _, _, _, _, _, _ in
+            // The push for the second photo, while the folder is being read.
+            _ = tracker.recordPushSignal(folders: [photos.identifier])
+        }
+
+        XCTAssertTrue(tracker.recordPushSignal(folders: [photos.identifier]).signalNow)
+        let first = try await runWorkingSetChanges(remoteInterface, since: anchorDate)
+        XCTAssertNil(first.error)
+        XCTAssertTrue(reportedIds(first).contains(firstPhoto.identifier))
+
+        // The held-back push was released by the scan's own result, not by the cooldown.
+        XCTAssertEqual(tracker.scanStarted(), .folders([photos.identifier]))
+        // That scan finds the second photo, so the third photo's push is not held back either.
+        tracker.scanFoundFileChanges()
+        _ = tracker.scanFinished()
+        XCTAssertTrue(tracker.recordPushSignal(folders: [photos.identifier]).signalNow, "no cooldown after real changes")
+        _ = tracker.scanStarted()
+        _ = tracker.scanFinished()
+        _ = tracker.releaseHeldBackFolders()
+    }
+
+    /// The loop seen with an external storage: each read gives the folder a new ETag and nothing else changes. The
+    /// push echoing that read stays held back.
+    func testPushDuringAScanThatFoundOnlyFolderETagChangesIsHeldBack() async throws {
+        let db = Self.dbManager.ncDatabase(); debugPrint(db)
+        let tracker = Self.dbManager.workingSetSignals
+        _ = tracker.scanStarted()
+        _ = tracker.scanFinished()
+        _ = tracker.releaseHeldBackFolders()
+
+        let echoing = makeFolder(name: "echoing", parent: rootItem, etag: "echoing-v1")
+        let sub = makeFolder(name: "sub", parent: echoing, etag: "sub-v1")
+        seed(echoing, visitedDirectory: true)
+        seed(sub)
+        echoing.versionIdentifier = "echoing-v2"
+        sub.versionIdentifier = "sub-v2"
+
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
+        remoteInterface.enumerateCallHandler = { _, _, _, _, _, _, _, _ in
+            _ = tracker.recordPushSignal(folders: [echoing.identifier])
+        }
+
+        XCTAssertTrue(tracker.recordPushSignal(folders: [echoing.identifier]).signalNow)
+        let scan = try await runWorkingSetChanges(remoteInterface, since: anchorDate)
+        XCTAssertNil(scan.error)
+        XCTAssertTrue(reportedIds(scan).contains(sub.identifier))
+
+        XCTAssertEqual(tracker.scanStarted(), .everything, "nothing requested: the echo waits for its cooldown")
+        _ = tracker.scanFinished()
+        XCTAssertTrue(tracker.releaseHeldBackFolders())
+        XCTAssertEqual(tracker.scanStarted(), .folders([echoing.identifier]))
+        _ = tracker.scanFinished()
+    }
+
     /// Headline regression for nextcloud/desktop#9688 and #10681: a folder the user creates on the Mac,
     /// then an item created inside it on the server, which stays invisible unless creation marks the
     /// folder visited.

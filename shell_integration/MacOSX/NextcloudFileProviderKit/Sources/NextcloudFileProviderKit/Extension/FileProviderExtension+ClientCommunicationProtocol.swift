@@ -90,7 +90,7 @@ extension FileProviderExtension: ClientCommunicationProtocol {
         }
 
         logger.info("Received file ID changes for visited folders. Signalling enumerator for these folders.", [.item: changedFolders.sorted().joined(separator: ",")])
-        notifyChange(inFolders: changedFolders)
+        notifyPushedChange(inFolders: changedFolders)
         completionHandler(true)
     }
 }

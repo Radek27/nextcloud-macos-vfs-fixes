@@ -174,4 +174,132 @@ struct WorkingSetSignalTrackerTests {
         #expect(tracker.isSignalOverdue(at: start + .seconds(60 * 60)) == false)
         #expect(tracker.isSignalOverdue(at: start + WorkingSetSignalTracker.scanDurationLimit))
     }
+
+    // MARK: - Cooldown for folders named by push notifications
+
+    @Test("A push for folders not scanned recently is answered at once")
+    func pushForColdFoldersSignalsNow() {
+        let tracker = WorkingSetSignalTracker()
+        let decision = tracker.recordPushSignal(folders: ["a", "b"])
+        #expect(decision == .init(signalNow: true, releaseHeldBackAfter: nil))
+        #expect(tracker.scanStarted() == .folders(["a", "b"]))
+    }
+
+    @Test("A server that changes a folder whenever it is read cannot loop faster than the cooldown")
+    func pushEchoAfterTargetedScanIsHeldBack() {
+        let tracker = WorkingSetSignalTracker()
+        let start = SuspendingClock.now
+        _ = tracker.recordPushSignal(folders: ["a"], at: start)
+        #expect(tracker.scanStarted(at: start) == .folders(["a"]))
+
+        // The server announces the ETag change it made because of that read, during the scan.
+        let echo = tracker.recordPushSignal(folders: ["a"], at: start + .seconds(2))
+        #expect(echo == .init(signalNow: false, releaseHeldBackAfter: WorkingSetSignalTracker.pushedFolderScanCooldown - .seconds(2)))
+        // No immediate re-signal after the scan for the held-back folder.
+        #expect(tracker.scanFinished() == false)
+
+        // A further echo while the release is pending does not schedule another one.
+        let secondEcho = tracker.recordPushSignal(folders: ["a"], at: start + .seconds(10))
+        #expect(secondEcho == .init(signalNow: false, releaseHeldBackAfter: nil))
+
+        // After the cooldown the folder is requested once.
+        #expect(tracker.releaseHeldBackFolders(at: start + .seconds(60)))
+        #expect(tracker.scanStarted(at: start + .seconds(61)) == .folders(["a"]))
+        #expect(tracker.releaseHeldBackFolders(at: start + .seconds(62)) == false)
+    }
+
+    @Test("Folders not scanned recently are not delayed by held-back ones in the same push")
+    func pushMixingHeldBackAndDueFolders() {
+        let tracker = WorkingSetSignalTracker()
+        let start = SuspendingClock.now
+        _ = tracker.recordPushSignal(folders: ["root"], at: start)
+        _ = tracker.scanStarted(at: start)
+        _ = tracker.scanFinished()
+
+        // A new photo in "photos": the push names it and the root, which was just scanned.
+        let decision = tracker.recordPushSignal(folders: ["root", "photos"], at: start + .seconds(5))
+        #expect(decision.signalNow)
+        #expect(decision.releaseHeldBackAfter == .seconds(55))
+        #expect(tracker.scanStarted(at: start + .seconds(6)) == .folders(["photos"]))
+        _ = tracker.scanFinished()
+
+        #expect(tracker.releaseHeldBackFolders(at: start + .seconds(60)))
+        #expect(tracker.scanStarted(at: start + .seconds(61)) == .folders(["root"]))
+    }
+
+    @Test("A held-back push still counts as an unanswered signal")
+    func heldBackPushCanBecomeOverdue() {
+        let tracker = WorkingSetSignalTracker()
+        let start = SuspendingClock.now
+        _ = tracker.recordPushSignal(folders: ["a"], at: start)
+        _ = tracker.scanStarted(at: start)
+        _ = tracker.scanFinished()
+        _ = tracker.recordPushSignal(folders: ["a"], at: start + .seconds(1))
+        #expect(tracker.isSignalOverdue(at: start + .seconds(1) + WorkingSetSignalTracker.unansweredSignalLimit))
+    }
+
+    @Test("A scan of everything does not start the cooldown")
+    func fullScanDoesNotHoldBackFolders() {
+        let tracker = WorkingSetSignalTracker()
+        let start = SuspendingClock.now
+        #expect(tracker.scanStarted(at: start) == .everything)
+        _ = tracker.scanFinished()
+        #expect(tracker.recordPushSignal(folders: ["a"], at: start + .seconds(1)).signalNow)
+    }
+
+    @Test("Signals that are not pushes are never held back")
+    func nonPushSignalIgnoresCooldown() {
+        let tracker = WorkingSetSignalTracker()
+        let start = SuspendingClock.now
+        _ = tracker.recordPushSignal(folders: ["a"], at: start)
+        _ = tracker.scanStarted(at: start)
+        _ = tracker.scanFinished()
+        tracker.recordSignal(folders: ["a"], at: start + .seconds(1))
+        #expect(tracker.scanStarted(at: start + .seconds(2)) == .folders(["a"]))
+    }
+
+    @Test("The cooldown ends after the configured time")
+    func cooldownEnds() {
+        let tracker = WorkingSetSignalTracker()
+        let start = SuspendingClock.now
+        _ = tracker.recordPushSignal(folders: ["a"], at: start)
+        _ = tracker.scanStarted(at: start)
+        _ = tracker.scanFinished()
+        let later = tracker.recordPushSignal(folders: ["a"], at: start + WorkingSetSignalTracker.pushedFolderScanCooldown)
+        #expect(later == .init(signalNow: true, releaseHeldBackAfter: nil))
+    }
+
+    @Test("A scan that found changed files ends its folders' cooldown and releases what was held back")
+    func fileChangesEndTheCooldown() {
+        let tracker = WorkingSetSignalTracker()
+        let start = SuspendingClock.now
+        _ = tracker.recordPushSignal(folders: ["photos", "other"], at: start)
+        #expect(tracker.scanStarted(at: start) == .folders(["photos", "other"]))
+
+        // Second photo pushed during the scan of the first, plus a folder from an earlier scan that stays held back.
+        _ = tracker.recordPushSignal(folders: ["photos"], at: start + .seconds(1))
+        tracker.scanFoundFileChanges()
+        #expect(tracker.scanFinished(), "the released folder needs another signal")
+        #expect(tracker.scanStarted(at: start + .seconds(7)) == .folders(["photos"]))
+        _ = tracker.scanFinished()
+
+        // The scan at +7 s starts a new cooldown for "photos" only if it again finds no file changes.
+        #expect(tracker.recordPushSignal(folders: ["other"], at: start + .seconds(8)).signalNow)
+    }
+
+    @Test("A scan of everything that found changed files releases nothing")
+    func fileChangesInFullScanReleaseNothing() {
+        let tracker = WorkingSetSignalTracker()
+        let start = SuspendingClock.now
+        _ = tracker.recordPushSignal(folders: ["a"], at: start)
+        _ = tracker.scanStarted(at: start)
+        _ = tracker.scanFinished()
+        _ = tracker.recordPushSignal(folders: ["a"], at: start + .seconds(1))
+
+        tracker.recordSignal(at: start + .seconds(2))
+        #expect(tracker.scanStarted(at: start + .seconds(3)) == .everything)
+        tracker.scanFoundFileChanges()
+        #expect(tracker.scanFinished() == false)
+        #expect(tracker.releaseHeldBackFolders(at: start + .seconds(60)))
+    }
 }
