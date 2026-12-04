@@ -1064,6 +1064,25 @@ final class ItemPropertyTests: NextcloudFileProviderKitTestCase {
             cannotTrashLockFileItem.capabilities.contains(.allowsTrashing),
             "Office lock files should not be trashable."
         )
+
+        // Case 5: No delete permission on the server
+        var notDeletableMetadata = trashableMetadata
+        notDeletableMetadata.ocId = "not-deletable-trash-id"
+        notDeletableMetadata.permissions = "GNVW"
+        let cannotTrashNotDeletableItem = Item(
+            metadata: notDeletableMetadata,
+            parentItemIdentifier: .rootContainer,
+            account: Self.account,
+            remoteInterface: MockRemoteInterface(account: Self.account),
+            dbManager: Self.dbManager,
+            displayFileActions: false,
+            remoteSupportsTrash: true,
+            log: FileProviderLogMock()
+        )
+        XCTAssertFalse(
+            cannotTrashNotDeletableItem.capabilities.contains(.allowsTrashing),
+            "Item without 'D' must not be trashable (server DELETE would fail with 403)."
+        )
     }
 
     func testCapabilitiesWriting() {
@@ -1133,7 +1152,7 @@ final class ItemPropertyTests: NextcloudFileProviderKitTestCase {
         var modifiableMetadata = SendableItemMetadata(
             ocId: "modifiable-id", fileName: "moveme.txt", account: Self.account
         )
-        modifiableMetadata.permissions = "NV"
+        modifiableMetadata.permissions = "DNV"
         let canModifyItem = Item(
             metadata: modifiableMetadata,
             parentItemIdentifier: .rootContainer,
@@ -1146,7 +1165,31 @@ final class ItemPropertyTests: NextcloudFileProviderKitTestCase {
         )
         XCTAssertTrue(
             canModifyItem.capabilities.isSuperset(of: expected),
-            "Item with 'NV' permission should be renamable and reparentable."
+            "Item with 'DNV' permission should be renamable and reparentable."
+        )
+
+        // Case 1b: 'NV' without 'D' — the server refuses to move it out of its folder
+        // (403 "cannot be deleted"), but renaming in place works.
+        var notDeletableMetadata = modifiableMetadata
+        notDeletableMetadata.ocId = "not-deletable-modifiable-id"
+        notDeletableMetadata.permissions = "GNVW"
+        let renameOnlyItem = Item(
+            metadata: notDeletableMetadata,
+            parentItemIdentifier: .rootContainer,
+            account: Self.account,
+            remoteInterface: MockRemoteInterface(account: Self.account),
+            dbManager: Self.dbManager,
+            displayFileActions: false,
+            remoteSupportsTrash: true,
+            log: FileProviderLogMock()
+        )
+        XCTAssertTrue(
+            renameOnlyItem.capabilities.contains(.allowsRenaming),
+            "Item with 'NV' but no 'D' should still be renamable."
+        )
+        XCTAssertFalse(
+            renameOnlyItem.capabilities.contains(.allowsReparenting),
+            "Item without 'D' must not be movable to another folder."
         )
 
         // Case 2: Is locked
@@ -1341,8 +1384,8 @@ final class ItemPropertyTests: NextcloudFileProviderKitTestCase {
             log: FileProviderLogMock()
         )
 
-        // Trashing might still be allowed as it does not depend on the permission string
-        let expected: NSFileProviderItemCapabilities = [.allowsTrashing]
+        // Trashing is a server-side DELETE and needs 'D', so nothing is allowed
+        let expected: NSFileProviderItemCapabilities = []
 
         XCTAssertEqual(item.capabilities, expected)
     }
