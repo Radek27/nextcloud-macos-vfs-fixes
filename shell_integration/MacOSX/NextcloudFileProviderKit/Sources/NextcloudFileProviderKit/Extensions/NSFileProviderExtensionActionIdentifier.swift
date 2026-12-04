@@ -75,4 +75,31 @@ extension NSFileProviderExtensionActionIdentifier {
     static var openInBrowser: NSFileProviderExtensionActionIdentifier {
         NSFileProviderExtensionActionIdentifier("\(prefix)OpenInBrowserAction")
     }
+
+    ///
+    /// Custom action to remember the selected items for a later ``pasteOnServer``.
+    ///
+    /// The raw value must be maintained manually and redundantly in the custom actions of the file provider extension target declared at build time.
+    ///
+    static var copyOnServer: NSFileProviderExtensionActionIdentifier {
+        NSFileProviderExtensionActionIdentifier("\(prefix)CopyOnServerAction")
+    }
+
+    ///
+    /// Custom action to copy the items remembered by ``copyOnServer`` into the selected folder, on the server.
+    ///
+    /// The raw value must be maintained manually and redundantly in the custom actions of the file provider extension target declared at build time.
+    ///
+    static var pasteOnServer: NSFileProviderExtensionActionIdentifier {
+        NSFileProviderExtensionActionIdentifier("\(prefix)PasteOnServerAction")
+    }
+
+    ///
+    /// Custom action to copy the selected items next to themselves, on the server.
+    ///
+    /// The raw value must be maintained manually and redundantly in the custom actions of the file provider extension target declared at build time.
+    ///
+    static var duplicateOnServer: NSFileProviderExtensionActionIdentifier {
+        NSFileProviderExtensionActionIdentifier("\(prefix)DuplicateOnServerAction")
+    }
 }

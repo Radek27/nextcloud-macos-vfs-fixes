@@ -89,6 +89,17 @@ public struct TestableRemoteInterface: RemoteInterface, @unchecked Sendable {
         ("", nil, .invalidResponseError)
     }
 
+    public func copy(
+        remotePathSource _: String,
+        remotePathDestination _: String,
+        overwrite _: Bool,
+        account _: Account,
+        options _: NKRequestOptions,
+        taskHandler _: @Sendable @escaping (URLSessionTask) -> Void
+    ) async -> (account: String, data: Data?, error: NKError) {
+        ("", nil, .invalidResponseError)
+    }
+
     public func downloadAsync(
         serverUrlFileName _: Any,
         fileNameLocalPath _: String,
