@@ -166,7 +166,11 @@ public extension Item {
                     )
                 }
             },
-            progressHandler: { $0.copyCurrentStateToProgress(progress) }
+            progressHandler: { uploadProgress in
+                // Only the byte counts: copying the whole state would also clear the file details Finder uses.
+                progress.totalUnitCount = uploadProgress.totalUnitCount
+                progress.completedUnitCount = uploadProgress.completedUnitCount
+            }
         )
 
         guard error == .success, let ocId, !ocId.isEmpty else {
