@@ -120,4 +120,58 @@ struct WorkingSetSignalTrackerTests {
         tracker.scanStarted()
         #expect(tracker.scanCount == before + 2)
     }
+
+    @Test("Without any signal nothing is overdue")
+    func noSignalIsNotOverdue() {
+        let tracker = WorkingSetSignalTracker()
+        #expect(tracker.isSignalOverdue() == false)
+    }
+
+    @Test("A signal becomes overdue only after the limit")
+    func signalBecomesOverdue() {
+        let tracker = WorkingSetSignalTracker()
+        let start = SuspendingClock.now
+        tracker.recordSignal(at: start)
+        #expect(tracker.isSignalOverdue(at: start + .seconds(29 * 60)) == false)
+        #expect(tracker.isSignalOverdue(at: start + WorkingSetSignalTracker.unansweredSignalLimit))
+    }
+
+    @Test("Later signals do not restart the waiting time")
+    func laterSignalsKeepTheOldest() {
+        let tracker = WorkingSetSignalTracker()
+        let start = SuspendingClock.now
+        tracker.recordSignal(folders: ["folder"], at: start)
+        tracker.recordSignal(at: start + .seconds(25 * 60))
+        #expect(tracker.isSignalOverdue(at: start + .seconds(31 * 60)))
+    }
+
+    @Test("A scan answers the signals before it")
+    func scanAnswersSignals() {
+        let tracker = WorkingSetSignalTracker()
+        let start = SuspendingClock.now
+        tracker.recordSignal(at: start)
+        tracker.scanStarted(at: start + .seconds(60))
+        _ = tracker.scanFinished()
+        #expect(tracker.isSignalOverdue(at: start + .seconds(3 * 60 * 60)) == false)
+    }
+
+    @Test("A signal after a finished scan can become overdue")
+    func signalAfterScanBecomesOverdue() {
+        let tracker = WorkingSetSignalTracker()
+        let start = SuspendingClock.now
+        tracker.scanStarted(at: start)
+        _ = tracker.scanFinished()
+        tracker.recordSignal(at: start + .seconds(60))
+        #expect(tracker.isSignalOverdue(at: start + .seconds(31 * 60)))
+    }
+
+    @Test("A long but running scan explains unanswered signals until its own limit")
+    func runningScanExplainsUnansweredSignals() {
+        let tracker = WorkingSetSignalTracker()
+        let start = SuspendingClock.now
+        tracker.scanStarted(at: start)
+        tracker.recordSignal(at: start + .seconds(60))
+        #expect(tracker.isSignalOverdue(at: start + .seconds(60 * 60)) == false)
+        #expect(tracker.isSignalOverdue(at: start + WorkingSetSignalTracker.scanDurationLimit))
+    }
 }

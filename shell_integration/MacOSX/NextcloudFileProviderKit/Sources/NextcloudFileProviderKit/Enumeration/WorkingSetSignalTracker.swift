@@ -14,6 +14,9 @@ import Foundation
 /// A scan of all materialised items reads every visited folder and can take many minutes in a large account. When
 /// all notifications since the last scan named the folders they changed, only those folders need to be read.
 ///
+/// It also tells when the system has stopped answering signals. After repeated errors the system can stop asking for
+/// working-set changes for good, and nothing else reports that.
+///
 final class WorkingSetSignalTracker: @unchecked Sendable {
     ///
     /// What a working-set scan has to read.
@@ -31,6 +34,20 @@ final class WorkingSetSignalTracker: @unchecked Sendable {
     private var everythingRequested = false
     private var requestedFolders = Set<String>()
     private var scansStarted = 0
+    private var oldestUnansweredSignal: SuspendingClock.Instant?
+    private var lastScanStart: SuspendingClock.Instant?
+
+    ///
+    /// How long a signal may stay unanswered before the system is considered to have stopped asking for changes.
+    /// The clock does not advance while the Mac sleeps.
+    ///
+    static let unansweredSignalLimit: Duration = .seconds(30 * 60)
+
+    ///
+    /// How long a scan may run before it no longer explains why later signals are unanswered. A scan of a large
+    /// account can take many minutes, and the system does not start another one while it runs.
+    ///
+    static let scanDurationLimit: Duration = .seconds(2 * 60 * 60)
 
     ///
     /// How many scans have been marked by ``scanStarted()``, to tell whether the system started another scan by itself.
@@ -53,11 +70,12 @@ final class WorkingSetSignalTracker: @unchecked Sendable {
     ///
     /// Note that a change notification signalled the working set without naming the folders it changed.
     ///
-    func recordSignal() {
+    func recordSignal(at now: SuspendingClock.Instant = .now) {
         lock.lock()
         defer { lock.unlock() }
         signalCount += 1
         everythingRequested = true
+        oldestUnansweredSignal = oldestUnansweredSignal ?? now
     }
 
     ///
@@ -65,11 +83,12 @@ final class WorkingSetSignalTracker: @unchecked Sendable {
     ///
     /// - Parameter folders: The `ocId` of each materialised folder the notification named.
     ///
-    func recordSignal(folders: Set<String>) {
+    func recordSignal(folders: Set<String>, at now: SuspendingClock.Instant = .now) {
         lock.lock()
         defer { lock.unlock() }
         signalCount += 1
         requestedFolders.formUnion(folders)
+        oldestUnansweredSignal = oldestUnansweredSignal ?? now
     }
 
     ///
@@ -80,11 +99,13 @@ final class WorkingSetSignalTracker: @unchecked Sendable {
     ///   notification did not name its folders or the system enumerates on its own.
     ///
     @discardableResult
-    func scanStarted() -> ScanScope {
+    func scanStarted(at now: SuspendingClock.Instant = .now) -> ScanScope {
         lock.lock()
         defer { lock.unlock() }
         signalCountAtScanStart = signalCount
         scansStarted += 1
+        oldestUnansweredSignal = nil
+        lastScanStart = now
 
         let scope: ScanScope = everythingRequested || requestedFolders.isEmpty ? .everything : .folders(requestedFolders)
         everythingRequested = false
@@ -108,5 +129,27 @@ final class WorkingSetSignalTracker: @unchecked Sendable {
 
         self.signalCountAtScanStart = nil
         return signalCount != signalCountAtScanStart
+    }
+
+    ///
+    /// Whether the system has left a signal unanswered for too long, which means it has most likely stopped asking for
+    /// working-set changes and no server change reaches the local files.
+    ///
+    /// A running scan answers the signals that arrive meanwhile, unless it has been running for longer than
+    /// ``scanDurationLimit``.
+    ///
+    func isSignalOverdue(at now: SuspendingClock.Instant = .now) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+
+        guard let oldestUnansweredSignal, oldestUnansweredSignal.duration(to: now) >= Self.unansweredSignalLimit else {
+            return false
+        }
+
+        if signalCountAtScanStart != nil, let lastScanStart, lastScanStart.duration(to: now) < Self.scanDurationLimit {
+            return false
+        }
+
+        return true
     }
 }
