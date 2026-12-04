@@ -23,7 +23,7 @@ public enum ServerCopyError: LocalizedError, Equatable, Sendable {
             case .clipboardFromOtherAccount:
                 String(localized: "The items were copied from another account. Server-side copies only work within one account.")
             case .notAFolder:
-                String(localized: "Choose a folder to paste into.")
+                String(localized: "Choose one folder you are allowed to add items to, or items inside it.")
             case let .intoItself(fileName):
                 String(localized: "“\(fileName)” cannot be copied into itself.")
             case let .sourceMissing(fileName):
