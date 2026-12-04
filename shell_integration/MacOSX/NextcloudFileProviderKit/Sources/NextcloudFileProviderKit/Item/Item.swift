@@ -320,6 +320,11 @@ public final class Item: NSObject, NSFileProviderItem, Sendable {
             && metadata.uploaded
             && !metadata.fileId.isEmpty
 
+        // "Copy on Server" and "Duplicate on Server" need an item that exists on the server;
+        // "Paste Here on Server" needs a writable folder (see ServerCopy).
+        userInfoDict["displayServerCopy"] = ServerCopy.canCopy(metadata)
+        userInfoDict["displayPasteOnServer"] = ServerCopy.canPaste(into: self)
+
         // https://docs.nextcloud.com/server/latest/developer_manual/client_apis/WebDAV/basic.html
         if metadata.permissions.uppercased().contains("R") /* Shareable */, ![.rootContainer, .trashContainer].contains(itemIdentifier) {
             userInfoDict["displayShare"] = true
