@@ -87,6 +87,11 @@ swift run mac-crafter --build-path="$HOME/Developer/nextcloud-fixes/build" \
 - For a few minutes near the end it prints nothing — that is normal.
 - **It worked** if the output ends with `Placing Nextcloud Desktop Client in /Applications...`
   and `Done!`. If those lines are missing, the app was not installed.
+- **Later rebuilds:** run `local/build.sh` from the `desktop` folder. It runs the same build,
+  quits NextcloudDev first and starts it again afterwards, so the app and its File Provider
+  extension always run the same version. It also re-registers the extension with macOS when an
+  install left it unregistered (then the Finder location stops responding). The build log goes
+  to `logs/` next to `desktop`.
 
 ### 6. First start
 
