@@ -9,6 +9,11 @@
 # drops the connection about once a second, and server changes stop reaching Finder.
 # So this script quits the app BEFORE installing (that also avoids a half-done install while it runs)
 # and starts the new one afterwards.
+#
+# After an install macOS re-registers the extension many times a second for a few seconds. Starting the app
+# during that made fileproviderd start the domains several times at once: SQLITE_BUSY, a domain disabled, the
+# extension crashed in Apple's domain setup and stayed down for ~36 min. So the
+# script waits until fileproviderd has been quiet before starting the app, then checks the extension came up.
 set -uo pipefail
 
 REPO="${0:A:h:h}"
@@ -34,6 +39,13 @@ if app_running; then
     exit 1
   fi
 fi
+
+# Record fileproviderd's messages about our extension from now on: step 2c waits on them, step 4 checks them.
+FPD_LOG=$(mktemp -t nextcloud-fpd)
+/usr/bin/log stream --style compact --predicate 'process == "fileproviderd" AND (eventMessage CONTAINS "Loading dev.nextcloud.desktopclient.FileProviderExt" OR (category BEGINSWITH "dev.nextcloud.desktopclient" AND (eventMessage CONTAINS "initialization failed" OR eventMessage CONTAINS "Fatal I/O")))' \
+  >"$FPD_LOG" 2>/dev/null &
+FPD_STREAM=$!
+trap 'kill $FPD_STREAM 2>/dev/null; rm -f "$FPD_LOG"' EXIT
 
 # 2. Build, sign and install.
 echo "==> Building (log: $LOG)"
@@ -78,6 +90,23 @@ if (( FAILED == 0 )) && ! pluginkit -m -i dev.nextcloud.desktopclient.FileProvid
   fi
 fi
 
+# 2c. Wait until macOS has stopped re-registering the extension: no new "Loading dev.nextcloud…FileProviderExt"
+#     from fileproviderd for 10 s in a row (at most 2 min).
+echo "==> Waiting for macOS to finish registering the extension"
+quiet=0; last=-1; waited=0
+while (( quiet < 10 && waited < 120 )); do
+  n=$(grep -c "^20.*Loading dev.nextcloud" "$FPD_LOG")  # skip the "Filtering…" header line
+  if (( n == last )); then (( quiet++ )); else quiet=0; last=$n; fi
+  sleep 1; (( waited++ ))
+done
+if (( quiet < 10 )); then
+  echo "WARNING: macOS was still re-registering the extension after 2 min; starting the app anyway." >&2
+else
+  echo "    settled after ${waited} s ($last registrations seen)"
+fi
+INSTALL_OK=$(( FAILED == 0 ))
+FPD_LINES_BEFORE_START=$(wc -l <"$FPD_LOG")
+
 # 3. Start the app again, even after a failed build, so the user isn't left without it.
 #    (A failed install can leave a broken bundle in /Applications.)
 echo "==> Starting NextcloudDev"
@@ -102,5 +131,29 @@ if (( MISMATCH > 0 )); then
   echo "WARNING: the app rejected $MISMATCH XPC messages from the extension in the last 20 s (version mismatch)." >&2
   echo "         Server changes will not reach Finder until app and extension run the same build." >&2
   FAILED=1
+fi
+
+# 5. Check the extension actually came up (it can crash during domain setup and stay down).
+EXT_PROBLEM=0
+NEW_CRASHES=()
+for f in ~/Library/Logs/DiagnosticReports/FileProviderExt-*.ips(N); do
+  (( $(stat -f %m "$f") >= INSTALL_START )) && head -1 "$f" | grep -q '"bundleID":"dev.nextcloud' && NEW_CRASHES+=("$f")
+done
+if (( ${#NEW_CRASHES} > 0 )); then
+  echo "WARNING: FileProviderExt crashed since the install: ${NEW_CRASHES[*]}" >&2
+  EXT_PROBLEM=1
+fi
+DOMAIN_ERRORS=$(tail -n +$((FPD_LINES_BEFORE_START + 1)) "$FPD_LOG" | grep -c -E "initialization failed|Fatal I/O")
+if (( DOMAIN_ERRORS > 0 )); then
+  echo "WARNING: fileproviderd failed to start a NextcloudDev domain $DOMAIN_ERRORS times after the app started." >&2
+  EXT_PROBLEM=1
+fi
+if (( INSTALL_OK )) && ! pgrep -f "$EXT_PATH/Contents/MacOS/FileProviderExt" >/dev/null; then
+  echo "WARNING: no FileProviderExt process 20 s after starting the app; the tray will likely turn yellow." >&2
+  EXT_PROBLEM=1
+fi
+if (( EXT_PROBLEM )); then
+  FAILED=1
+  echo "         Try: quit NextcloudDev, wait 15 s, start it again." >&2
 fi
 exit $FAILED
