@@ -4,6 +4,18 @@ find_package(Qt6 ${REQUIRED_QT_VERSION} COMPONENTS REQUIRED Core Test Xml Networ
 # SPDX-FileCopyrightText: 2012 ownCloud GmbH
 # SPDX-License-Identifier: GPL-2.0-or-later
 
+# Test bundles must not share the application's bundle identifier: macOS then treats them as the app.
+# A test that created FileProviderSettingsController ran its orphan cleanup and removed the app's real
+# File Provider domains, and NSUserDefaults writes landed in the app's preferences.
+macro(nextcloud_set_test_bundle_identifier target)
+    if(APPLE)
+        string(TOLOWER "${target}" _nextcloud_test_target_lowercase)
+        set_target_properties(${target} PROPERTIES
+            MACOSX_BUNDLE_INFO_PLIST "${CMAKE_ROOT}/Modules/MacOSXBundleInfo.plist.in"
+            MACOSX_BUNDLE_GUI_IDENTIFIER "${APPLICATION_REV_DOMAIN}.tests.${_nextcloud_test_target_lowercase}")
+    endif()
+endmacro()
+
 macro(nextcloud_build_test test_class)
     set(CMAKE_AUTOMOC TRUE)
     set(OWNCLOUD_TEST_CLASS ${test_class})
@@ -11,6 +23,7 @@ macro(nextcloud_build_test test_class)
 
     add_executable(${OWNCLOUD_TEST_CLASS}Test test${OWNCLOUD_TEST_CLASS_LOWERCASE}.cpp)
     set_target_properties(${OWNCLOUD_TEST_CLASS}Test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${BIN_OUTPUT_DIRECTORY})
+    nextcloud_set_test_bundle_identifier(${OWNCLOUD_TEST_CLASS}Test)
 
     target_link_libraries(${OWNCLOUD_TEST_CLASS}Test PRIVATE
       Nextcloud::sync
@@ -51,6 +64,7 @@ macro(nextcloud_add_test test_class)
 
     add_executable(${OWNCLOUD_TEST_CLASS}Test test${OWNCLOUD_TEST_CLASS_LOWERCASE}.cpp)
     set_target_properties(${OWNCLOUD_TEST_CLASS}Test PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${BIN_OUTPUT_DIRECTORY})
+    nextcloud_set_test_bundle_identifier(${OWNCLOUD_TEST_CLASS}Test)
 
     target_link_libraries(${OWNCLOUD_TEST_CLASS}Test PRIVATE
       Nextcloud::sync
@@ -103,6 +117,7 @@ macro(nextcloud_add_benchmark test_class)
 
     add_executable(${OWNCLOUD_TEST_CLASS}Bench benchmarks/bench${OWNCLOUD_TEST_CLASS_LOWERCASE}.cpp)
     set_target_properties(${OWNCLOUD_TEST_CLASS}Bench PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${BIN_OUTPUT_DIRECTORY})
+    nextcloud_set_test_bundle_identifier(${OWNCLOUD_TEST_CLASS}Bench)
 
     target_link_libraries(${OWNCLOUD_TEST_CLASS}Bench
       Nextcloud::sync
