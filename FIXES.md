@@ -235,6 +235,20 @@ The real cure for the loop is on the server: make sure the web server can read t
 storage folders, or set the external storage's "Check for changes" to "Never" and scan with
 `occ files:scan`.
 
+## 11. A file that was just uploaded is reported as changed again
+
+**What you see:** possibly Numbers, Pages or another document app refusing to save with "the file
+has been changed by another application" while you edit a file in the Nextcloud folder. (Not
+confirmed that this fix cures that dialog — see below.)
+
+**Why:** after an upload, the app keeps the file's exact modification time, but the server stores
+only whole seconds. When the app checked the folder again, the server's rounded time looked like a
+change, so the file was reported to macOS again, and macOS could then rewrite the file's date.
+
+**Fix (commit):** `ignore server-rounded modification dates` — if the server says the file itself
+is unchanged, times less than one second apart count as the same. Covered by tests; the date rewrite
+was not observed live, so the link to the save dialog is not confirmed.
+
 ## New: copy on the server instead of download and upload
 
 Copying an online-only file or folder in Finder downloads it and uploads it again. The app can't
