@@ -108,6 +108,12 @@ public:
      */
     void clearInsufficientQuotaErrorAndEnumerate(const QString &domainIdentifier) const;
 
+    /**
+     * @brief Disconnect and reconnect the account's domain, so fileproviderd starts its extension again.
+     * @param reason Shown by the system while the domain is disconnected.
+     */
+    void restartDomainForAccount(const OCC::AccountState *const accountState, const QString &reason);
+
 public Q_SLOTS:
     /**
      * @brief Handle file ID changes from push notifications
