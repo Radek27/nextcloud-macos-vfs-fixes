@@ -185,6 +185,8 @@ Q_SIGNALS:
      * See https://github.com/nextcloud/desktop/issues/9598.
      */
     void fileProviderRetryUploadsRequested(const QString &domainIdentifier);
+    //! Emitted when the user clicks "Restart" on the entry of a file provider extension that does not respond.
+    void fileProviderRestartExtensionRequested(const QString &domainIdentifier);
 #endif
 
 protected:

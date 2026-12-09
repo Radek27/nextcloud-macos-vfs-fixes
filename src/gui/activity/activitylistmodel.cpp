@@ -1109,6 +1109,10 @@ void ActivityListModel::slotTriggerAction(const int activityIndex, const int act
         Q_EMIT fileProviderRetryUploadsRequested(domainIdentifier);
         removeFileProviderQuotaActivitiesForDomain(domainIdentifier);
         return;
+    } else if (action._verb == ActivityLink::FileProviderRestartExtensionVerb) {
+        // The entry stays until the extension answers again, so a failed restart can be tried once more.
+        Q_EMIT fileProviderRestartExtensionRequested(action._link);
+        return;
     }
 #endif
 

@@ -114,6 +114,8 @@ bool FileProviderXPC::reconnectFileProviderDomain(const QString &fileProviderDom
 
     if (domain == nil) {
         qCWarning(lcFileProviderXPC) << "No file provider domain" << fileProviderDomainIdentifier << "to reconnect.";
+        // E.g. removed by another process using the app's bundle identifier. Restarting the app would add it again.
+        FileProvider::instance()->reportDomainMissing(fileProviderDomainIdentifier);
         return false;
     }
 
@@ -250,6 +252,7 @@ bool FileProviderXPC::fileProviderDomainReachable(const QString &fileProviderDom
 
     if (response) {
         _unreachableFileProviderDomains.remove(fileProviderDomainIdentifier);
+        FileProvider::instance()->recordExtensionCheck(fileProviderDomainIdentifier, true);
         return true;
     }
 
@@ -258,11 +261,13 @@ bool FileProviderXPC::fileProviderDomainReachable(const QString &fileProviderDom
     // The extension just answered on the new connection. A ping now would queue behind the account setup sent with it and time out.
     if (reconnectFileProviderDomain(fileProviderDomainIdentifier)) {
         _unreachableFileProviderDomains.remove(fileProviderDomainIdentifier);
+        FileProvider::instance()->recordExtensionCheck(fileProviderDomainIdentifier, true);
         return true;
     }
 
     // Pinging the old connection again would only wait for the extension which just did not answer.
     _unreachableFileProviderDomains.insert(fileProviderDomainIdentifier, QDateTime::currentDateTime());
+    FileProvider::instance()->recordExtensionCheck(fileProviderDomainIdentifier, false);
     return false;
 }
 

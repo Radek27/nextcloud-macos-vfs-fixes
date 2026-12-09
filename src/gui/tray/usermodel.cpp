@@ -493,6 +493,9 @@ User::User(AccountStatePtr &account, const bool &isCurrent, QObject *parent)
     connect(Mac::FileProvider::instance()->service(), &Mac::FileProviderService::itemSyncErrorsChanged, this, &User::slotFileProviderItemSyncErrorsChanged);
     connect(_activityModel, &ActivityListModel::fileProviderRetryUploadsRequested,
             this, &User::slotFileProviderRetryUploads);
+    connect(Mac::FileProvider::instance(), &Mac::FileProvider::extensionNotResponding, this, &User::slotFileProviderExtensionNotResponding);
+    connect(Mac::FileProvider::instance(), &Mac::FileProvider::extensionRespondingAgain, this, &User::slotFileProviderExtensionRespondingAgain);
+    connect(_activityModel, &ActivityListModel::fileProviderRestartExtensionRequested, this, &User::slotFileProviderRestartExtension);
 #endif
 }
 
@@ -985,6 +988,65 @@ void User::slotFileProviderItemSyncErrorsChanged(const QString &domainIdentifier
 
     qCInfo(lcActivity) << "Showing" << current.size() << "failed items in activity view for domain" << domainIdentifier;
     refreshAccountAlert();
+}
+
+namespace
+{
+Activity fileProviderExtensionNotRespondingActivity(const QString &domainIdentifier, const QString &accountName)
+{
+    Activity activity;
+    activity._type = Activity::SyncResultType;
+    activity._syncResultStatus = SyncResult::Error;
+    activity._accName = accountName;
+    activity._folder = domainIdentifier;
+    activity._id = -static_cast<qint64>(qHash(QStringLiteral("fp-extension-not-responding:") + domainIdentifier));
+    return activity;
+}
+}
+
+void User::slotFileProviderExtensionNotResponding(const QString &domainIdentifier)
+{
+    const auto reportedAccount = AccountManager::instance()->accountFromFileProviderDomainIdentifier(domainIdentifier);
+    if (!reportedAccount || reportedAccount != _account) {
+        return;
+    }
+
+    auto activity = fileProviderExtensionNotRespondingActivity(domainIdentifier, _account->account()->displayName());
+    activity._subject = tr("The file provider extension is not responding");
+    const auto domainPath = Mac::FileProvider::instance()->domainManager()->userVisibleUrlForDomainIdentifier(domainIdentifier);
+    //: %1 is the folder of the account in Finder
+    activity._message = tr("Files in %1 are not updating. The extension may be busy or may have stopped. Restart it if this lasts.")
+                            .arg(!domainPath.isEmpty() ? domainPath : domainIdentifier);
+    const auto currentDateTime = QDateTime::currentDateTime();
+    activity._dateTime = QDateTime::fromString(currentDateTime.toString(), Qt::ISODate);
+    // No expiry: removed when the extension answers again.
+    activity._expireAtMsecs = 0;
+
+    ActivityLink restart;
+    restart._label = tr("Restart");
+    restart._link = domainIdentifier;
+    restart._verb = ActivityLink::FileProviderRestartExtensionVerb;
+    restart._primary = true;
+    activity._links.append(restart);
+
+    _activityModel->addErrorToActivityList(activity, ActivityListModel::ErrorType::SyncError);
+    qCInfo(lcActivity) << "Showing not-responding file provider extension in activity view for domain" << domainIdentifier;
+}
+
+void User::slotFileProviderExtensionRespondingAgain(const QString &domainIdentifier)
+{
+    const auto reportedAccount = AccountManager::instance()->accountFromFileProviderDomainIdentifier(domainIdentifier);
+    if (!reportedAccount || reportedAccount != _account) {
+        return;
+    }
+
+    _activityModel->removeActivitiesFromActivityList({fileProviderExtensionNotRespondingActivity(domainIdentifier, _account->account()->displayName())});
+}
+
+void User::slotFileProviderRestartExtension(const QString &domainIdentifier)
+{
+    qCInfo(lcActivity) << "User requested restart of the file provider extension for domain" << domainIdentifier;
+    Mac::FileProvider::instance()->restartDomain(domainIdentifier);
 }
 
 void User::slotFileProviderRetryUploads(const QString &domainIdentifier)
