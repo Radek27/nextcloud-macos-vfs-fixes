@@ -84,6 +84,8 @@ public extension Item {
                         progressHandler: { _ in }
                     )
 
+                    ServerReachability.shared.record(error, account: account.ncKitAccount)
+
                     guard error == .success else {
                         logger.error("Could not acquire contents of item.", [.name: metadata.fileName, .url: remotePath, .error: error])
                         metadata.status = Status.downloadError.rawValue
@@ -219,6 +221,7 @@ public extension Item {
                 }
             )
             progress.completedUnitCount = expectedSize
+            ServerReachability.shared.record(error, account: account.ncKitAccount)
 
             if error != .success {
                 logger.error("Could not acquire contents of item.", [.item: ocId, .name: updatedMetadata.fileName, .error: error])
