@@ -6,10 +6,12 @@
 #pragma once
 
 #include <QObject>
+#include <QSet>
 
 #include <optional>
 
 #include "fileproviderdomainmanager.h"
+#include "fileproviderresponsivenesstracker.h"
 #include "fileproviderservice.h"
 #include "fileproviderxpc.h"
 
@@ -47,10 +49,29 @@ public:
 
     [[nodiscard]] std::optional<bool> fileProviderDomainHasDirtyUserData(const QString &fileProviderDomainIdentifier);
 
+    //! Called by FileProviderXPC after each real reachability check of a domain's extension.
+    void recordExtensionCheck(const QString &fileProviderDomainIdentifier, bool answered);
+    [[nodiscard]] bool extensionReportedUnresponsive(const QString &fileProviderDomainIdentifier) const;
+    //! Called by FileProviderXPC when an account's domain no longer exists, e.g. removed behind the app's back.
+    void reportDomainMissing(const QString &fileProviderDomainIdentifier);
+
+public Q_SLOTS:
+    //! Disconnect and reconnect the domain, so fileproviderd starts its extension again, then reconnect XPC.
+    void restartDomain(const QString &fileProviderDomainIdentifier);
+
+Q_SIGNALS:
+    void extensionNotResponding(const QString &fileProviderDomainIdentifier);
+    void extensionRespondingAgain(const QString &fileProviderDomainIdentifier);
+    void domainMissing(const QString &fileProviderDomainIdentifier);
+
 private:
     std::unique_ptr<FileProviderDomainManager> _domainManager;
     std::unique_ptr<FileProviderXPC> _xpc;
     std::unique_ptr<FileProviderService> _service;
+    //! Lives here, not in FileProviderXPC, because configureXPC() replaces that object.
+    FileProviderResponsivenessTracker _extensionResponsiveness;
+    //! Domains reported missing: their extension cannot answer, and they come back under a new identifier.
+    QSet<QString> _missingDomains;
 
     static FileProvider *_instance;
     explicit FileProvider(QObject * const parent = nullptr);

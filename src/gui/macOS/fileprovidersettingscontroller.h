@@ -50,6 +50,12 @@ public:
      */
     void performStartupReconciliation();
 
+    /**
+     * @brief Adds the domain again for every account whose domain no longer exists, as a restart of the app
+     * would. Called when a reachability check finds an account's domain missing.
+     */
+    void restoreMissingDomains();
+
 Q_SIGNALS:
     void operationInProgressChanged();
     void operationMessageChanged();

@@ -44,6 +44,9 @@ public:
     /// verb to `User::slotFileProviderRetryUploads` and clears the quota entries for the
     /// domain. See https://github.com/nextcloud/desktop/issues/9598.
     static constexpr auto FileProviderRetryUploadsVerb = "FILE_PROVIDER_RETRY_UPLOADS";
+    /// Verb for the entry shown while a file provider extension does not respond. The link payload is the
+    /// file provider domain identifier; `User::slotFileProviderRestartExtension` restarts that domain.
+    static constexpr auto FileProviderRestartExtensionVerb = "FILE_PROVIDER_RESTART_EXTENSION";
 
 public:
     QString _imageSource;

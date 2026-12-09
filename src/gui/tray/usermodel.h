@@ -203,6 +203,9 @@ public Q_SLOTS:
     /// `signalEnumerator(for: .workingSet)` for the affected domain so the system retries
     /// previously refused uploads.
     void slotFileProviderRetryUploads(const QString &domainIdentifier);
+    void slotFileProviderExtensionNotResponding(const QString &domainIdentifier);
+    void slotFileProviderExtensionRespondingAgain(const QString &domainIdentifier);
+    void slotFileProviderRestartExtension(const QString &domainIdentifier);
 #endif
 
 private Q_SLOTS:

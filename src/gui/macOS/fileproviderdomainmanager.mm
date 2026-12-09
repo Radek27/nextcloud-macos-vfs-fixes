@@ -722,6 +722,12 @@ void FileProviderDomainManager::reconnectFileProviderDomainForAccount(const Acco
     d->reconnect(domain);
 }
 
+void FileProviderDomainManager::restartDomainForAccount(const AccountState *const accountState, const QString &reason)
+{
+    disconnectFileProviderDomainForAccount(accountState, reason);
+    reconnectFileProviderDomainForAccount(accountState);
+}
+
 void FileProviderDomainManager::slotAccountStateChanged(const AccountState * const accountState)
 {
     if (!d) {

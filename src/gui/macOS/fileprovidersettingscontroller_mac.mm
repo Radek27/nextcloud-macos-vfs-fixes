@@ -446,6 +446,15 @@ FileProviderSettingsController::FileProviderSettingsController(QObject *parent)
         userInfo->setActive(true);
     }
 
+    if (Mac::FileProvider::available()) {
+        // Queued: the report comes from inside a reachability check, which this would re-enter through configureXPC().
+        connect(Mac::FileProvider::instance(),
+                &Mac::FileProvider::domainMissing,
+                this,
+                &FileProviderSettingsController::restoreMissingDomains,
+                Qt::QueuedConnection);
+    }
+
     connect(accManager, &AccountManager::accountAdded,
             this, [this](AccountState *const accountState) {
         const auto account = accountState ? accountState->account() : nullptr;
@@ -763,6 +772,21 @@ void FileProviderSettingsController::performStartupReconciliation()
         return;
     }
 
+    d->ensureDomainConfigurationMatchesMode();
+}
+
+void FileProviderSettingsController::restoreMissingDomains()
+{
+    if (!Mac::FileProvider::available() || !fileProviderModeEnabled()) {
+        return;
+    }
+    if (_isOperationInProgress) {
+        // Enabling or disabling the mode adds and removes domains itself; the next reachability check reports again.
+        qCInfo(lcFileProviderSettingsController) << "Operation in progress, not restoring missing domains now.";
+        return;
+    }
+
+    qCInfo(lcFileProviderSettingsController) << "Restoring file provider domains that no longer exist.";
     d->ensureDomainConfigurationMatchesMode();
 }
 

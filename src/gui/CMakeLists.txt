@@ -425,6 +425,8 @@ IF( APPLE )
             macOS/fileprovideritemmetadata.h
             macOS/fileprovideritemmetadata.cpp
             macOS/fileprovideritemmetadata_mac.mm
+            macOS/fileproviderresponsivenesstracker.h
+            macOS/fileproviderresponsivenesstracker.cpp
             macOS/fileproviderservice.h
             macOS/fileproviderservice.mm
             macOS/fileprovidersettingscontroller.h

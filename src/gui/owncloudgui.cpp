@@ -143,6 +143,25 @@ ownCloudGui::ownCloudGui(Application *parent)
     _fileProviderReachabilityRecheckTimer.setInterval(std::chrono::seconds(5 * 60 + 5));
     connect(&_fileProviderReachabilityRecheckTimer, &QTimer::timeout, this, &ownCloudGui::slotComputeOverallSyncStatus);
     connect(Mac::FileProvider::instance()->service(), &Mac::FileProviderService::syncStateChanged, this, &ownCloudGui::slotComputeOverallSyncStatus);
+    // Queued: both are emitted from the reachability check inside slotComputeOverallSyncStatus().
+    connect(
+        Mac::FileProvider::instance(),
+        &Mac::FileProvider::extensionNotResponding,
+        this,
+        [this](const QString &domainIdentifier) {
+            const auto accountState = AccountManager::instance()->accountFromFileProviderDomainIdentifier(domainIdentifier);
+            const auto accountName = accountState ? accountState->account()->displayName() : domainIdentifier;
+            //: %1 is the account name
+            slotShowTrayMessage(tr("Files are not updating"),
+                                tr("The file provider extension for %1 is not responding. Open the activity list to restart it.").arg(accountName));
+            slotComputeOverallSyncStatus();
+        },
+        Qt::QueuedConnection);
+    connect(Mac::FileProvider::instance(),
+            &Mac::FileProvider::extensionRespondingAgain,
+            this,
+            &ownCloudGui::slotComputeOverallSyncStatus,
+            Qt::QueuedConnection);
     connect(Mac::FileProvider::instance()->service(), &Mac::FileProviderService::showFileActionsDialog, _tray.data(), &Systray::slotShowFileProviderFileActionsDialog);
     connect(Mac::FileProvider::instance()->service(), &Mac::FileProviderService::showUnifiedSharingDialog, _tray.data(), &Systray::slotShowFileProviderUnifiedSharingDialog);
     connect(Mac::FileProvider::instance()->service(), &Mac::FileProviderService::openItemInBrowserRequested, this, &ownCloudGui::slotOpenItemInBrowserFromFileProvider);
@@ -360,6 +379,8 @@ void ownCloudGui::slotComputeOverallSyncStatus()
     QList<QString> idleFileProviderAccounts;
     QList<QString> stalledFileProviderAccounts;
     QList<QString> unreachableFileProviderAccounts;
+    QList<QString> waitingForExtensionFileProviderAccounts;
+    QList<QString> extensionNotRespondingFileProviderAccounts;
 
     for (const auto &accountState : allAccounts) {
         const auto account = accountState->account();
@@ -380,6 +401,11 @@ void ownCloudGui::slotComputeOverallSyncStatus()
             // domain might just be coming up. Only proper failure states (`Error`/`SetupError`)
             // earn the red icon.
             problemFileProviderAccounts.append(accountTooltipLabel);
+            if (fileProvider->extensionReportedUnresponsive(accountFpId)) {
+                extensionNotRespondingFileProviderAccounts.append(accountTooltipLabel);
+            } else {
+                waitingForExtensionFileProviderAccounts.append(accountTooltipLabel);
+            }
             if (!_fileProviderReachabilityRecheckTimer.isActive()) {
                 _fileProviderReachabilityRecheckTimer.start();
             }
@@ -548,6 +574,14 @@ void ownCloudGui::slotComputeOverallSyncStatus()
                 //: %1 is the account name
                 allStatusStrings +=
                     tr("macOS VFS for %1: Cannot reach the server. Files are not synchronized until the connection works again.").arg(accountId);
+            } else if (extensionNotRespondingFileProviderAccounts.contains(accountId)) {
+                //: %1 is the account name
+                allStatusStrings += tr("macOS VFS for %1: The file provider extension is not responding, so files are not updating. "
+                                       "Restart it from the activity list.")
+                                        .arg(accountId);
+            } else if (waitingForExtensionFileProviderAccounts.contains(accountId)) {
+                //: %1 is the account name
+                allStatusStrings += tr("macOS VFS for %1: Waiting for the file provider extension to respond.").arg(accountId);
             } else {
                 allStatusStrings += tr("macOS VFS for %1: A problem was encountered.").arg(accountId);
             }

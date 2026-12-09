@@ -13,6 +13,8 @@
 #include "libsync/configfile.h"
 #include "gui/macOS/fileproviderxpc.h"
 
+#include "accountmanager.h"
+
 #import <Foundation/Foundation.h>
 
 static_assert(__has_feature(objc_arc), "fileprovider_mac requires ARC.");
@@ -121,6 +123,62 @@ std::optional<bool> FileProvider::fileProviderDomainHasDirtyUserData(const QStri
     }
 
     return hasDirtyUserData;
+}
+
+void FileProvider::recordExtensionCheck(const QString &fileProviderDomainIdentifier, const bool answered)
+{
+    if (_missingDomains.contains(fileProviderDomainIdentifier)) {
+        return;
+    }
+    switch (_extensionResponsiveness.recordCheck(fileProviderDomainIdentifier, answered)) {
+    case FileProviderResponsivenessTracker::Change::BecameUnresponsive:
+        qCWarning(lcMacFileProvider) << "File provider extension of domain" << fileProviderDomainIdentifier << "is not responding.";
+        Q_EMIT extensionNotResponding(fileProviderDomainIdentifier);
+        break;
+    case FileProviderResponsivenessTracker::Change::BecameResponsive:
+        qCInfo(lcMacFileProvider) << "File provider extension of domain" << fileProviderDomainIdentifier << "is responding again.";
+        Q_EMIT extensionRespondingAgain(fileProviderDomainIdentifier);
+        break;
+    case FileProviderResponsivenessTracker::Change::None:
+        break;
+    }
+}
+
+bool FileProvider::extensionReportedUnresponsive(const QString &fileProviderDomainIdentifier) const
+{
+    return _extensionResponsiveness.isReportedUnresponsive(fileProviderDomainIdentifier);
+}
+
+void FileProvider::reportDomainMissing(const QString &fileProviderDomainIdentifier)
+{
+    qCWarning(lcMacFileProvider) << "File provider domain" << fileProviderDomainIdentifier << "no longer exists.";
+    // The domain gets a new identifier when it is added again; a report about the old one would never be withdrawn.
+    if (_extensionResponsiveness.isReportedUnresponsive(fileProviderDomainIdentifier)) {
+        Q_EMIT extensionRespondingAgain(fileProviderDomainIdentifier);
+    }
+    _extensionResponsiveness.forget(fileProviderDomainIdentifier);
+    _missingDomains.insert(fileProviderDomainIdentifier);
+    Q_EMIT domainMissing(fileProviderDomainIdentifier);
+}
+
+void FileProvider::restartDomain(const QString &fileProviderDomainIdentifier)
+{
+    const auto accountState = AccountManager::instance()->accountFromFileProviderDomainIdentifier(fileProviderDomainIdentifier);
+    if (!accountState || !_domainManager || !_xpc) {
+        qCWarning(lcMacFileProvider) << "Cannot restart file provider domain" << fileProviderDomainIdentifier;
+        return;
+    }
+
+    qCInfo(lcMacFileProvider) << "Restarting file provider domain" << fileProviderDomainIdentifier;
+    _domainManager->restartDomainForAccount(accountState.data(), tr("Restarting…"));
+
+    const auto answered = _xpc->reconnectFileProviderDomain(fileProviderDomainIdentifier);
+    if (answered) {
+        _xpc->_unreachableFileProviderDomains.remove(fileProviderDomainIdentifier);
+    }
+    qCInfo(lcMacFileProvider) << "File provider extension of domain" << fileProviderDomainIdentifier
+                              << (answered ? "answered after the restart." : "still does not answer after the restart.");
+    recordExtensionCheck(fileProviderDomainIdentifier, answered);
 }
 
 FileProviderXPC *FileProvider::xpc() const
