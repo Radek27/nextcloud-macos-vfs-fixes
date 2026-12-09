@@ -193,6 +193,11 @@ public Q_SLOTS:
     /// `Mac::FileProviderService::insufficientQuotaSummary`.
     void slotFileProviderInsufficientQuotaSummary(const QString &domainIdentifier);
 
+    /// Show the items the file provider extension could not synchronize in the activity view,
+    /// replacing the entries shown for the domain before. Connected from
+    /// `Mac::FileProviderService::itemSyncErrorsChanged`.
+    void slotFileProviderItemSyncErrorsChanged(const QString &domainIdentifier, const QVariantList &errors, int totalCount);
+
     /// Trigger when the user clicks "Retry all uploads" on a per-folder quota summary.
     /// Calls `NSFileProviderManager.signalErrorResolved(_:)` followed by
     /// `signalEnumerator(for: .workingSet)` for the affected domain so the system retries
@@ -262,6 +267,10 @@ private:
     /// timer tick (so once an entry naturally expires it can re-surface) and per-domain on
     /// "Retry all uploads" click.
     QSet<QString> _reportedQuotaItems;
+
+    /// The activity entries currently shown for items the file provider extension could not
+    /// synchronize, per domain identifier. Replaced with each report from the extension.
+    QHash<QString, OCC::ActivityList> _fileProviderItemErrorActivities;
 #endif
     QMimeDatabase _mimeDb;
 
