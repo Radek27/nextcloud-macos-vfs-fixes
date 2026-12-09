@@ -8,6 +8,9 @@
 #import <Foundation/Foundation.h>
 #import "../../../shell_integration/MacOSX/NextcloudFileProviderKit/Sources/NextcloudFileProviderXPC/include/NextcloudFileProviderXPC.h"
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLoggingCategory>
 #include <QReadLocker>
 #include <QWriteLocker>
@@ -318,6 +321,41 @@ Q_LOGGING_CATEGORY(lcMacFileProviderService, "nextcloud.gui.macfileproviderservi
                               Qt::QueuedConnection,
                               Q_ARG(OCC::AccountPtr, account),
                               Q_ARG(OCC::SyncResult::Status, _service->latestReceivedSyncStatusForAccount(account)));
+}
+
+- (void)reportItemSyncErrors:(NSString *)errorsJson totalCount:(NSInteger)totalCount forDomainIdentifier:(NSString *)domainIdentifier
+{
+    const auto qDomainIdentifier = QString::fromNSString(domainIdentifier);
+
+    QJsonParseError parseError;
+    const auto document = QJsonDocument::fromJson(QString::fromNSString(errorsJson).toUtf8(), &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isArray()) {
+        qCWarning(OCC::lcMacFileProviderService) << "Could not parse failed items reported for domain" << qDomainIdentifier << parseError.errorString();
+        return;
+    }
+
+    QVariantList errors;
+    const auto array = document.array();
+    for (const auto &value : array) {
+        const auto object = value.toObject();
+        const auto identifier = object.value(QStringLiteral("identifier")).toString();
+        if (identifier.isEmpty()) {
+            continue;
+        }
+        errors.append(QVariantMap{
+            {QStringLiteral("identifier"), identifier},
+            {QStringLiteral("relativePath"), object.value(QStringLiteral("relativePath")).toString()},
+            {QStringLiteral("fileName"), object.value(QStringLiteral("fileName")).toString()},
+            {QStringLiteral("reason"), object.value(QStringLiteral("reason")).toString()},
+        });
+    }
+
+    qCInfo(OCC::lcMacFileProviderService) << "File provider extension reported" << totalCount << "failed items for domain" << qDomainIdentifier;
+
+    QMetaObject::invokeMethod(_service, "itemSyncErrorsChanged", Qt::QueuedConnection,
+                              Q_ARG(QString, qDomainIdentifier),
+                              Q_ARG(QVariantList, errors),
+                              Q_ARG(int, static_cast<int>(totalCount)));
 }
 
 @end

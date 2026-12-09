@@ -108,6 +108,18 @@ NS_ASSUME_NONNULL_BEGIN
  */
 - (void)reportServerUnreachable:(BOOL)unreachable forDomainIdentifier:(NSString *)domainIdentifier;
 
+/**
+ * @brief The file provider extension reports the items whose last upload, change or deletion failed.
+ *
+ * Sent with the full current list whenever it changes and whenever the app connects; the app replaces what it shows for the domain with it. An empty
+ * list clears all entries. Errors that have their own report (excluded items, insufficient quota) or are account-wide (server unreachable) are left out.
+ *
+ * @param errorsJson A JSON array of objects with the string keys `identifier`, `relativePath`, `fileName` and `reason` (localized by the extension).
+ * @param totalCount The number of failed items, which can be larger than the array when the list was capped.
+ * @param domainIdentifier The file provider domain identifier for which the list is reported.
+ */
+- (void)reportItemSyncErrors:(NSString *)errorsJson totalCount:(NSInteger)totalCount forDomainIdentifier:(NSString *)domainIdentifier;
+
 @required
 
 /**
