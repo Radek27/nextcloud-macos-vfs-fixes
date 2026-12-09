@@ -283,12 +283,14 @@ void Systray::showActivitiesWindow(int userIndex)
     auto *const syncStatusModel = new SyncStatusSummary(this);
     syncStatusModel->loadForAccount(accountState);
     const QVariantMap initialProperties{
-        {"account", QVariantMap{
-                        {"avatar", user->avatarUrl()},
-                        {"name", user->name()},
-                        {"server", user->server()},
-                        {"accentColor", user->accentColor()},
-                    }},
+        {"account",
+         QVariantMap{
+             {"id", user->account()->id()},
+             {"avatar", user->avatarUrl()},
+             {"name", user->name()},
+             {"server", user->server()},
+             {"accentColor", user->accentColor()},
+         }},
         {"activityUser", QVariant::fromValue(user)},
         {"activityModel", QVariant::fromValue(user->getActivityModel())},
         {"syncStatusModel", QVariant::fromValue(syncStatusModel)},

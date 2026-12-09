@@ -36,6 +36,8 @@
         <file>src/gui/activity/qml/TimelineFileRow.qml</file>
         <file>src/gui/activity/qml/ActivityFileTile.qml</file>
         <file>src/gui/activity/qml/TimelineFileMenu.qml</file>
+        <file>src/gui/activity/qml/OnThisMacView.qml</file>
+        <file>src/gui/activity/qml/DownloadedFileMenu.qml</file>
         <file>src/gui/activity/qml/TimelineMessageMenu.qml</file>
         <file>src/gui/activity/qml/TalkReplyTextField.qml</file>
         <file>src/gui/tray/CallNotificationDialog.qml</file>

@@ -8,6 +8,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 import Style
+import com.nextcloud.desktopclient
 import "../.."
 
 WizardStyledWindow {
@@ -18,6 +19,10 @@ WizardStyledWindow {
     property var activityModel: null
     property var syncStatusModel: null
     readonly property string headline: qsTr("Activities")
+    // The "On this Mac" list of downloaded files replaces the activity list while its chip is selected
+    property bool showOnThisMac: false
+    readonly property bool onThisMacAvailable: root.activityUser !== null && root.activityUser.hasFileProvider === true
+    readonly property alias downloadedModel: downloadedModel
 
     title: ""
     width: Style.activitiesWindowWidth
@@ -29,6 +34,11 @@ WizardStyledWindow {
         activityList.positionAtTop()
         activityList.sortedModel.refreshTimes()
         newActivitiesButtonLoader.active = false
+    }
+
+    DownloadedItemsModel {
+        id: downloadedModel
+        currentAccountId: root.account ? root.account.id : ""
     }
 
     Shortcut {
@@ -47,6 +57,10 @@ WizardStyledWindow {
     onActiveChanged: {
         if (active) {
             resetActivityList()
+            // The downloaded files may have changed while the window was in the background
+            if (showOnThisMac) {
+                downloadedModel.refresh()
+            }
         }
     }
 
@@ -77,8 +91,9 @@ WizardStyledWindow {
 
             TextField {
                 id: searchField
+                objectName: "searchField"
                 Layout.fillWidth: true
-                placeholderText: qsTr("Search activities")
+                placeholderText: root.showOnThisMac ? qsTr("Search downloaded files") : qsTr("Search activities")
                 leftPadding: searchIcon.width + Style.standardSpacing * 1.5
                 selectByMouse: true
                 Accessible.name: placeholderText
@@ -107,13 +122,16 @@ WizardStyledWindow {
                 Timer {
                     id: searchDebounce
                     interval: 200
-                    onTriggered: activityList.sortedModel.searchText = searchField.text.trim()
+                    onTriggered: {
+                        activityList.sortedModel.searchText = searchField.text.trim()
+                        downloadedModel.searchText = searchField.text.trim()
+                    }
                 }
             }
 
             Button {
                 flat: true
-                visible: activityList.sortedModel.unreadMessageCount > 0
+                visible: !root.showOnThisMac && activityList.sortedModel.unreadMessageCount > 0
                 text: qsTr("Mark all read")
                 font.pixelSize: Style.subLinePixelSize
                 Accessible.name: qsTr("Mark all messages as read")
@@ -135,6 +153,7 @@ WizardStyledWindow {
 
         // Category filters
         RowLayout {
+            objectName: "categoryChips"
             Layout.fillWidth: true
             spacing: Style.smallSpacing
 
@@ -145,16 +164,21 @@ WizardStyledWindow {
                     { key: "messages", label: qsTr("Messages"), count: activityList.sortedModel.unreadMessageCount },
                     { key: "shares", label: qsTr("Shares"), count: 0 },
                     { key: "issues", label: qsTr("Issues"), count: activityList.sortedModel.issueCount },
+                    { key: "onthismac", label: qsTr("On this Mac"), count: 0 },
                 ]
 
                 delegate: Button {
                     id: chip
                     required property var modelData
 
-                    readonly property bool selected: activityList.sortedModel.categoryFilter === modelData.key
+                    objectName: "categoryChip_" + modelData.key
+
+                    readonly property bool selected: root.showOnThisMac ? modelData.key === "onthismac"
+                                                                        : activityList.sortedModel.categoryFilter === modelData.key
                     readonly property color chipAccent: root.account ? root.account.accentColor : Style.accentColor
 
                     text: modelData.count > 0 ? modelData.label + "  " + modelData.count : modelData.label
+                    visible: modelData.key !== "onthismac" || root.onThisMacAvailable
                     checkable: true
                     checked: selected
                     font.pixelSize: Style.subLinePixelSize
@@ -164,6 +188,12 @@ WizardStyledWindow {
                     rightPadding: Style.standardSpacing
                     Accessible.name: text
                     onClicked: {
+                        if (modelData.key === "onthismac") {
+                            root.showOnThisMac = true
+                            downloadedModel.refresh()
+                            return
+                        }
+                        root.showOnThisMac = false
                         activityList.sortedModel.categoryFilter = modelData.key
                         activityList.positionAtTop()
                     }
@@ -193,7 +223,7 @@ WizardStyledWindow {
                 property bool armed: false
 
                 flat: true
-                visible: activityList.sortedModel.categoryFilter === "messages" && activityList.sortedModel.messageCount > 0
+                visible: !root.showOnThisMac && activityList.sortedModel.categoryFilter === "messages" && activityList.sortedModel.messageCount > 0
                 text: armed ? qsTr("Click again to delete all") : qsTr("Delete all")
                 font.pixelSize: Style.subLinePixelSize
                 palette.buttonText: armed ? Style.errorBoxBackgroundColor : (root.account ? root.account.accentColor : Style.accentColor)
@@ -233,6 +263,7 @@ WizardStyledWindow {
                 objectName: "activityList"
 
                 anchors.fill: parent
+                visible: !root.showOnThisMac
                 activeFocusOnTab: true
                 timeline: true
                 accentColor: root.account ? root.account.accentColor : Style.accentColor
@@ -306,6 +337,14 @@ WizardStyledWindow {
                         onFinished: newActivitiesButtonLoader.active = false
                     }
                 }
+            }
+
+            OnThisMacView {
+                objectName: "onThisMacView"
+                anchors.fill: parent
+                visible: root.showOnThisMac
+                downloadedModel: downloadedModel
+                accentColor: root.account ? root.account.accentColor : Style.accentColor
             }
         }
 

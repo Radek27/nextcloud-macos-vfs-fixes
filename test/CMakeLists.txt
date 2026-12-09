@@ -177,6 +177,7 @@ target_link_libraries(UnifiedSearchPeopleModelTest PRIVATE nextcloudGuiSearch)
 set_tests_properties(UnifiedSearchPeopleModelTest PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 nextcloud_add_test(ActivityListModel)
 nextcloud_add_test(SortedActivityListModel)
+nextcloud_add_test(DownloadedItemsModel)
 nextcloud_add_test(ActivityData)
 add_executable(ActivitiesWindowQmlTest
     qml/activitieswindow/activitieswindowqmltest.cpp
@@ -189,6 +190,7 @@ set_target_properties(ActivitiesWindowQmlTest PROPERTIES
     FOLDER Tests
     RUNTIME_OUTPUT_DIRECTORY ${BIN_OUTPUT_DIRECTORY}
 )
+nextcloud_set_test_bundle_identifier(ActivitiesWindowQmlTest)
 add_test(NAME ActivitiesWindowQmlTest
     COMMAND ActivitiesWindowQmlTest
         -o -,txt

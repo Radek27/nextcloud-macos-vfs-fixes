@@ -39,6 +39,8 @@ ItemDelegate {
     property bool menuOpen: false
 
     readonly property alias moreButton: moreButton
+    /// True when the title doesn't fit and is shown shortened with "…"
+    readonly property bool titleTruncated: titleLabel.truncated
     // Extra content below the subtitle, e.g. Accept/Decline buttons
     default property alias extraContent: textColumn.data
 
@@ -161,6 +163,7 @@ ItemDelegate {
             spacing: Style.extraSmallSpacing
 
             EnforcedPlainTextLabel {
+                id: titleLabel
                 Layout.fillWidth: true
                 text: root.title
                 elide: Text.ElideMiddle
