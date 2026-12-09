@@ -490,6 +490,7 @@ User::User(AccountStatePtr &account, const bool &isCurrent, QObject *parent)
             this, &User::slotFileProviderInsufficientQuotaForItem);
     connect(Mac::FileProvider::instance()->service(), &Mac::FileProviderService::insufficientQuotaSummary,
             this, &User::slotFileProviderInsufficientQuotaSummary);
+    connect(Mac::FileProvider::instance()->service(), &Mac::FileProviderService::itemSyncErrorsChanged, this, &User::slotFileProviderItemSyncErrorsChanged);
     connect(_activityModel, &ActivityListModel::fileProviderRetryUploadsRequested,
             this, &User::slotFileProviderRetryUploads);
 #endif
@@ -900,6 +901,90 @@ void User::slotFileProviderInsufficientQuotaSummary(const QString &domainIdentif
     }
 
     qCInfo(lcActivity) << "Surfaced insufficient-quota summary in activity view for domain" << domainIdentifier;
+}
+
+void User::slotFileProviderItemSyncErrorsChanged(const QString &domainIdentifier, const QVariantList &errors, int totalCount)
+{
+    const auto reportedAccount = AccountManager::instance()->accountFromFileProviderDomainIdentifier(domainIdentifier);
+    if (!reportedAccount || reportedAccount != _account) {
+        return;
+    }
+
+    const auto previous = _fileProviderItemErrorActivities.value(domainIdentifier);
+    const auto currentDateTime = QDateTime::currentDateTime();
+    const auto now = QDateTime::fromString(currentDateTime.toString(), Qt::ISODate);
+
+    const auto makeActivity = [&](const QString &key, const QString &subject, const QString &message, const Activity::Type type) {
+        Activity activity;
+        activity._type = type;
+        activity._syncFileItemStatus = SyncFileItem::NormalError;
+        activity._syncResultStatus = SyncResult::Error;
+        activity._subject = subject;
+        activity._message = message;
+        activity._dateTime = now;
+        // No expiry: the extension removes the entry once the item synchronizes.
+        activity._expireAtMsecs = 0;
+        activity._accName = _account->account()->displayName();
+        activity._folder = domainIdentifier;
+        activity._id = -static_cast<qint64>(qHash(QStringLiteral("fp-item-error:") + domainIdentifier + key));
+
+        // Keep the time of an unchanged entry, so each report does not move it to the top.
+        const auto existing = std::ranges::find(previous, activity);
+        if (existing != previous.cend() && existing->_subject == subject && existing->_message == message) {
+            return *existing;
+        }
+        return activity;
+    };
+
+    ActivityList current;
+    for (const auto &value : errors) {
+        const auto error = value.toMap();
+        const auto relativePath = error.value(QStringLiteral("relativePath")).toString();
+        const auto fileName = error.value(QStringLiteral("fileName")).toString();
+        const auto reason = error.value(QStringLiteral("reason")).toString();
+        const auto folderPath = relativePath.section(QLatin1Char('/'), 0, -2);
+
+        const auto message =
+            folderPath.isEmpty() ? reason : tr("%1 Folder: %2", "reason why the item failed, then the folder it is in").arg(reason, folderPath);
+        current.append(makeActivity(error.value(QStringLiteral("identifier")).toString(),
+                                    tr("“%1” was not synchronized").arg(fileName),
+                                    message,
+                                    Activity::SyncFileItemType));
+    }
+
+    if (const auto unlisted = totalCount - static_cast<int>(errors.size()); unlisted > 0) {
+        current.append(makeActivity(QStringLiteral("more"),
+                                    tr("%n more item(s) could not be synchronized", "", unlisted),
+                                    tr("See the log for details."),
+                                    Activity::SyncResultType));
+    }
+
+    const auto isUnchangedIn = [](const ActivityList &list, const Activity &activity) {
+        return std::ranges::any_of(list, [&activity](const Activity &other) {
+            return other == activity && other._subject == activity._subject && other._message == activity._message;
+        });
+    };
+
+    ActivityList removed;
+    std::ranges::copy_if(previous, std::back_inserter(removed), [&](const Activity &activity) {
+        return !isUnchangedIn(current, activity);
+    });
+    _activityModel->removeActivitiesFromActivityList(removed);
+
+    for (const auto &activity : std::as_const(current)) {
+        if (!isUnchangedIn(previous, activity)) {
+            _activityModel->addErrorToActivityList(activity, ActivityListModel::ErrorType::SyncError);
+        }
+    }
+
+    if (current.isEmpty()) {
+        _fileProviderItemErrorActivities.remove(domainIdentifier);
+    } else {
+        _fileProviderItemErrorActivities.insert(domainIdentifier, current);
+    }
+
+    qCInfo(lcActivity) << "Showing" << current.size() << "failed items in activity view for domain" << domainIdentifier;
+    refreshAccountAlert();
 }
 
 void User::slotFileProviderRetryUploads(const QString &domainIdentifier)

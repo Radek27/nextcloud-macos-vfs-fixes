@@ -9,6 +9,7 @@
 #include <QObject>
 #include <QReadWriteLock>
 #include <QSet>
+#include <QVariant>
 
 #include "libsync/account.h"
 #include "libsync/syncresult.h"
@@ -175,6 +176,17 @@ Q_SIGNALS:
      * @param domainIdentifier The file provider domain identifier for the affected account.
      */
     void insufficientQuotaSummary(const QString &domainIdentifier);
+
+    /**
+     * @brief Emitted when a file provider extension reports the items whose last upload, change or deletion failed.
+     *
+     * The list is complete: consumers replace what they show for the domain with it. An empty list clears all entries.
+     *
+     * @param domainIdentifier The file provider domain identifier for the affected account.
+     * @param errors One QVariantMap per item with the keys `identifier`, `relativePath`, `fileName` and `reason`.
+     * @param totalCount The number of failed items, which can be larger than `errors` when the extension capped the list.
+     */
+    void itemSyncErrorsChanged(const QString &domainIdentifier, const QVariantList &errors, int totalCount);
 
 private:
     class MacImplementation;

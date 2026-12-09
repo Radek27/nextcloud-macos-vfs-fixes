@@ -71,6 +71,11 @@ import OSLog
     var errorActions = Set<UUID>()
     var actionsLock = NSLock()
 
+    ///
+    /// The items whose last operation failed, listed in the app's activity view. See ``ItemSyncErrorReporter``.
+    ///
+    let itemSyncErrors = ItemSyncErrorReporter()
+
     // Serialization state for `setupDomainAccount(…)`. See the method for details.
     private let setupLock = NSLock()
     private var pendingAccount: Account?
@@ -352,15 +357,24 @@ import OSLog
                 log: log
             )
 
-            if error == nil {
-                removeSyncAction(actionId)
-            } else {
+            if let error {
                 if let fileProviderError = error as? NSFileProviderError, fileProviderError.code == .excludedFromSync {
                     removeSyncAction(actionId)
+                    clearItemSyncError(identifier: itemTemplate.itemIdentifier)
                 } else {
                     insertErrorAction(actionId)
+                    recordItemSyncError(
+                        identifier: itemTemplate.itemIdentifier,
+                        relativePath: relativePath(parent: itemTemplate.parentItemIdentifier, fileName: itemTemplate.filename, account: ncAccount, dbManager: dbManager),
+                        fileName: itemTemplate.filename,
+                        operation: itemTemplate.contentType == .folder ? .createFolder : .createFile,
+                        error: error
+                    )
                     signalEnumerator(completionHandler: { _ in })
                 }
+            } else {
+                removeSyncAction(actionId)
+                clearItemSyncError(identifier: itemTemplate.itemIdentifier)
             }
 
             logger.debug("Calling item creation completion handler.", [.item: item?.itemIdentifier, .name: item?.filename, .error: error])
@@ -437,6 +451,13 @@ import OSLog
             } catch {
                 logger.error("Could not resolve the item for modification.", [.item: identifier, .error: error])
                 insertErrorAction(actionId)
+                recordItemSyncError(
+                    identifier: identifier,
+                    relativePath: relativePath(parent: item.parentItemIdentifier, fileName: item.filename, account: ncAccount, dbManager: dbManager),
+                    fileName: item.filename,
+                    operation: changedFields.contains(.contents) ? .modifyContents : .modifyMetadata,
+                    error: error
+                )
                 completionHandler(item, [], false, error)
                 return
             }
@@ -455,11 +476,22 @@ import OSLog
                 appProxy: app
             )
 
-            if error != nil {
+            if let error {
                 insertErrorAction(actionId)
+                // The upload paths store the server's own message on the item. Other paths leave an older message there.
+                let sessionError = changedFields.contains(.contents) ? dbManager.itemMetadata(identifier)?.sessionError : nil
+                recordItemSyncError(
+                    identifier: identifier,
+                    relativePath: relativePath(of: existingItem.metadata, account: ncAccount),
+                    fileName: item.filename,
+                    operation: changedFields.contains(.contents) ? .modifyContents : .modifyMetadata,
+                    error: error,
+                    detail: sessionError
+                )
                 signalEnumerator(completionHandler: { _ in })
             } else {
                 removeSyncAction(actionId)
+                clearItemSyncError(identifier: identifier)
             }
 
             logger.debug("Calling item modification completion handler.", [.item: item.itemIdentifier, .name: item.filename, .error: error])
@@ -532,11 +564,19 @@ import OSLog
             logger.debug("Found item for identifier.", [.item: identifier, .name: item.filename])
             let error = await item.delete(domain: domain, ignoredFiles: ignoredFiles, dbManager: dbManager)
 
-            if error != nil {
+            if let error {
                 insertErrorAction(actionId)
+                recordItemSyncError(
+                    identifier: identifier,
+                    relativePath: relativePath(of: item.metadata, account: ncAccount),
+                    fileName: item.filename,
+                    operation: .delete,
+                    error: error
+                )
                 signalEnumerator(completionHandler: { _ in })
             } else {
                 removeSyncAction(actionId)
+                clearItemSyncError(identifier: identifier)
             }
 
             progress.completedUnitCount = 1
@@ -1092,6 +1132,69 @@ import OSLog
         app?.reportSyncStatus(argument, forDomainIdentifier: domain.identifier.rawValue)
         reportRemoteChangesStalled()
         reportServerUnreachable()
+        reportItemSyncErrors()
+    }
+
+    // MARK: Item sync errors
+
+    ///
+    /// Send the current list of failed items to the app.
+    ///
+    func reportItemSyncErrors() {
+        itemSyncErrors.publish { json, totalCount in
+            app?.reportItemSyncErrors?(json, totalCount: totalCount, forDomainIdentifier: domain.identifier.rawValue)
+        }
+    }
+
+    ///
+    /// List an item in the app's activity view because an operation on it failed.
+    ///
+    func recordItemSyncError(identifier: NSFileProviderItemIdentifier, relativePath: String, fileName: String, operation: ItemSyncErrorReporter.Operation, error: Error, detail: String? = nil) {
+        guard itemSyncErrors.record(identifier: identifier, relativePath: relativePath, fileName: fileName, operation: operation, error: error, detail: detail) else {
+            return
+        }
+
+        logger.info("Reporting failed item to the app.", [.item: identifier, .name: fileName, .error: error])
+        reportItemSyncErrors()
+    }
+
+    ///
+    /// Remove an item from the app's activity view after an operation on it succeeded.
+    ///
+    func clearItemSyncError(identifier: NSFileProviderItemIdentifier) {
+        guard itemSyncErrors.clear(identifier: identifier) else {
+            return
+        }
+
+        logger.info("Item no longer fails; updating the app.", [.item: identifier])
+        reportItemSyncErrors()
+    }
+
+    ///
+    /// The path of a stored item relative to the domain root, as shown to the user.
+    ///
+    func relativePath(of metadata: SendableItemMetadata, account: Account) -> String {
+        relativePath(forServerUrl: metadata.serverUrl, fileName: metadata.fileName, account: account)
+    }
+
+    ///
+    /// The path of an item relative to the domain root, from its parent's identifier and its name.
+    ///
+    func relativePath(parent: NSFileProviderItemIdentifier, fileName: String, account: Account, dbManager: FilesDatabaseManager) -> String {
+        guard parent != .rootContainer, let parentMetadata = dbManager.itemMetadata(parent) else {
+            return fileName
+        }
+
+        let parentPath = relativePath(of: parentMetadata, account: account)
+        return parentPath.isEmpty ? fileName : parentPath + "/" + fileName
+    }
+
+    private func relativePath(forServerUrl serverUrl: String, fileName: String, account: Account) -> String {
+        var path = serverUrl.hasPrefix(account.davFilesUrl) ? String(serverUrl.dropFirst(account.davFilesUrl.count)) : serverUrl
+        while path.hasPrefix("/") {
+            path.removeFirst()
+        }
+        return path.isEmpty ? fileName : path + "/" + fileName
     }
 
     ///
