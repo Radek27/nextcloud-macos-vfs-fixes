@@ -61,6 +61,31 @@ bool hasConfiguredSyncSource(const OCC::AccountStatePtr &accountState)
 
     return false;
 }
+
+///
+/// Whether the account counts as offline: the app is not connected, or the file provider extension reports that its own
+/// requests do not reach the server (the app can stay connected over a route the extension does not use).
+///
+bool accountOffline(const OCC::AccountStatePtr &accountState)
+{
+    if (!accountState) {
+        return false;
+    }
+
+    if (!accountState->isConnected()) {
+        return true;
+    }
+
+#ifdef BUILD_FILE_PROVIDER_MODULE
+    const auto account = accountState->account();
+    if (OCC::Mac::FileProviderSettingsController::instance()->vfsEnabledForAccount(account->userIdAtHostWithPort())
+        && OCC::Mac::FileProvider::instance()->service()->serverUnreachableForAccount(account)) {
+        return true;
+    }
+#endif
+
+    return false;
+}
 }
 
 namespace OCC {
@@ -205,7 +230,7 @@ void SyncStatusSummary::setSyncStateForFolder(const Folder *folder)
 
 void SyncStatusSummary::setSyncState(const SyncResult::Status state)
 {
-    if (_accountState && !_accountState->isConnected()) {
+    if (accountOffline(_accountState)) {
         setSyncing(false);
         setTotalFiles(0);
         setSyncStatusString(tr("Offline"));
@@ -475,7 +500,7 @@ void SyncStatusSummary::setSyncStateToConnectedState()
     setSyncing(false);
     setTotalFiles(0);
     setSyncStatusDetailString("");
-    if (_accountState && !_accountState->isConnected()) {
+    if (accountOffline(_accountState)) {
         setSyncStatusString(tr("Offline"));
         setSyncIcon(Theme::instance()->folderOffline());
     } else if (!hasConfiguredSyncSource(_accountState)) {

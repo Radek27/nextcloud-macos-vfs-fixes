@@ -861,6 +861,7 @@ import OSLog
         }
 
         ncAccount = account
+        observeServerReachability(account: account)
 
         return true
     }
@@ -877,6 +878,9 @@ import OSLog
 
         setupGeneration += 1
         pendingAccount = nil
+        if let ncAccount {
+            ServerReachability.shared.reset(account: ncAccount.ncKitAccount)
+        }
         ncAccount = nil
 
         return keychain.deletePassword()
@@ -1087,5 +1091,35 @@ import OSLog
 
         app?.reportSyncStatus(argument, forDomainIdentifier: domain.identifier.rawValue)
         reportRemoteChangesStalled()
+        reportServerUnreachable()
+    }
+
+    ///
+    /// Tell the app whenever the extension's own requests stop reaching the server or reach it again.
+    ///
+    func observeServerReachability(account: Account) {
+        ServerReachability.shared.observe(account: account.ncKitAccount) { [weak self] _ in
+            self?.reportServerUnreachable()
+        }
+    }
+
+    ///
+    /// Tell the app whether the extension's requests currently reach the server, so it does not show "Syncing" while
+    /// every request times out.
+    ///
+    func reportServerUnreachable() {
+        guard let account = ncAccount else {
+            return
+        }
+
+        let unreachable = ServerReachability.shared.isUnreachable(account: account.ncKitAccount)
+
+        if unreachable {
+            logger.error("Requests to the server keep failing to connect; reporting the server as unreachable.", [.domain: domain.identifier.rawValue])
+        } else {
+            logger.debug("Requests reach the server.", [.domain: domain.identifier.rawValue])
+        }
+
+        app?.reportServerUnreachable?(unreachable, forDomainIdentifier: domain.identifier.rawValue)
     }
 }
