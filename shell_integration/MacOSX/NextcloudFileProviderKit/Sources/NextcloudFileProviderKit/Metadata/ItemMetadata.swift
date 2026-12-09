@@ -157,9 +157,14 @@ public extension ItemMetadata {
     func isInSameDatabaseStoreableRemoteState(_ comparingMetadata: any ItemMetadata)
         -> Bool
     {
+        // The server stores modification dates in whole seconds, but after an upload we keep the
+        // exact local (sub-second) date. With an unchanged etag, a date differing by less than one
+        // second is that same date rounded by the server — not a change. Reporting it would make the
+        // system rewrite the local mtime, and NSDocument apps (Numbers, Pages, …) then refuse to
+        // autosave because "the file has been changed by another application".
         comparingMetadata.etag == etag
             && comparingMetadata.fileNameView == fileNameView
-            && comparingMetadata.date == date
+            && abs(comparingMetadata.date.timeIntervalSince(date)) < 1
             && comparingMetadata.permissions == permissions
             && comparingMetadata.hasPreview == hasPreview
             && comparingMetadata.note == note
