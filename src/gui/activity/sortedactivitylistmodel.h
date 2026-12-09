@@ -5,21 +5,116 @@
 
 #pragma once
 
+#include <QDateTime>
+#include <QHash>
+#include <QSet>
 #include <QSortFilterProxyModel>
+#include <QTimer>
 
 namespace OCC {
 
 class ActivityListModel;
 
+/**
+ * Sorts activities for the activity lists.
+ *
+ * By default items are ordered by importance (actions, errors) and then by time.
+ * With `timeline` set (activity window), items needing attention come first and everything
+ * else is in time order. Timeline mode also filters by category and search text and folds
+ * three or more similar file changes (same change, person, folder and day) into one row; the
+ * row lists the files when expanded (GroupMembersRole), the members never become rows of their own.
+ */
 class SortedActivityListModel : public QSortFilterProxyModel
 {
     Q_OBJECT
+    Q_PROPERTY(bool timeline READ timeline WRITE setTimeline NOTIFY timelineChanged)
+    Q_PROPERTY(QString categoryFilter READ categoryFilter WRITE setCategoryFilter NOTIFY categoryFilterChanged)
+    Q_PROPERTY(QString searchText READ searchText WRITE setSearchText NOTIFY searchTextChanged)
+    Q_PROPERTY(int unreadMessageCount READ unreadMessageCount NOTIFY countsChanged)
+    Q_PROPERTY(int messageCount READ messageCount NOTIFY countsChanged)
+    Q_PROPERTY(int issueCount READ issueCount NOTIFY countsChanged)
 
 public:
+    enum DataRole {
+        GroupCountRole = Qt::UserRole + 500, // Number of items in the group on the group's first row, else 0
+        GroupKeyRole,
+        GroupExpandedRole,
+        IsGroupChildRole,
+        GroupFolderRole,
+        GroupMembersRole, // On the group's row: list of {activityIndex, objectIndex, fileName, folder, relativeTime}
+    };
+    Q_ENUM(DataRole)
+
     explicit SortedActivityListModel(QObject *parent = nullptr);
+
+    void setSourceModel(QAbstractItemModel *sourceModel) override;
+    [[nodiscard]] QVariant data(const QModelIndex &index, int role) const override;
+    [[nodiscard]] QHash<int, QByteArray> roleNames() const override;
+
+    [[nodiscard]] bool timeline() const;
+    void setTimeline(bool timeline);
+    [[nodiscard]] QString categoryFilter() const;
+    void setCategoryFilter(const QString &categoryFilter);
+    [[nodiscard]] QString searchText() const;
+    void setSearchText(const QString &searchText);
+    [[nodiscard]] int unreadMessageCount() const;
+    [[nodiscard]] int messageCount() const;
+    [[nodiscard]] int issueCount() const;
+
+    Q_INVOKABLE void toggleGroup(const QString &groupKey);
+    /// Recompute day sections and relative times, e.g. when the window is shown again
+    Q_INVOKABLE void refreshTimes();
+
+Q_SIGNALS:
+    void timelineChanged();
+    void categoryFilterChanged();
+    void searchTextChanged();
+    void countsChanged();
 
 protected:
     [[nodiscard]] bool lessThan(const QModelIndex &sourceLeft, const QModelIndex &sourceRight) const override;
+    [[nodiscard]] bool filterAcceptsRow(int sourceRow, const QModelIndex &sourceParent) const override;
+
+private:
+    struct GroupInfo {
+        QString key;
+        QString folder;
+        int count = 0; // Files, so a server activity about several files counts each of them
+        int headRow = -1;
+        QDateTime headTime;
+        QDateTime oldestTime;
+        QList<int> rows; // Source rows of all members, the head included
+    };
+
+    /// Fewest files whose similar changes are folded into one row
+    static constexpr auto minimumGroupSize = 3;
+    /// Similar changes belong to the same operation while each one follows the previous within this time.
+    /// A chain, so one long operation (a big upload, deleting a large folder) stays one group. Generous because
+    /// the server splits a bulk change into several activities and reports only one time for each of them.
+    static constexpr auto groupingGapSeconds = 5 * 60;
+
+    [[nodiscard]] bool timelineLessThan(const QModelIndex &sourceLeft, const QModelIndex &sourceRight) const;
+    [[nodiscard]] const GroupInfo *groupForSourceRow(int sourceRow) const;
+    void scheduleRebuild();
+    void markGroupsStale();
+    void rebuild();
+
+    bool _timeline = false;
+    QString _categoryFilter = QStringLiteral("all");
+    QString _searchText;
+
+    // Valid only while _groupsValid; source rows shift on inserts and removals
+    bool _groupsValid = false;
+    QHash<int, QString> _groupKeyForRow;
+    QHash<QString, GroupInfo> _groups;
+    QSet<QString> _expandedGroups;
+
+    int _unreadMessageCount = 0;
+    int _messageCount = 0;
+    int _issueCount = 0;
+
+    QTimer _rebuildTimer;
+    QTimer _relativeTimeTimer;
 };
 
 }

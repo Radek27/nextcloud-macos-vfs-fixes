@@ -77,6 +77,10 @@ public:
     {
         return maxActivities() + 1;
     }
+    void ingestActivitiesForTest(const QJsonArray &activities)
+    {
+        ingestActivities(activities);
+    }
 
 public Q_SLOTS:
     void startFetchJob() override;

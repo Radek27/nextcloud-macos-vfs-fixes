@@ -20,12 +20,23 @@
 #include "talkreply.h"
 #include "common/utility.h"
 
+#include "configfile.h"
+#include "openfilemanager.h"
+
+#ifdef BUILD_FILE_PROVIDER_MODULE
+#include "gui/macOS/fileprovidersettingscontroller.h"
+#include "gui/macOS/fileproviderutils.h"
+#endif
+
 #include <QAbstractListModel>
 #include <QDesktopServices>
 #include <QWidget>
 #include <QJsonObject>
 #include <QJsonDocument>
 #include <QLoggingCategory>
+
+#include <QClipboard>
+#include <QGuiApplication>
 
 #include <algorithm>
 
@@ -44,6 +55,20 @@ struct RecentActivityPreviewItem {
     Activity activity;
 };
 
+Activity::RichSubjectParameter richParameter(const Activity &activity, const QString &key)
+{
+    return activity._subjectRichParameters.value(key).value<Activity::RichSubjectParameter>();
+}
+
+/// Parent folder of a server path, without leading slash; empty for the top folder
+QString parentOf(const QString &path)
+{
+    auto parent = QFileInfo(path).path();
+    while (parent.startsWith(QLatin1Char('/'))) {
+        parent.remove(0, 1);
+    }
+    return parent == u"."_s ? QString() : parent;
+}
 }
 
 ActivityListModel::ActivityListModel(QObject *parent)
@@ -61,6 +86,7 @@ ActivityListModel::ActivityListModel(AccountState *accountState,
                 this, &ActivityListModel::accountStateChanged);
         _accountStateWasConnected = false;
     }
+    loadLastReadTime();
 }
 
 QHash<int, QByteArray> ActivityListModel::roleNames() const
@@ -97,6 +123,22 @@ QHash<int, QByteArray> ActivityListModel::roleNames() const
     roles[ActivityIndexRole] = "activityIndex";
     roles[ActivityRole] = "activity";
     roles[ActivityIntegrationRole] = "serverHasIntegration";
+    roles[FileNameRole] = "fileName";
+    roles[ActivitySummaryRole] = "activitySummary";
+    roles[RelativeTimeRole] = "relativeTime";
+    roles[TimeSectionRole] = "timeSection";
+    roles[CategoryRole] = "category";
+    roles[NeedsAttentionRole] = "needsAttention";
+    roles[IsDeletableMessageRole] = "isDeletableMessage";
+    roles[IsUnreadRole] = "isUnread";
+    roles[FileIdRole] = "fileId";
+    roles[IsFileProviderItemRole] = "isFileProviderItem";
+    roles[ParentFolderRole] = "parentFolder";
+    roles[ChangeKindRole] = "changeKind";
+    roles[ObjectCountRole] = "objectCount";
+    roles[FullSubjectRole] = "fullSubject";
+    roles[ExactTimeRole] = "exactTime";
+    roles[ObjectsRole] = "objects";
 
     return roles;
 }
@@ -114,6 +156,8 @@ void ActivityListModel::setAccountState(AccountState *state)
                 this, &ActivityListModel::accountStateHasChanged);
         _accountStateWasConnected = false;
     }
+    _fileProviderRootPath.clear();
+    loadLastReadTime();
 }
 
 void ActivityListModel::setCurrentItem(const int currentItem)
@@ -184,7 +228,8 @@ QVariant ActivityListModel::data(const QModelIndex &index, int role) const
             const auto localFiles = FolderMan::instance()->findFileInLocalFolders(relPath, accountState->account());
 
             if (localFiles.isEmpty()) {
-                return QString();
+                // Accounts using the macOS File Provider have no sync folder to search
+                return localPathForActivity(activity);
             }
 
             // If this is an E2EE file or folder, pretend we got no path, hiding the share button which is what we want
@@ -412,6 +457,72 @@ QVariant ActivityListModel::data(const QModelIndex &index, int role) const
         return QVariant::fromValue(activity);
     case ActivityIntegrationRole:
         return accountState->account()->serverHasIntegration();
+    case FileNameRole: {
+        if (activity._isMultiObjectActivity && activity._type == Activity::ActivityType) {
+            //: %1 is the number of files one server activity is about, always 2 or more
+            return tr("%1 files").arg(activity._objects.size());
+        }
+        const auto remotePath = remotePathForActivity(activity);
+        if (!remotePath.isEmpty()) {
+            return QFileInfo(remotePath).fileName();
+        }
+        if (activity._type == Activity::SyncFileItemType && !activity._message.isEmpty()) {
+            return QFileInfo(activity._message).fileName();
+        }
+        return QString();
+    }
+    case ActivitySummaryRole:
+        return activitySummaryText(activity);
+    case RelativeTimeRole:
+        return activity._id == -1 && activity._type == Activity::DummyMoreActivitiesAvailableType ? QString() : relativeTimeText(activity._dateTime);
+    case TimeSectionRole:
+        if (activity._type == Activity::DummyFetchingActivityType || activity._type == Activity::DummyMoreActivitiesAvailableType) {
+            return QString();
+        }
+        return activityNeedsAttention(activity) ? u"attention"_s : timeSectionForDateTime(activity._dateTime);
+    case CategoryRole:
+        return categoryForActivity(activity);
+    case NeedsAttentionRole:
+        return activityNeedsAttention(activity);
+    case IsDeletableMessageRole:
+        return activity._type == Activity::NotificationType && activity._id > 0;
+    case IsUnreadRole:
+        return categoryForActivity(activity) == u"message"_s && (!_lastReadTime.isValid() || activity._dateTime > _lastReadTime);
+    case FileIdRole:
+        return activity._objectType == u"files"_s ? activity._objectId : 0;
+    case IsFileProviderItemRole:
+        return isFileProviderAccount();
+    case ParentFolderRole: {
+        const auto category = categoryForActivity(activity);
+        if ((category != u"file"_s && category != u"share"_s) || changeKindForActivity(activity) == u"moved"_s) {
+            return QString();
+        }
+        return parentFolderForActivity(activity);
+    }
+    case ChangeKindRole:
+        return changeKindForActivity(activity);
+    case ObjectCountRole:
+        return std::max(qsizetype{1}, activity._objects.size());
+    case ObjectsRole: {
+        QVariantList objects;
+        if (activity._objects.size() < 2) {
+            return objects;
+        }
+        for (auto i = 0; i < activity._objects.size(); ++i) {
+            const auto &[fileId, path] = activity._objects.at(i);
+            objects.append(QVariantMap{
+                {u"objectIndex"_s, i},
+                {u"fileName"_s, QFileInfo(path).fileName()},
+                {u"folder"_s, parentOf(path)},
+                {u"fileId"_s, fileId},
+            });
+        }
+        return objects;
+    }
+    case FullSubjectRole:
+        return activity._subjectDisplay.isEmpty() ? activity._subject : activity._subjectDisplay;
+    case ExactTimeRole:
+        return activity._dateTime.isValid() ? QLocale().toString(activity._dateTime.toLocalTime(), QLocale::ShortFormat) : QString();
     }
 
     return {};
@@ -616,8 +727,7 @@ void ActivityListModel::ingestActivities(const QJsonArray &activities)
         _presentedActivities.insert(a._id);
         _currentItem = list.last()._id;
 
-        if (_presentedActivities.count() >= _maxActivities
-            || (_hideOldActivities && a._dateTime < oldestDate)) {
+        if (_presentedActivities.count() >= _activityLimit || (_hideOldActivities && a._dateTime < oldestDate)) {
             _showMoreActivitiesAvailableEntry = true;
             _doneFetching = true;
             break;
@@ -629,6 +739,28 @@ void ActivityListModel::ingestActivities(const QJsonArray &activities)
         appendMoreActivitiesAvailableEntry();
         _activityLists.append(list);
     }
+}
+
+void ActivityListModel::loadOlderActivities()
+{
+    if (!_accountState || currentlyFetching()) {
+        return;
+    }
+    _activityLimit = static_cast<int>(_presentedActivities.count()) + _maxActivities;
+    _hideOldActivities = false;
+    _showMoreActivitiesAvailableEntry = false;
+    _doneFetching = false;
+
+    ActivityList moreEntries;
+    for (const auto &activity : std::as_const(_finalList)) {
+        if (activity._type == Activity::DummyMoreActivitiesAvailableType) {
+            moreEntries.append(activity);
+        }
+    }
+    removeActivitiesFromActivityList(moreEntries);
+
+    // Continues after the oldest activity fetched so far (_currentItem)
+    startFetchJob();
 }
 
 void ActivityListModel::appendMoreActivitiesAvailableEntry()
@@ -810,6 +942,17 @@ void ActivityListModel::removeActivityFromActivityList(int row)
 {
     Activity activity = _finalList.at(row);
     removeActivityFromActivityList(activity);
+}
+
+void ActivityListModel::removeAllServerNotifications()
+{
+    ActivityList notifications;
+    for (const auto &activity : std::as_const(_finalList)) {
+        if (activity._type == Activity::NotificationType && activity._id > 0) {
+            notifications.append(activity);
+        }
+    }
+    removeActivitiesFromActivityList(notifications);
 }
 
 void ActivityListModel::removeActivityFromActivityList(const Activity &activity)
@@ -1266,4 +1409,565 @@ ActivityList ActivityListModel::allConflicts() const
     return _conflictsList;
 }
 
+// MARK: - Activity window helpers
+
+QDateTime ActivityListModel::lastReadTime() const
+{
+    return _lastReadTime;
+}
+
+void ActivityListModel::loadLastReadTime()
+{
+    if (!_accountState || !_accountState->account()) {
+        return;
+    }
+    const auto settings = ConfigFile::settingsWithGroup(u"ActivityReadState"_s);
+    _lastReadTime = settings->value(_accountState->account()->id()).toDateTime();
+    Q_EMIT lastReadTimeChanged();
+}
+
+void ActivityListModel::markAllRead()
+{
+    if (!_accountState || !_accountState->account()) {
+        return;
+    }
+    _lastReadTime = QDateTime::currentDateTime();
+    const auto settings = ConfigFile::settingsWithGroup(u"ActivityReadState"_s);
+    settings->setValue(_accountState->account()->id(), _lastReadTime);
+    Q_EMIT lastReadTimeChanged();
+    if (!_finalList.isEmpty()) {
+        Q_EMIT dataChanged(index(0, 0), index(rowCount() - 1, 0), {IsUnreadRole});
+    }
+}
+
+void ActivityListModel::openActivityAppInBrowser()
+{
+    if (_accountState && _accountState->account()) {
+        Utility::openBrowser(Utility::concatUrlPath(_accountState->account()->url(), u"index.php/apps/activity"_s));
+    }
+}
+
+QString ActivityListModel::categoryForActivity(const Activity &activity)
+{
+    switch (activity._type) {
+    case Activity::NotificationType:
+    case Activity::OpenSettingsNotificationType:
+        return u"message"_s;
+    case Activity::SyncResultType:
+        return u"issue"_s;
+    case Activity::SyncFileItemType:
+        if (activity._syncFileItemStatus != SyncFileItem::NoStatus && activity._syncFileItemStatus != SyncFileItem::Success) {
+            return u"issue"_s;
+        }
+        return u"file"_s;
+    case Activity::ActivityType: {
+        const auto kind = changeKindForActivity(activity);
+        if (kind == u"shared"_s) {
+            return u"share"_s;
+        }
+        if (activity._objectType == u"files"_s) {
+            return u"file"_s;
+        }
+        return u"other"_s;
+    }
+    case Activity::DummyFetchingActivityType:
+    case Activity::DummyMoreActivitiesAvailableType:
+        break;
+    }
+    return u"other"_s;
+}
+
+bool ActivityListModel::activityNeedsAttention(const Activity &activity)
+{
+    switch (activity._type) {
+    case Activity::SyncResultType:
+        return activity._syncResultStatus == SyncResult::Error || activity._syncResultStatus == SyncResult::SetupError
+            || activity._syncResultStatus == SyncResult::Problem;
+    case Activity::SyncFileItemType:
+        return activity._syncFileItemStatus != SyncFileItem::NoStatus && activity._syncFileItemStatus != SyncFileItem::Success
+            && activity._syncFileItemStatus != SyncFileItem::FileIgnored;
+    case Activity::OpenSettingsNotificationType:
+        return true;
+    case Activity::NotificationType:
+        // Notifications that wait for a decision, e.g. accepting a share
+        return std::any_of(activity._links.cbegin(), activity._links.cend(), [](const ActivityLink &link) {
+            return link._verb == QByteArrayLiteral("POST");
+        });
+    default:
+        return false;
+    }
+}
+
+QString ActivityListModel::timeSectionForDateTime(const QDateTime &dateTime, const QDateTime &now)
+{
+    if (!dateTime.isValid()) {
+        return u"older"_s;
+    }
+    const auto days = dateTime.toLocalTime().date().daysTo(now.toLocalTime().date());
+    if (days <= 0) {
+        return u"today"_s;
+    }
+    if (days == 1) {
+        return u"yesterday"_s;
+    }
+    if (days < 7) {
+        return u"week"_s;
+    }
+    if (days < 30) {
+        return u"month"_s;
+    }
+    return u"older"_s;
+}
+
+QString ActivityListModel::relativeTimeText(const QDateTime &dateTime, const QDateTime &now)
+{
+    if (!dateTime.isValid()) {
+        return QString();
+    }
+    const auto secs = dateTime.secsTo(now);
+    if (secs < 60) {
+        return tr("just now");
+    }
+    // Separate singular strings so English reads well without a plural translation file
+    if (secs < 3600) {
+        //: %1 is the number of minutes since the activity, 1 to 59
+        return tr("%1 min ago").arg(secs / 60);
+    }
+    if (secs < 86400) {
+        const auto hours = secs / 3600;
+        //: %1 is the number of hours since the activity, 2 to 23
+        return hours == 1 ? tr("1 hour ago") : tr("%1 hours ago").arg(hours);
+    }
+    const auto days = secs / 86400;
+    if (days < 30) {
+        //: %1 is the number of days since the activity, 2 to 29
+        return days == 1 ? tr("1 day ago") : tr("%1 days ago").arg(days);
+    }
+    return QLocale::system().toString(dateTime.toLocalTime().date(), u"d MMM yyyy"_s);
+}
+
+QString ActivityListModel::changeKindForActivity(const Activity &activity)
+{
+    const auto &action = activity._fileAction;
+
+    if (activity._type == Activity::ActivityType) {
+        const auto oldFile = richParameter(activity, u"oldfile"_s);
+        const auto newFile = richParameter(activity, u"newfile"_s);
+        if (!oldFile.path.isEmpty() && !newFile.path.isEmpty()) {
+            return parentOf(oldFile.path) == parentOf(newFile.path) ? u"renamed"_s : u"moved"_s;
+        }
+    }
+
+    if (action == u"file_created"_s) {
+        return u"created"_s;
+    }
+    if (action == u"file_changed"_s) {
+        return u"edited"_s;
+    }
+    if (action == u"file_deleted"_s) {
+        return u"deleted"_s;
+    }
+    if (action == u"file_restored"_s) {
+        return u"restored"_s;
+    }
+    if (action == u"file_renamed"_s) {
+        return u"renamed"_s;
+    }
+    if (action == u"shared"_s || action == u"remote_share"_s || action == u"public_links"_s) {
+        return u"shared"_s;
+    }
+    if (action == u"comments"_s) {
+        return u"commented"_s;
+    }
+    if (action == u"file_favorite_changed"_s || action == u"favorite"_s) {
+        return u"favorite"_s;
+    }
+    if (action == u"systemtags"_s) {
+        return u"tagged"_s;
+    }
+    return QString();
+}
+
+QString ActivityListModel::parentFolderForActivity(const Activity &activity)
+{
+    const auto newFile = richParameter(activity, u"newfile"_s);
+    if (!newFile.path.isEmpty()) {
+        return parentOf(newFile.path);
+    }
+    const auto fileName = activity._fileAction == u"file_renamed"_s && !activity._renamedFile.isEmpty() ? activity._renamedFile : activity._file;
+    return parentOf(fileName);
+}
+
+QString ActivityListModel::remotePathForActivity(const Activity &activity) const
+{
+    if (activity._objectType != u"files"_s && activity._type != Activity::SyncFileItemType) {
+        return QString();
+    }
+
+    const auto newFile = richParameter(activity, u"newfile"_s);
+    auto fileName = !newFile.path.isEmpty()                                             ? newFile.path
+        : activity._fileAction == u"file_renamed"_s && !activity._renamedFile.isEmpty() ? activity._renamedFile
+                                                                                        : activity._file;
+    if (fileName.isEmpty()) {
+        return QString();
+    }
+
+    if (!activity._folder.isEmpty()) {
+        if (const auto folder = FolderMan::instance()->folder(activity._folder)) {
+            fileName = folder->remotePathTrailingSlash() + fileName;
+        }
+    }
+    if (!fileName.startsWith(QLatin1Char('/'))) {
+        fileName.prepend(QLatin1Char('/'));
+    }
+    return fileName;
+}
+
+bool ActivityListModel::isFileProviderAccount() const
+{
+#ifdef BUILD_FILE_PROVIDER_MODULE
+    if (!_accountState || !_accountState->account()) {
+        return false;
+    }
+    return Mac::FileProviderSettingsController::instance()->vfsEnabledForAccount(_accountState->account()->userIdAtHostWithPort());
+#else
+    return false;
+#endif
+}
+
+QString ActivityListModel::localPathForActivity(const Activity &activity) const
+{
+    if (!isFileProviderAccount() || changeKindForActivity(activity) == u"deleted"_s) {
+        return QString();
+    }
+    return localPathForRemotePath(remotePathForActivity(activity));
+}
+
+QString ActivityListModel::localPathForRemotePath(const QString &remotePath) const
+{
+    if (remotePath.isEmpty() || !_accountState || !_accountState->account()) {
+        return QString();
+    }
+    if (!isFileProviderAccount()) {
+        const auto localFiles = FolderMan::instance()->findFileInLocalFolders(remotePath, _accountState->account());
+        return localFiles.isEmpty() ? QString() : localFiles.constFirst();
+    }
+#ifdef BUILD_FILE_PROVIDER_MODULE
+    if (_fileProviderRootPath.isEmpty()) {
+        // Blocking XPC call, so only done once per model. It also opens the sandbox access to the domain;
+        // without it macOS refuses to open the files ("does not have permission to open").
+        _fileProviderRootPath = Mac::FileProviderUtils::accessibleDomainRootPath(_accountState->account()->fileProviderDomainIdentifier());
+    }
+    if (_fileProviderRootPath.isEmpty()) {
+        return QString();
+    }
+    // No existence check: looking up a path in the domain makes the system enumerate its folders
+    // through the extension first, which blocked the main thread for minutes. Deleted files are
+    // filtered out by the callers instead.
+    return QDir::cleanPath(_fileProviderRootPath + remotePath);
+#else
+    return QString();
+#endif
+}
+
+ActivityListModel::FileTarget ActivityListModel::fileTarget(const int activityIndex, const int objectIndex) const
+{
+    FileTarget target;
+    if (activityIndex < 0 || activityIndex >= _finalList.size()) {
+        qCWarning(lcActivity) << "Invalid activity index" << activityIndex << "/ list size:" << _finalList.size();
+        return target;
+    }
+    const auto &activity = _finalList.at(activityIndex);
+    const auto account = _accountState ? _accountState->account() : AccountPtr{};
+
+    if (objectIndex >= 0) {
+        if (objectIndex >= activity._objects.size() || !account) {
+            qCWarning(lcActivity) << "Invalid object index" << objectIndex << "for activity" << activity._id;
+            return target;
+        }
+        const auto &[fileId, path] = activity._objects.at(objectIndex);
+        target.remotePath = path.startsWith(u'/') ? path : u'/' + path;
+        target.fileId = fileId;
+        target.deleted = changeKindForActivity(activity) == u"deleted"_s;
+        target.localPath = target.deleted ? QString() : localPathForRemotePath(target.remotePath);
+        target.link = target.deleted ? deletedFilesUrl(fileId) : fileId > 0 ? account->internalLinkUrl(QByteArray::number(fileId)) : QUrl{};
+        return target;
+    }
+
+    target.remotePath = remotePathForActivity(activity);
+    target.fileId = activity._objectType == u"files"_s ? activity._objectId : 0;
+    target.localPath = data(index(activityIndex, 0), OpenablePathRole).toString();
+    target.deleted = changeKindForActivity(activity) == u"deleted"_s;
+    // The link of a deleted file says "not found"; it is in the deleted files (trash bin) now
+    target.link = target.deleted && account ? deletedFilesUrl(target.fileId) : internalLinkForActivity(activity);
+    if (target.link.isEmpty()) {
+        target.link = activity._link;
+    }
+    return target;
+}
+
+QUrl ActivityListModel::deletedFilesUrl(const qint64 fileId) const
+{
+    if (!_accountState || !_accountState->account()) {
+        return {};
+    }
+    // The files app only opens a view when its address matches the server's own links: with "/index.php"
+    // exactly when the server has no pretty URLs. Server activities carry such links.
+    const auto serverLinksUseIndexPhp = std::any_of(_finalList.cbegin(), _finalList.cend(), [](const Activity &activity) {
+        return activity._type == Activity::ActivityType && activity._link.path().contains(u"/index.php/apps/"_s);
+    });
+    // Deleted files keep their file id, so the files app selects the file in the deleted files view
+    auto path = serverLinksUseIndexPhp ? u"/index.php/apps/files/trashbin"_s : u"/apps/files/trashbin"_s;
+    if (fileId > 0) {
+        path += u'/' + QString::number(fileId);
+    }
+    return Utility::concatUrlPath(_accountState->account()->url(), path, QUrlQuery{{u"dir"_s, u"/"_s}});
+}
+
+QString ActivityListModel::activitySummaryText(const Activity &activity) const
+{
+    switch (activity._type) {
+    case Activity::SyncFileItemType:
+        if (categoryForActivity(activity) == u"issue"_s) {
+            return activity._subject;
+        }
+        break;
+    case Activity::SyncResultType:
+    case Activity::NotificationType:
+    case Activity::OpenSettingsNotificationType:
+        return activity._message;
+    case Activity::DummyFetchingActivityType:
+    case Activity::DummyMoreActivitiesAvailableType:
+        return QString();
+    case Activity::ActivityType:
+        break;
+    }
+
+    const auto kind = changeKindForActivity(activity);
+    const auto isOwn = activity._type == Activity::SyncFileItemType || activity._isCurrentUserFileActivity;
+    const auto actor = isOwn ? QString() : richParameter(activity, u"user"_s).name;
+    // "by you" for own changes, "by <name>" when the server names someone else, nothing when unknown
+    const auto pick = [&](const QString &own, const QString &other, const QString &unknown) {
+        return isOwn ? own : (actor.isEmpty() ? unknown : other);
+    };
+
+    if (kind == u"created"_s) {
+        //: %1 is the display name of the person who created the file, e.g. "Jana Novak"
+        return pick(tr("Created by you"), tr("Created by %1").arg(actor), tr("Created"));
+    }
+    if (kind == u"edited"_s) {
+        //: %1 is the display name of the person who edited the file, e.g. "Jana Novak"
+        return pick(tr("Edited by you"), tr("Edited by %1").arg(actor), tr("Edited"));
+    }
+    if (kind == u"deleted"_s) {
+        //: %1 is the display name of the person who deleted the file, e.g. "Jana Novak"
+        return pick(tr("Deleted by you"), tr("Deleted by %1").arg(actor), tr("Deleted"));
+    }
+    if (kind == u"restored"_s) {
+        //: %1 is the display name of the person who restored the file, e.g. "Jana Novak"
+        return pick(tr("Restored by you"), tr("Restored by %1").arg(actor), tr("Restored"));
+    }
+    if (kind == u"moved"_s) {
+        const auto folder = parentFolderForActivity(activity);
+        const auto target = folder.isEmpty() ? tr("the top folder") : folder;
+        //: %1 is the folder the file was moved to, e.g. "Photos/2026"
+        const auto movedTo = tr("Moved to %1").arg(target);
+        //: %1 is the folder the file was moved to, e.g. "Photos/2026"; %2 is the person's display name
+        return pick(movedTo, tr("Moved to %1 by %2").arg(target, actor), movedTo);
+    }
+    if (kind == u"renamed"_s) {
+        const auto oldName = QFileInfo(richParameter(activity, u"oldfile"_s).path).fileName();
+        if (!oldName.isEmpty()) {
+            //: %1 is the previous file name, e.g. "draft.docx"
+            const auto renamedFrom = tr("Renamed from %1").arg(oldName);
+            //: %1 is the previous file name, e.g. "draft.docx"; %2 is the person's display name
+            return pick(renamedFrom, tr("Renamed from %1 by %2").arg(oldName, actor), renamedFrom);
+        }
+        //: %1 is the display name of the person who renamed the file, e.g. "Jana Novak"
+        return pick(tr("Renamed by you"), tr("Renamed by %1").arg(actor), tr("Renamed"));
+    }
+    if (kind == u"favorite"_s) {
+        return tr("Favorites changed");
+    }
+
+    // Shares, comments, tags and other apps: the server's sentence says it best
+    return activity._subjectDisplay.isEmpty() ? activity._subject : activity._subjectDisplay;
+}
+
+QUrl ActivityListModel::internalLinkForActivity(const Activity &activity) const
+{
+    if (!_accountState || !_accountState->account() || activity._objectType != u"files"_s || activity._objectId <= 0) {
+        return {};
+    }
+    return _accountState->account()->internalLinkUrl(QByteArray::number(activity._objectId));
+}
+
+bool ActivityListModel::validActivityIndex(const int activityIndex) const
+{
+    if (activityIndex < 0 || activityIndex >= _finalList.size()) {
+        qCWarning(lcActivity) << "Invalid activity index" << activityIndex << "/ list size:" << _finalList.size();
+        return false;
+    }
+    return true;
+}
+
+void ActivityListModel::openActivityFile(const int activityIndex, const int objectIndex)
+{
+    // Local files only, never the web page of the file by surprise; deleted files are shown in the server's deleted files
+    const auto target = fileTarget(activityIndex, objectIndex);
+    if (!target.localPath.isEmpty()) {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(target.localPath));
+    } else if (target.deleted && !target.link.isEmpty()) {
+        Utility::openBrowser(target.link);
+    }
+}
+
+void ActivityListModel::showActivityInFileManager(const int activityIndex, const int objectIndex)
+{
+    if (const auto target = fileTarget(activityIndex, objectIndex); !target.localPath.isEmpty()) {
+        showInFileManager(target.localPath);
+    }
+}
+
+void ActivityListModel::shareActivityFile(const int activityIndex, const int objectIndex)
+{
+    const auto target = fileTarget(activityIndex, objectIndex);
+    if (target.localPath.isEmpty()) {
+        return;
+    }
+#ifdef BUILD_FILE_PROVIDER_MODULE
+    if (isFileProviderAccount()) {
+        Systray::instance()->slotShowFileProviderUnifiedSharingDialog(QString::number(target.fileId),
+                                                                      target.localPath,
+                                                                      target.remotePath,
+                                                                      _accountState->account()->fileProviderDomainIdentifier());
+        return;
+    }
+#endif
+    Systray::instance()->createShareDialog(target.localPath);
+}
+
+void ActivityListModel::copyActivityLink(const int activityIndex, const int objectIndex)
+{
+    if (const auto target = fileTarget(activityIndex, objectIndex); !target.link.isEmpty()) {
+        QGuiApplication::clipboard()->setText(target.link.toString(QUrl::FullyEncoded));
+    }
+}
+
+void ActivityListModel::openActivityInBrowser(const int activityIndex, const int objectIndex)
+{
+    if (const auto target = fileTarget(activityIndex, objectIndex); target.link.isValid() && !target.link.isEmpty()) {
+        Utility::openBrowser(target.link);
+    }
+}
+
+void ActivityListModel::showActivityFileHistory(const int activityIndex, const int objectIndex)
+{
+    const auto target = fileTarget(activityIndex, objectIndex);
+    if (!target.localPath.isEmpty() && FolderMan::instance()->folderForPath(target.localPath)) {
+        Systray::instance()->createFileActivityDialog(target.localPath);
+        return;
+    }
+    // File Provider items have no local activity dialog; the web UI shows activity and versions
+    openActivityInBrowser(activityIndex, objectIndex);
+}
+
+void ActivityListModel::copyActivityLocalPath(const int activityIndex, const int objectIndex)
+{
+    if (const auto target = fileTarget(activityIndex, objectIndex); !target.localPath.isEmpty()) {
+        QGuiApplication::clipboard()->setText(QDir::toNativeSeparators(target.localPath));
+    }
+}
+
+void ActivityListModel::copyActivityText(const int activityIndex)
+{
+    if (!validActivityIndex(activityIndex)) {
+        return;
+    }
+    const auto &activity = _finalList.at(activityIndex);
+    const auto subject = activity._subjectDisplay.isEmpty() ? activity._subject : activity._subjectDisplay;
+    QStringList parts;
+    if (!subject.isEmpty()) {
+        parts << subject;
+    }
+    if (!activity._message.isEmpty()) {
+        parts << activity._message;
+    }
+    QGuiApplication::clipboard()->setText(parts.join(QLatin1Char('\n')));
+}
+
+void ActivityListModel::deleteMessage(const int activityIndex)
+{
+    if (!validActivityIndex(activityIndex)) {
+        return;
+    }
+    const auto &activity = _finalList.at(activityIndex);
+    if (activity._type != Activity::NotificationType || activity._id <= 0 || !_accountState) {
+        return;
+    }
+    slotTriggerDismiss(activityIndex);
+}
+
+void ActivityListModel::deleteAllMessages()
+{
+    if (!_accountState || !_accountState->account()) {
+        return;
+    }
+    // The notifications app deletes all of the user's notifications with one request.
+    // Row -1 tells the request handler to drop every server notification on success.
+    Q_EMIT sendNotificationRequest(_accountState->account()->displayName(),
+                                   Utility::concatUrlPath(_accountState->account()->url(), "ocs/v2.php/apps/notifications/api/v2/notifications").toString(),
+                                   QByteArrayLiteral("DELETE"),
+                                   -1);
+}
+
+QString ActivityListModel::activityFileDownloadState(const int activityIndex, const int objectIndex) const
+{
+#ifdef BUILD_FILE_PROVIDER_MODULE
+    if (!isFileProviderAccount()) {
+        return QString();
+    }
+    // Asking the system for the state would hit the same blocking lookup as an existence check
+    return fileTarget(activityIndex, objectIndex).localPath.isEmpty() ? QString() : u"unknown"_s;
+#else
+    Q_UNUSED(activityIndex)
+    Q_UNUSED(objectIndex)
+    return QString();
+#endif
+}
+
+QVariantMap ActivityListModel::activityFileInfo(const int activityIndex, const int objectIndex) const
+{
+    const auto target = fileTarget(activityIndex, objectIndex);
+    return {
+        {u"hasLocalFile"_s, !target.localPath.isEmpty()},
+        {u"hasLink"_s, !target.link.isEmpty()},
+        {u"isDeleted"_s, target.deleted},
+        {u"downloadState"_s, activityFileDownloadState(activityIndex, objectIndex)},
+    };
+}
+
+void ActivityListModel::downloadActivityFile(const int activityIndex, const int objectIndex)
+{
+#ifdef BUILD_FILE_PROVIDER_MODULE
+    if (const auto target = fileTarget(activityIndex, objectIndex); !target.localPath.isEmpty() && isFileProviderAccount()) {
+        Mac::FileProviderUtils::startDownloadingItem(target.localPath);
+    }
+#else
+    Q_UNUSED(activityIndex)
+    Q_UNUSED(objectIndex)
+#endif
+}
+
+void ActivityListModel::removeActivityFileDownload(const int activityIndex, const int objectIndex)
+{
+#ifdef BUILD_FILE_PROVIDER_MODULE
+    if (const auto target = fileTarget(activityIndex, objectIndex); !target.localPath.isEmpty() && isFileProviderAccount()) {
+        Mac::FileProviderUtils::evictItem(target.localPath);
+    }
+#else
+    Q_UNUSED(activityIndex)
+    Q_UNUSED(objectIndex)
+#endif
+}
 }

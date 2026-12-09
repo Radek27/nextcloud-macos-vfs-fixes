@@ -16,6 +16,9 @@ ScrollView {
     property alias count: activityList.count
     property alias atYBeginning : activityList.atYBeginning
     property bool isFileActivityList: false
+    // Activity window: time sections, filters, search and folded groups
+    property bool timeline: false
+    readonly property alias sortedModel: sortedActivityList
     property int iconSize: Style.trayListItemIconSize
     property color accentColor: Style.accentColor
     property int delegateHorizontalPadding: 0
@@ -100,39 +103,101 @@ ScrollView {
 
         model: NC.SortedActivityListModel {
             id: sortedActivityList
+            timeline: controlRoot.timeline
         }
 
-        delegate: ActivityItem {
-            background: null
-            width: activityList.contentItem.width
+        section.property: controlRoot.timeline ? "timeSection" : ""
+        section.criteria: ViewSection.FullString
+        section.delegate: controlRoot.timeline ? sectionHeader : null
 
-            isFileActivityList: controlRoot.isFileActivityList
-            accentColor: controlRoot.accentColor
-            activityModel: controlRoot.model
-            iconSize: controlRoot.iconSize
-            flickable: activityList
-            onHoveredChanged: if (hovered) {
-                // When we set the currentIndex the list view will scroll...
-                // unless we tamper with the preferred highlight points to stop this.
-                const savedPreferredHighlightBegin = activityList.preferredHighlightBegin;
-                const savedPreferredHighlightEnd = activityList.preferredHighlightEnd;
-                // Set overkill values to make sure no scroll happens when we hover with mouse
-                activityList.preferredHighlightBegin = -controlRoot.height;
-                activityList.preferredHighlightEnd = controlRoot.height * 2;
+        Component {
+            id: sectionHeader
 
-                activityList.currentIndex = index
+            Item {
+                required property string section
 
-                // Reset original values so keyboard navigation makes list view scroll
-                activityList.preferredHighlightBegin = savedPreferredHighlightBegin;
-                activityList.preferredHighlightEnd = savedPreferredHighlightEnd;
+                readonly property bool isAttention: section === "attention"
 
-                forceActiveFocus();
+                width: ListView.view ? ListView.view.width : 0
+                height: section === "" ? 0 : sectionLabel.implicitHeight + Style.standardSpacing + Style.smallSpacing
+                visible: section !== ""
+
+                EnforcedPlainTextLabel {
+                    id: sectionLabel
+                    anchors.left: parent.left
+                    anchors.leftMargin: Style.standardSpacing
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: Style.smallSpacing
+                    text: {
+                        switch (parent.section) {
+                        case "attention": return qsTr("Needs attention")
+                        case "today": return qsTr("Today")
+                        case "yesterday": return qsTr("Yesterday")
+                        case "week": return qsTr("Last 7 days")
+                        case "month": return qsTr("Last 30 days")
+                        case "older": return qsTr("Older")
+                        default: return ""
+                        }
+                    }
+                    font.pixelSize: Style.subLinePixelSize
+                    font.weight: Font.DemiBold
+                    font.capitalization: Font.AllUppercase
+                    font.letterSpacing: 0.5
+                    color: parent.isAttention ? Style.activityAttentionLabel : palette.placeholderText
+                }
             }
-            onClicked: {
-                if (model.isCurrentUserFileActivity && model.openablePath) {
-                    openFile("file://" + model.openablePath);
-                } else {
-                    activityItemClicked(model.activityIndex)
+        }
+
+        delegate: controlRoot.timeline ? timelineDelegate : classicDelegate
+
+        Component {
+            id: timelineDelegate
+
+            TimelineActivityItem {
+                width: activityList.contentItem.width
+                activityModel: controlRoot.model
+                sortedModel: sortedActivityList
+                accentColor: controlRoot.accentColor
+
+                onDefaultActionRequested: activityIndex => controlRoot.activityItemClicked(activityIndex)
+            }
+        }
+
+        Component {
+            id: classicDelegate
+
+            ActivityItem {
+                background: null
+                width: activityList.contentItem.width
+
+                isFileActivityList: controlRoot.isFileActivityList
+                accentColor: controlRoot.accentColor
+                activityModel: controlRoot.model
+                iconSize: controlRoot.iconSize
+                flickable: activityList
+                onHoveredChanged: if (hovered) {
+                    // When we set the currentIndex the list view will scroll...
+                    // unless we tamper with the preferred highlight points to stop this.
+                    const savedPreferredHighlightBegin = activityList.preferredHighlightBegin;
+                    const savedPreferredHighlightEnd = activityList.preferredHighlightEnd;
+                    // Set overkill values to make sure no scroll happens when we hover with mouse
+                    activityList.preferredHighlightBegin = -controlRoot.height;
+                    activityList.preferredHighlightEnd = controlRoot.height * 2;
+
+                    activityList.currentIndex = index
+
+                    // Reset original values so keyboard navigation makes list view scroll
+                    activityList.preferredHighlightBegin = savedPreferredHighlightBegin;
+                    activityList.preferredHighlightEnd = savedPreferredHighlightEnd;
+
+                    forceActiveFocus();
+                }
+                onClicked: {
+                    if (model.isCurrentUserFileActivity && model.openablePath) {
+                        openFile("file://" + model.openablePath);
+                    } else {
+                        activityItemClicked(model.activityIndex)
+                    }
                 }
             }
         }
@@ -176,7 +241,8 @@ ScrollView {
 
             EnforcedPlainTextLabel {
                width: parent.width
-               text: qsTr("No activities yet")
+               text: controlRoot.timeline && (sortedActivityList.searchText !== "" || sortedActivityList.categoryFilter !== "all")
+                     ? qsTr("Nothing matches") : qsTr("No activities yet")
                font.bold: true
                wrapMode: Text.Wrap
                horizontalAlignment: Text.AlignHCenter

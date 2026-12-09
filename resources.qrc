@@ -32,6 +32,11 @@
         <file>src/gui/activity/qml/ActivityFileMenu.qml</file>
         <file>src/gui/activity/qml/ActivityFileMenuButton.qml</file>
         <file>src/gui/activity/qml/ActivityItemContent.qml</file>
+        <file>src/gui/activity/qml/TimelineActivityItem.qml</file>
+        <file>src/gui/activity/qml/TimelineFileRow.qml</file>
+        <file>src/gui/activity/qml/ActivityFileTile.qml</file>
+        <file>src/gui/activity/qml/TimelineFileMenu.qml</file>
+        <file>src/gui/activity/qml/TimelineMessageMenu.qml</file>
         <file>src/gui/activity/qml/TalkReplyTextField.qml</file>
         <file>src/gui/tray/CallNotificationDialog.qml</file>
         <file>src/gui/tray/EditFileLocallyLoadingDialog.qml</file>
