@@ -27,6 +27,7 @@ WizardStyledWindow {
 
     function resetActivityList() {
         activityList.positionAtTop()
+        activityList.sortedModel.refreshTimes()
         newActivitiesButtonLoader.active = false
     }
 
@@ -69,14 +70,152 @@ WizardStyledWindow {
             color: Style.wizardRowBorder
         }
 
-        SyncStatus {
-            id: syncStatus
-
+        // Search and actions
+        RowLayout {
             Layout.fillWidth: true
-            accentColor: root.account ? root.account.accentColor : Style.accentColor
-            syncStatusModel: root.syncStatusModel
-            user: root.activityUser
-            activityListModel: root.activityModel
+            spacing: Style.smallSpacing
+
+            TextField {
+                id: searchField
+                Layout.fillWidth: true
+                placeholderText: qsTr("Search activities")
+                leftPadding: searchIcon.width + Style.standardSpacing * 1.5
+                selectByMouse: true
+                Accessible.name: placeholderText
+                onTextChanged: searchDebounce.restart()
+                Keys.onEscapePressed: event => {
+                    if (text !== "") {
+                        text = ""
+                        event.accepted = true
+                    } else {
+                        event.accepted = false
+                    }
+                }
+
+                Image {
+                    id: searchIcon
+                    anchors.left: parent.left
+                    anchors.leftMargin: Style.standardSpacing
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Style.activityListButtonIconSize
+                    height: width
+                    source: "image://svgimage-custom-color/search.svg/" + palette.placeholderText
+                    sourceSize.width: 32
+                    sourceSize.height: 32
+                }
+
+                Timer {
+                    id: searchDebounce
+                    interval: 200
+                    onTriggered: activityList.sortedModel.searchText = searchField.text.trim()
+                }
+            }
+
+            Button {
+                flat: true
+                visible: activityList.sortedModel.unreadMessageCount > 0
+                text: qsTr("Mark all read")
+                font.pixelSize: Style.subLinePixelSize
+                Accessible.name: qsTr("Mark all messages as read")
+                onClicked: if (root.activityModel) root.activityModel.markAllRead()
+            }
+
+            Button {
+                flat: true
+                display: Button.IconOnly
+                icon.source: "image://svgimage-custom-color/external.svg/" + palette.buttonText
+                icon.width: Style.activityListButtonIconSize
+                icon.height: Style.activityListButtonIconSize
+                Accessible.name: qsTr("Open all activity in the browser")
+                ToolTip.visible: hovered
+                ToolTip.text: qsTr("Open all activity in the browser")
+                onClicked: if (root.activityModel) root.activityModel.openActivityAppInBrowser()
+            }
+        }
+
+        // Category filters
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Style.smallSpacing
+
+            Repeater {
+                model: [
+                    { key: "all", label: qsTr("All"), count: 0 },
+                    { key: "files", label: qsTr("Files"), count: 0 },
+                    { key: "messages", label: qsTr("Messages"), count: activityList.sortedModel.unreadMessageCount },
+                    { key: "shares", label: qsTr("Shares"), count: 0 },
+                    { key: "issues", label: qsTr("Issues"), count: activityList.sortedModel.issueCount },
+                ]
+
+                delegate: Button {
+                    id: chip
+                    required property var modelData
+
+                    readonly property bool selected: activityList.sortedModel.categoryFilter === modelData.key
+                    readonly property color chipAccent: root.account ? root.account.accentColor : Style.accentColor
+
+                    text: modelData.count > 0 ? modelData.label + "  " + modelData.count : modelData.label
+                    checkable: true
+                    checked: selected
+                    font.pixelSize: Style.subLinePixelSize
+                    topPadding: Style.extraSmallSpacing
+                    bottomPadding: Style.extraSmallSpacing
+                    leftPadding: Style.standardSpacing
+                    rightPadding: Style.standardSpacing
+                    Accessible.name: text
+                    onClicked: {
+                        activityList.sortedModel.categoryFilter = modelData.key
+                        activityList.positionAtTop()
+                    }
+
+                    background: Rectangle {
+                        radius: height / 2
+                        color: chip.selected ? chip.chipAccent
+                                             : Qt.rgba(palette.text.r, palette.text.g, palette.text.b, chip.hovered ? 0.14 : 0.07)
+                    }
+
+                    contentItem: Text {
+                        text: chip.text
+                        font: chip.font
+                        color: chip.selected ? "white" : palette.buttonText
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+            }
+
+            Item {
+                Layout.fillWidth: true
+            }
+
+            Button {
+                id: deleteAllButton
+                property bool armed: false
+
+                flat: true
+                visible: activityList.sortedModel.categoryFilter === "messages" && activityList.sortedModel.messageCount > 0
+                text: armed ? qsTr("Click again to delete all") : qsTr("Delete all")
+                font.pixelSize: Style.subLinePixelSize
+                palette.buttonText: armed ? Style.errorBoxBackgroundColor : (root.account ? root.account.accentColor : Style.accentColor)
+                Accessible.name: qsTr("Delete all messages")
+                onClicked: {
+                    if (!armed) {
+                        armed = true
+                        disarmTimer.restart()
+                        return
+                    }
+                    armed = false
+                    if (root.activityModel) {
+                        root.activityModel.deleteAllMessages()
+                    }
+                }
+
+                Timer {
+                    id: disarmTimer
+                    interval: 3000
+                    onTriggered: deleteAllButton.armed = false
+                }
+            }
         }
 
         Rectangle {
@@ -95,6 +234,7 @@ WizardStyledWindow {
 
                 anchors.fill: parent
                 activeFocusOnTab: true
+                timeline: true
                 accentColor: root.account ? root.account.accentColor : Style.accentColor
                 model: root.activityModel
                 onOpenFile: Qt.openUrlExternally(filePath)
@@ -167,6 +307,22 @@ WizardStyledWindow {
                     }
                 }
             }
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: Style.normalBorderWidth
+            color: Style.wizardRowBorder
+        }
+
+        SyncStatus {
+            id: syncStatus
+
+            Layout.fillWidth: true
+            accentColor: root.account ? root.account.accentColor : Style.accentColor
+            syncStatusModel: root.syncStatusModel
+            user: root.activityUser
+            activityListModel: root.activityModel
         }
     }
 }

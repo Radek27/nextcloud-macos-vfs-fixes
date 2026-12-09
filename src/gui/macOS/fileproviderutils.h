@@ -86,6 +86,22 @@ NSFileProviderManager *managerForDomainIdentifier(const QString &domainIdentifie
 
 QString groupContainerPath();
 
+/**
+ * @brief Root folder of a file provider domain, with sandbox access to everything below it.
+ *
+ * The app is sandboxed, so it may only open or read items in a domain through the security-scoped
+ * URL the system hands out for the domain root. This starts accessing that URL once per domain and
+ * keeps the access for the lifetime of the app.
+ * @return The root path, or an empty string if the domain or its URL is not available.
+ */
+QString accessibleDomainRootPath(const QString &domainIdentifier);
+
+/// Ask the system to download the content of a file provider item. Returns false on immediate failure.
+bool startDownloadingItem(const QString &localPath);
+
+/// Remove the local copy of a file provider item, keeping it online. Returns false on immediate failure.
+bool evictItem(const QString &localPath);
+
 } // namespace FileProviderUtils
 
 } // namespace Mac

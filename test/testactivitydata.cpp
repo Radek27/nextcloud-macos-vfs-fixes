@@ -383,6 +383,34 @@ private Q_SLOTS:
         // GitHub #9327: the placeholder `{col-20}` was not replaced before.
         QCOMPARE(activity._subjectDisplay, "You have updated cell How to do on row #42 in table Welcome to Nextcloud Tables!"_L1);
     }
+
+    void testObjectsOfMultiFileActivity()
+    {
+        QJsonObject objects;
+        objects.insert(u"11"_s, u"/Books/page-1.txt"_s);
+        objects.insert(u"12"_s, u"/Books/page-2.png"_s);
+        QJsonObject json;
+        json.insert(u"activity_id"_s, 1);
+        json.insert(u"type"_s, u"file_created"_s);
+        json.insert(u"object_type"_s, u"files"_s);
+        json.insert(u"object_id"_s, 11);
+        json.insert(u"object_name"_s, u"/Books/page-1.txt"_s);
+        json.insert(u"objects"_s, objects);
+
+        const auto activity = OCC::Activity::fromActivityJson(json, account);
+        QVERIFY(activity._isMultiObjectActivity);
+        QCOMPARE(activity._objects.size(), 2);
+        QCOMPARE(activity._objects.at(0).first, 11);
+        QCOMPARE(activity._objects.at(0).second, u"/Books/page-1.txt"_s);
+        QCOMPARE(activity._objects.at(1).second, u"/Books/page-2.png"_s);
+
+        // A single object is not a multi-file activity
+        json.insert(u"objects"_s, QJsonObject{{u"11"_s, u"/Books/page-1.txt"_s}});
+        QVERIFY(!OCC::Activity::fromActivityJson(json, account)._isMultiObjectActivity);
+        // No objects at all
+        json.remove(u"objects"_s);
+        QVERIFY(OCC::Activity::fromActivityJson(json, account)._objects.isEmpty());
+    }
 };
 
 QTEST_MAIN(TestActivityData)

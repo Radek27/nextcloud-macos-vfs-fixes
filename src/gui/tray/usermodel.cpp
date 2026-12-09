@@ -1243,7 +1243,8 @@ void User::slotRefreshNotifications()
 
 void User::slotNotificationRequestFinished(int statusCode)
 {
-    int row = sender()->property("activityRow").toInt();
+    const int row = sender()->property("activityRow").toInt();
+    const auto link = QUrl(sender()->property("activityLink").toString());
 
     // the ocs API returns stat code 100 or 200 or 202 inside the xml if it succeeded.
     if (statusCode != OCS_SUCCESS_STATUS_CODE
@@ -1253,7 +1254,28 @@ void User::slotNotificationRequestFinished(int statusCode)
     } else {
         // to do use the model to rebuild the list or remove the item
         qCWarning(lcActivity) << "Notification Request to Server succeeded, rebuilding list.";
-        _activityModel->removeActivityFromActivityList(row);
+        if (row < 0) {
+            // "Delete all messages"
+            _activityModel->removeAllServerNotifications();
+            return;
+        }
+        // Rows shift when several requests run at once, so prefer the notification id from the link
+        const auto lastSegment = link.path().section(QLatin1Char('/'), -1);
+        auto isId = false;
+        const auto notificationId = lastSegment.toLongLong(&isId);
+        if (isId && link.path().contains(u"/notifications/"_s)) {
+            const auto &activities = _activityModel->activityList();
+            const auto it = std::find_if(activities.cbegin(), activities.cend(), [notificationId](const Activity &activity) {
+                return activity._type == Activity::NotificationType && activity._id == notificationId;
+            });
+            if (it != activities.cend()) {
+                _activityModel->removeActivityFromActivityList(*it);
+            }
+            return;
+        }
+        if (row < _activityModel->rowCount()) {
+            _activityModel->removeActivityFromActivityList(row);
+        }
     }
 }
 
@@ -1279,6 +1301,7 @@ void User::slotSendNotificationRequest(const QString &accountName, const QString
             QUrl l(link);
             job->setLinkAndVerb(l, verb);
             job->setProperty("activityRow", QVariant::fromValue(row));
+            job->setProperty("activityLink", link);
             connect(job, &AbstractNetworkJob::networkError,
                 this, &User::slotNotifyNetworkError);
             connect(job, &NotificationConfirmJob::jobFinished,
