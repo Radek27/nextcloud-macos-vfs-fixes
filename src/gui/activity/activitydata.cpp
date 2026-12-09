@@ -90,7 +90,11 @@ OCC::Activity Activity::fromActivityJson(const QJsonObject &json, const AccountP
     activity._dateTime = QDateTime::fromString(json.value("datetime"_L1).toString(), Qt::ISODate);
     activity._icon = json.value("icon"_L1).toString();
     activity._isCurrentUserFileActivity = activity._objectType == "files"_L1 && activityUser == account->davUser();
-    activity._isMultiObjectActivity = json.value("objects").toObject().count() > 1;
+    const auto objects = json.value("objects"_L1).toObject();
+    for (auto it = objects.constBegin(); it != objects.constEnd(); ++it) {
+        activity._objects.append({it.key().toLongLong(), it.value().toString()});
+    }
+    activity._isMultiObjectActivity = activity._objects.size() > 1;
 
     auto richSubjectData = json.value("subject_rich"_L1).toArray();
 

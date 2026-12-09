@@ -199,6 +199,7 @@ public:
     QString _file;
     QString _renamedFile;
     bool _isMultiObjectActivity = false;
+    QList<QPair<qint64, QString>> _objects; // Files a server activity covers: server file id and path
     QUrl _link;
     QDateTime _dateTime;
     qint64 _expireAtMsecs = -1;

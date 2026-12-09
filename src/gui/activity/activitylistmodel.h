@@ -40,6 +40,7 @@ class ActivityListModel : public QAbstractListModel
     Q_PROPERTY(AccountState *accountState READ accountState WRITE setAccountState NOTIFY accountStateChanged)
     Q_PROPERTY(bool hasSyncConflicts READ hasSyncConflicts NOTIFY hasSyncConflictsChanged)
     Q_PROPERTY(OCC::ActivityList allConflicts READ allConflicts NOTIFY allConflictsChanged)
+    Q_PROPERTY(QDateTime lastReadTime READ lastReadTime NOTIFY lastReadTimeChanged)
 
 public:
     enum DataRole {
@@ -74,7 +75,23 @@ public:
         TalkNotificationUserAvatarRole,
         ActivityIndexRole,
         ActivityRole,
-        ActivityIntegrationRole
+        ActivityIntegrationRole,
+        FileNameRole, // Base name of the file the activity is about, empty if it is not about one file
+        ActivitySummaryRole, // Short description of what happened, e.g. "Edited by you" or "Moved to Photos"
+        RelativeTimeRole, // e.g. "2 hours ago", a date for activities older than 30 days
+        TimeSectionRole, // "attention", "today", "yesterday", "week", "month" or "older"
+        CategoryRole, // "file", "share", "message", "issue" or "other"
+        NeedsAttentionRole,
+        IsDeletableMessageRole, // Server notification that can be deleted on the server
+        IsUnreadRole,
+        FileIdRole, // Numeric server file id, 0 if unknown
+        IsFileProviderItemRole,
+        ParentFolderRole, // Folder of the file for display, empty when the summary already names it
+        ChangeKindRole, // See changeKindForActivity()
+        ObjectCountRole, // Number of files a server activity covers (1 for single-file activities)
+        FullSubjectRole, // The complete server sentence, e.g. for a tooltip
+        ObjectsRole, // For activities about several files: list of {objectIndex, fileName, folder, fileId}
+        ExactTimeRole, // Date and time in the user's locale, e.g. for a tooltip next to the relative time
     };
     Q_ENUM(DataRole)
 
@@ -114,6 +131,42 @@ public:
 
     [[nodiscard]] OCC::ActivityList allConflicts() const;
 
+    [[nodiscard]] QDateTime lastReadTime() const;
+
+    /// Classification helpers shared with SortedActivityListModel
+    [[nodiscard]] static QString categoryForActivity(const Activity &activity);
+    [[nodiscard]] static bool activityNeedsAttention(const Activity &activity);
+    [[nodiscard]] static QString timeSectionForDateTime(const QDateTime &dateTime, const QDateTime &now = QDateTime::currentDateTime());
+    [[nodiscard]] static QString relativeTimeText(const QDateTime &dateTime, const QDateTime &now = QDateTime::currentDateTime());
+    /// Kind of change without the actor: "created", "edited", "moved", "renamed", "deleted", "restored",
+    /// "shared", "commented", "favorite", "tagged", "uploaded", "downloaded" or empty when unknown
+    [[nodiscard]] static QString changeKindForActivity(const Activity &activity);
+    /// Remote folder the activity's file is in (for moves: the target folder), without leading slash
+    [[nodiscard]] static QString parentFolderForActivity(const Activity &activity);
+
+    // Per-row actions for the activity window. activityIndex is the row in this model; objectIndex picks one
+    // file of an activity that covers several files (see ObjectsRole), -1 means the activity itself.
+    Q_INVOKABLE void openActivityFile(int activityIndex, int objectIndex = -1);
+    Q_INVOKABLE void showActivityInFileManager(int activityIndex, int objectIndex = -1);
+    Q_INVOKABLE void shareActivityFile(int activityIndex, int objectIndex = -1);
+    Q_INVOKABLE void copyActivityLink(int activityIndex, int objectIndex = -1);
+    Q_INVOKABLE void openActivityInBrowser(int activityIndex, int objectIndex = -1);
+    Q_INVOKABLE void showActivityFileHistory(int activityIndex, int objectIndex = -1);
+    Q_INVOKABLE void copyActivityLocalPath(int activityIndex, int objectIndex = -1);
+    Q_INVOKABLE void copyActivityText(int activityIndex);
+    Q_INVOKABLE void deleteMessage(int activityIndex);
+    Q_INVOKABLE void deleteAllMessages();
+    Q_INVOKABLE void markAllRead();
+    /// The list stops after _maxActivities (or _maxActivitiesDays); this fetches the next _maxActivities, of any age
+    Q_INVOKABLE void loadOlderActivities();
+    Q_INVOKABLE void openActivityAppInBrowser();
+    /// "unknown" for File Provider files that may be downloaded or removed locally, empty otherwise
+    Q_INVOKABLE QString activityFileDownloadState(int activityIndex, int objectIndex = -1) const;
+    /// What the file menu can offer for a file: {hasLocalFile, hasLink, downloadState}
+    Q_INVOKABLE QVariantMap activityFileInfo(int activityIndex, int objectIndex = -1) const;
+    Q_INVOKABLE void downloadActivityFile(int activityIndex, int objectIndex = -1);
+    Q_INVOKABLE void removeActivityFileDownload(int activityIndex, int objectIndex = -1);
+
 public Q_SLOTS:
     void fetchMore(const QModelIndex &) override;
 
@@ -138,6 +191,7 @@ public Q_SLOTS:
     void removeActivityFromActivityList(int row);
     void removeActivityFromActivityList(const OCC::Activity &activity);
     void removeActivitiesFromActivityList(const OCC::ActivityList &activities);
+    void removeAllServerNotifications();
 
     void removeOutdatedNotifications(const OCC::ActivityList &receivedNotifications);
 
@@ -166,6 +220,7 @@ Q_SIGNALS:
     void accountStateChanged();
     void hasSyncConflictsChanged();
     void allConflictsChanged();
+    void lastReadTimeChanged();
     void recentActivityPreviewDataChanged();
     void notificationPreviewDataChanged();
     void activityListChanged();
@@ -222,6 +277,28 @@ private:
     [[nodiscard]] QVariantList buildNotificationPreviewData() const;
     void refreshPreviewData();
 
+    struct FileTarget {
+        QString remotePath;
+        qint64 fileId = 0;
+        QString localPath; // Empty when the file is not on this computer
+        QUrl link; // Link to the file (or activity) on the server; deleted files link to the server's deleted files
+        bool deleted = false;
+    };
+
+    [[nodiscard]] QString localPathForActivity(const Activity &activity) const;
+    [[nodiscard]] QString localPathForRemotePath(const QString &remotePath) const;
+    [[nodiscard]] QUrl deletedFilesUrl(qint64 fileId) const;
+    [[nodiscard]] FileTarget fileTarget(int activityIndex, int objectIndex) const;
+    [[nodiscard]] QString remotePathForActivity(const Activity &activity) const;
+    [[nodiscard]] QString activitySummaryText(const Activity &activity) const;
+    [[nodiscard]] bool isFileProviderAccount() const;
+    [[nodiscard]] QUrl internalLinkForActivity(const Activity &activity) const;
+    [[nodiscard]] bool validActivityIndex(int activityIndex) const;
+    void loadLastReadTime();
+
+    mutable QString _fileProviderRootPath;
+    QDateTime _lastReadTime;
+
     Activity _notificationIgnoredFiles;
     Activity _dummyFetchingActivities;
 
@@ -240,6 +317,7 @@ private:
     qint64 _currentItem = 0;
     static constexpr int _maxActivities = 100;
     static constexpr int _maxActivitiesDays = 30;
+    int _activityLimit = _maxActivities; // Raised by loadOlderActivities()
     bool _showMoreActivitiesAvailableEntry = false;
 
     QPointer<ConflictDialog> _currentConflictDialog;

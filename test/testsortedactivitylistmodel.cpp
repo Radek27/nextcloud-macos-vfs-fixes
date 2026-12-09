@@ -9,11 +9,14 @@
 #include "activity/sortedactivitylistmodel.h"
 
 #include <QAbstractItemModelTester>
+#include <QClipboard>
 #include <QDesktopServices>
+#include <QGuiApplication>
 #include <QSignalSpy>
 #include <QTest>
 
 using namespace ActivityListModelTestUtils;
+using namespace Qt::StringLiterals;
 
 class TestSortedActivityListModel : public QObject
 {
@@ -216,6 +219,432 @@ private Q_SLOTS:
             }
             QCOMPARE(activity._type, activityDefaultTypeOrder[currentTypeSection]);
         }
+    }
+
+    // MARK: - Activity window (timeline mode)
+
+    OCC::Activity fileActivity(const QString &file, const QString &fileAction, const QDateTime &dateTime, const int id)
+    {
+        auto activity = exampleSyncFileItemActivity(accountState->account()->displayName(), {}, id);
+        activity._file = file;
+        activity._fileAction = fileAction;
+        activity._dateTime = dateTime;
+        return activity;
+    }
+
+    QSharedPointer<OCC::SortedActivityListModel> timelineModel()
+    {
+        auto model = testingSortedALM();
+        model->setTimeline(true);
+        return model;
+    }
+
+    static QStringList visibleFileNames(const QSharedPointer<OCC::SortedActivityListModel> &model)
+    {
+        QStringList names;
+        for (auto row = 0; row < model->rowCount(); ++row) {
+            names << model->index(row, 0).data(OCC::ActivityListModel::FileNameRole).toString();
+        }
+        return names;
+    }
+
+    void testTimeSections_data()
+    {
+        QTest::addColumn<int>("daysAgo");
+        QTest::addColumn<QString>("section");
+
+        QTest::newRow("today") << 0 << u"today"_s;
+        QTest::newRow("yesterday") << 1 << u"yesterday"_s;
+        QTest::newRow("two days ago") << 2 << u"week"_s;
+        QTest::newRow("six days ago") << 6 << u"week"_s;
+        QTest::newRow("seven days ago") << 7 << u"month"_s;
+        QTest::newRow("29 days ago") << 29 << u"month"_s;
+        QTest::newRow("30 days ago") << 30 << u"older"_s;
+    }
+
+    void testTimeSections()
+    {
+        QFETCH(int, daysAgo);
+        QFETCH(QString, section);
+
+        const auto now = QDateTime(QDate(2026, 12, 8), QTime(12, 0));
+        QCOMPARE(OCC::ActivityListModel::timeSectionForDateTime(now.addDays(-daysAgo), now), section);
+    }
+
+    void testTimeSectionsUseCalendarDays()
+    {
+        // Late yesterday is "yesterday" even when it was only a few minutes ago
+        const auto now = QDateTime(QDate(2026, 12, 8), QTime(0, 5));
+        QCOMPARE(OCC::ActivityListModel::timeSectionForDateTime(now.addSecs(-10 * 60), now), u"yesterday"_s);
+        QCOMPARE(OCC::ActivityListModel::timeSectionForDateTime({}, now), u"older"_s);
+    }
+
+    void testRelativeTimeText()
+    {
+        const auto now = QDateTime(QDate(2026, 12, 8), QTime(12, 0));
+        QCOMPARE(OCC::ActivityListModel::relativeTimeText(now.addSecs(-30), now), u"just now"_s);
+        QCOMPARE(OCC::ActivityListModel::relativeTimeText(now.addSecs(-5 * 60), now), u"5 min ago"_s);
+        QCOMPARE(OCC::ActivityListModel::relativeTimeText(now.addSecs(-3600), now), u"1 hour ago"_s);
+        QCOMPARE(OCC::ActivityListModel::relativeTimeText(now.addSecs(-5 * 3600), now), u"5 hours ago"_s);
+        QCOMPARE(OCC::ActivityListModel::relativeTimeText(now.addDays(-1), now), u"1 day ago"_s);
+        QCOMPARE(OCC::ActivityListModel::relativeTimeText(now.addDays(-3), now), u"3 days ago"_s);
+        // Older than 30 days shows a date instead
+        QVERIFY(!OCC::ActivityListModel::relativeTimeText(now.addDays(-40), now).contains(u"ago"_s));
+        QVERIFY(OCC::ActivityListModel::relativeTimeText({}, now).isEmpty());
+    }
+
+    void testChangeKindMovedOrRenamed()
+    {
+        OCC::Activity activity;
+        activity._type = OCC::Activity::ActivityType;
+        activity._objectType = u"files"_s;
+        activity._fileAction = u"file_changed"_s;
+        QCOMPARE(OCC::ActivityListModel::changeKindForActivity(activity), u"edited"_s);
+
+        const auto setPaths = [&activity](const QString &oldPath, const QString &newPath) {
+            activity._subjectRichParameters[u"oldfile"_s] = QVariant::fromValue(OCC::Activity::RichSubjectParameter{u"file"_s, u"1"_s, {}, oldPath, {}});
+            activity._subjectRichParameters[u"newfile"_s] = QVariant::fromValue(OCC::Activity::RichSubjectParameter{u"file"_s, u"1"_s, {}, newPath, {}});
+        };
+        setPaths(u"/Photos/a.jpg"_s, u"/Photos/b.jpg"_s);
+        QCOMPARE(OCC::ActivityListModel::changeKindForActivity(activity), u"renamed"_s);
+        setPaths(u"/Photos/a.jpg"_s, u"/Photos/2026/a.jpg"_s);
+        QCOMPARE(OCC::ActivityListModel::changeKindForActivity(activity), u"moved"_s);
+        QCOMPARE(OCC::ActivityListModel::parentFolderForActivity(activity), u"Photos/2026"_s);
+    }
+
+    void testCategoriesAndAttention()
+    {
+        const auto accountName = accountState->account()->displayName();
+        QCOMPARE(OCC::ActivityListModel::categoryForActivity(testNotificationActivity), u"message"_s);
+        QCOMPARE(OCC::ActivityListModel::categoryForActivity(testSyncResultErrorActivity), u"issue"_s);
+        QCOMPARE(OCC::ActivityListModel::categoryForActivity(testSyncFileItemActivity), u"file"_s);
+        QVERIFY(OCC::ActivityListModel::activityNeedsAttention(testSyncResultErrorActivity));
+        QVERIFY(!OCC::ActivityListModel::activityNeedsAttention(testSyncFileItemActivity));
+
+        auto shareInvite = exampleNotificationActivity(accountName, 4242);
+        QVERIFY(!OCC::ActivityListModel::activityNeedsAttention(shareInvite));
+        OCC::ActivityLink accept;
+        accept._verb = QByteArrayLiteral("POST");
+        shareInvite._links << accept;
+        QVERIFY(OCC::ActivityListModel::activityNeedsAttention(shareInvite));
+
+        auto ignored = exampleFileIgnoredActivity(accountName, {});
+        QCOMPARE(OCC::ActivityListModel::categoryForActivity(ignored), u"issue"_s);
+        QVERIFY(!OCC::ActivityListModel::activityNeedsAttention(ignored));
+    }
+
+    void testTimelineOrder()
+    {
+        const auto model = timelineModel();
+        const auto sourceModel = dynamic_cast<TestingALM *>(model->sourceModel());
+        const auto now = QDateTime::currentDateTime();
+
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"old.pdf"_s, u"file_changed"_s, now.addDays(-3), 9001));
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"new.pdf"_s, u"file_changed"_s, now.addSecs(-60), 9002));
+        sourceModel->addErrorToActivityList(exampleSyncResultErrorActivity(accountState->account()->displayName(), 9003),
+                                            OCC::ActivityListModel::ErrorType::SyncError);
+        model->refreshTimes();
+
+        QCOMPARE(model->rowCount(), 3);
+        // The error needs attention and goes first, then newest first
+        QCOMPARE(model->index(0, 0).data(OCC::ActivityListModel::TimeSectionRole).toString(), u"attention"_s);
+        QCOMPARE(model->index(1, 0).data(OCC::ActivityListModel::FileNameRole).toString(), u"new.pdf"_s);
+        QCOMPARE(model->index(2, 0).data(OCC::ActivityListModel::FileNameRole).toString(), u"old.pdf"_s);
+        QCOMPARE(model->index(2, 0).data(OCC::ActivityListModel::TimeSectionRole).toString(), u"week"_s);
+        QCOMPARE(model->issueCount(), 1);
+    }
+
+    void testTimelineFilterAndSearch()
+    {
+        const auto model = timelineModel();
+        const auto sourceModel = dynamic_cast<TestingALM *>(model->sourceModel());
+        const auto now = QDateTime::currentDateTime();
+
+        // Different changes, so they are not folded into one group
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"report.pdf"_s, u"file_changed"_s, now, 9101));
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"photo.jpg"_s, u"file_created"_s, now.addSecs(-10), 9102));
+        sourceModel->addNotificationToActivityList(exampleNotificationActivity(accountState->account()->displayName(), 9103));
+        model->refreshTimes();
+        QCOMPARE(model->rowCount(), 3);
+        QCOMPARE(model->messageCount(), 1);
+
+        model->setCategoryFilter(u"messages"_s);
+        QCOMPARE(model->rowCount(), 1);
+        QCOMPARE(model->index(0, 0).data(OCC::ActivityListModel::CategoryRole).toString(), u"message"_s);
+
+        model->setCategoryFilter(u"files"_s);
+        QCOMPARE(model->rowCount(), 2);
+
+        model->setCategoryFilter(u"issues"_s);
+        QCOMPARE(model->rowCount(), 0);
+
+        model->setCategoryFilter(u"all"_s);
+        model->setSearchText(u"REPORT"_s);
+        QCOMPARE(visibleFileNames(model), QStringList{u"report.pdf"_s});
+
+        model->setSearchText(u"does-not-exist"_s);
+        QCOMPARE(model->rowCount(), 0);
+
+        model->setSearchText({});
+        QCOMPARE(model->rowCount(), 3);
+    }
+
+    void testTimelineGroupsSimilarChanges()
+    {
+        const auto model = timelineModel();
+        const auto sourceModel = dynamic_cast<TestingALM *>(model->sourceModel());
+        const auto now = QDateTime::currentDateTime();
+
+        // Three files created in the same folder within moments fold into one row
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"Trip/a.jpg"_s, u"file_created"_s, now.addSecs(-30), 9201));
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"Trip/b.jpg"_s, u"file_created"_s, now.addSecs(-20), 9202));
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"Trip/c.jpg"_s, u"file_created"_s, now.addSecs(-10), 9203));
+        // Different folder and different change: not part of the group
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"Other/d.jpg"_s, u"file_created"_s, now.addSecs(-5), 9204));
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"Trip/e.jpg"_s, u"file_deleted"_s, now.addSecs(-40), 9205));
+        model->refreshTimes();
+
+        QCOMPARE(model->rowCount(), 3);
+        QModelIndex head;
+        for (auto row = 0; row < model->rowCount(); ++row) {
+            const auto index = model->index(row, 0);
+            if (index.data(OCC::SortedActivityListModel::GroupCountRole).toInt() > 0) {
+                head = index;
+            }
+        }
+        QVERIFY(head.isValid());
+        QCOMPARE(head.data(OCC::SortedActivityListModel::GroupCountRole).toInt(), 3);
+        QCOMPARE(head.data(OCC::ActivityListModel::FileNameRole).toString(), u"c.jpg"_s); // newest is the head
+        QCOMPARE(head.data(OCC::SortedActivityListModel::GroupFolderRole).toString(), u"Trip"_s);
+
+        // Expanding keeps the "3 files" row and lists the members inside it, newest first
+        const auto headRow = head.row();
+        model->toggleGroup(head.data(OCC::SortedActivityListModel::GroupKeyRole).toString());
+        QCOMPARE(model->rowCount(), 3);
+        QVERIFY(model->index(headRow, 0).data(OCC::SortedActivityListModel::GroupExpandedRole).toBool());
+        const auto members = model->index(headRow, 0).data(OCC::SortedActivityListModel::GroupMembersRole).toList();
+        QCOMPARE(members.size(), 3);
+        QCOMPARE(members.at(0).toMap().value(u"fileName"_s).toString(), u"c.jpg"_s);
+        QCOMPARE(members.at(2).toMap().value(u"fileName"_s).toString(), u"a.jpg"_s);
+        QCOMPARE(members.at(2).toMap().value(u"objectIndex"_s).toInt(), -1);
+
+        model->toggleGroup(head.data(OCC::SortedActivityListModel::GroupKeyRole).toString());
+        QVERIFY(!model->index(headRow, 0).data(OCC::SortedActivityListModel::GroupExpandedRole).toBool());
+
+        // Searching never hides matches inside a folded group
+        model->setSearchText(u"b.jpg"_s);
+        QCOMPARE(visibleFileNames(model), QStringList{u"b.jpg"_s});
+    }
+
+    void testTimelineHidesPlaceholdersWhenFiltered()
+    {
+        const auto model = timelineModel();
+        const auto sourceModel = dynamic_cast<TestingALM *>(model->sourceModel());
+
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"a.pdf"_s, u"file_changed"_s, QDateTime::currentDateTime(), 9401));
+        OCC::Activity moreEntry;
+        moreEntry._type = OCC::Activity::DummyMoreActivitiesAvailableType;
+        moreEntry._accName = accountState->account()->displayName();
+        moreEntry._id = -1;
+        moreEntry._dateTime = QDateTime::currentDateTime();
+        sourceModel->addSyncFileItemToActivityList(moreEntry);
+        model->refreshTimes();
+
+        const auto hasMoreEntry = [&model] {
+            for (auto row = 0; row < model->rowCount(); ++row) {
+                const auto activity = model->index(row, 0).data(OCC::ActivityListModel::ActivityRole).value<OCC::Activity>();
+                if (activity._type == OCC::Activity::DummyMoreActivitiesAvailableType) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        QVERIFY(hasMoreEntry());
+        model->setCategoryFilter(u"messages"_s);
+        QVERIFY(!hasMoreEntry());
+    }
+
+    void testRemoveAllServerNotifications()
+    {
+        const auto model = timelineModel();
+        const auto sourceModel = dynamic_cast<TestingALM *>(model->sourceModel());
+        const auto accountName = accountState->account()->displayName();
+
+        sourceModel->addNotificationToActivityList(exampleNotificationActivity(accountName, 9301));
+        sourceModel->addNotificationToActivityList(exampleNotificationActivity(accountName, 9302));
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"keep.pdf"_s, u"file_changed"_s, QDateTime::currentDateTime(), 9303));
+        QCOMPARE(sourceModel->rowCount(), 3);
+
+        sourceModel->removeAllServerNotifications();
+        QCOMPARE(sourceModel->rowCount(), 1);
+        QCOMPARE(sourceModel->index(0, 0).data(OCC::ActivityListModel::FileNameRole).toString(), u"keep.pdf"_s);
+    }
+
+    void testTimelineDoesNotGroupTwoFiles()
+    {
+        const auto model = timelineModel();
+        const auto sourceModel = dynamic_cast<TestingALM *>(model->sourceModel());
+        const auto now = QDateTime::currentDateTime();
+
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"Trip/a.jpg"_s, u"file_created"_s, now.addSecs(-20), 9501));
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"Trip/b.jpg"_s, u"file_created"_s, now.addSecs(-10), 9502));
+        model->refreshTimes();
+
+        QCOMPARE(model->rowCount(), 2);
+        QCOMPARE(model->index(0, 0).data(OCC::SortedActivityListModel::GroupCountRole).toInt(), 0);
+        QCOMPARE(model->index(1, 0).data(OCC::SortedActivityListModel::GroupCountRole).toInt(), 0);
+    }
+
+    OCC::Activity serverFileActivity(const int id, const QString &fileAction, const QDateTime &dateTime, const QStringList &paths)
+    {
+        OCC::Activity activity;
+        activity._type = OCC::Activity::ActivityType;
+        activity._id = id;
+        activity._accName = accountState->account()->displayName();
+        activity._objectType = u"files"_s;
+        activity._objectId = id;
+        activity._fileAction = fileAction;
+        activity._isCurrentUserFileActivity = true;
+        activity._dateTime = dateTime;
+        activity._file = paths.first();
+        for (auto i = 0; i < paths.size(); ++i) {
+            activity._objects.append({id * 100 + i, paths.at(i)});
+        }
+        activity._isMultiObjectActivity = paths.size() > 1;
+        return activity;
+    }
+
+    void testTimelineGroupsWholeOperation()
+    {
+        const auto model = timelineModel();
+        const auto sourceModel = dynamic_cast<TestingALM *>(model->sourceModel());
+        const auto now = QDateTime::currentDateTime();
+
+        // The server splits one bulk change into several activities; they are one operation
+        sourceModel->addSyncFileItemToActivityList(
+            serverFileActivity(9701,
+                               u"file_changed"_s,
+                               now.addSecs(-15),
+                               {u"/Notes/1.json"_s, u"/Notes/2.json"_s, u"/Notes/3.json"_s, u"/Notes/4.json"_s, u"/Notes/5.json"_s}));
+        sourceModel->addSyncFileItemToActivityList(
+            serverFileActivity(9702, u"file_changed"_s, now.addSecs(-10), {u"/Notes/6.json"_s, u"/Notes/7.json"_s, u"/Notes/8.json"_s, u"/Notes/9.json"_s}));
+        sourceModel->addSyncFileItemToActivityList(serverFileActivity(9703, u"file_changed"_s, now.addSecs(-5), {u"/Notes/10.json"_s}));
+        // The same change after a long pause is another operation
+        sourceModel->addSyncFileItemToActivityList(
+            serverFileActivity(9704, u"file_changed"_s, now.addSecs(-3600), {u"/Notes/a.json"_s, u"/Notes/b.json"_s, u"/Notes/c.json"_s}));
+        model->refreshTimes();
+
+        QCOMPARE(model->rowCount(), 2);
+        const auto head = model->index(0, 0);
+        QCOMPARE(head.data(OCC::SortedActivityListModel::GroupCountRole).toInt(), 10);
+        const auto members = head.data(OCC::SortedActivityListModel::GroupMembersRole).toList();
+        QCOMPARE(members.size(), 10);
+        QCOMPARE(members.at(0).toMap().value(u"fileName"_s).toString(), u"10.json"_s);
+        QCOMPARE(members.at(1).toMap().value(u"fileName"_s).toString(), u"6.json"_s);
+        QCOMPARE(members.at(1).toMap().value(u"objectIndex"_s).toInt(), 0);
+        QVERIFY(!members.at(1).toMap().value(u"exactTime"_s).toString().isEmpty());
+        QCOMPARE(model->index(1, 0).data(OCC::SortedActivityListModel::GroupCountRole).toInt(), 3);
+
+        // The group stays expanded when a newer change of the same operation arrives
+        const auto key = head.data(OCC::SortedActivityListModel::GroupKeyRole).toString();
+        model->toggleGroup(key);
+        sourceModel->addSyncFileItemToActivityList(serverFileActivity(9705, u"file_changed"_s, now, {u"/Notes/11.json"_s}));
+        model->refreshTimes();
+        QCOMPARE(model->index(0, 0).data(OCC::SortedActivityListModel::GroupKeyRole).toString(), key);
+        QCOMPARE(model->index(0, 0).data(OCC::SortedActivityListModel::GroupCountRole).toInt(), 11);
+        QVERIFY(model->index(0, 0).data(OCC::SortedActivityListModel::GroupExpandedRole).toBool());
+    }
+
+    void testSearchMatchesFileNamesOnly()
+    {
+        const auto model = timelineModel();
+        const auto sourceModel = dynamic_cast<TestingALM *>(model->sourceModel());
+        const auto now = QDateTime::currentDateTime();
+        sourceModel->addSyncFileItemToActivityList(
+            serverFileActivity(9901, u"file_created"_s, now.addSecs(-10), {u"/Docs/a.json"_s, u"/Docs/b.txt"_s, u"/Docs/c.json"_s}));
+        sourceModel->addSyncFileItemToActivityList(
+            serverFileActivity(9902, u"file_created"_s, now.addSecs(-3600), {u"/Docs/d.json"_s, u"/Docs/e.json"_s, u"/Docs/f.json"_s}));
+        // Only the folder name contains the text: not a match
+        sourceModel->addSyncFileItemToActivityList(serverFileActivity(9903, u"file_created"_s, now.addSecs(-7200), {u"/txt-notes/g.json"_s}));
+        model->refreshTimes();
+        QCOMPARE(model->rowCount(), 3);
+
+        model->setSearchText(u"TXT"_s);
+        QCOMPARE(model->rowCount(), 1);
+        QCOMPARE(model->index(0, 0).data(OCC::ActivityListModel::ActivityRole).value<OCC::Activity>()._id, 9901);
+        // Searching never folds: no group row
+        QCOMPARE(model->index(0, 0).data(OCC::SortedActivityListModel::GroupCountRole).toInt(), 0);
+    }
+
+    void testDeletedFileLinksToDeletedFiles()
+    {
+        const auto model = timelineModel();
+        const auto sourceModel = dynamic_cast<TestingALM *>(model->sourceModel());
+        sourceModel->addSyncFileItemToActivityList(serverFileActivity(9801, u"file_deleted"_s, QDateTime::currentDateTime(), {u"/Old/report.pdf"_s}));
+        model->refreshTimes();
+
+        const auto activityIndex = model->index(0, 0).data(OCC::ActivityListModel::ActivityIndexRole).toInt();
+        const auto info = sourceModel->activityFileInfo(activityIndex);
+        QVERIFY(info.value(u"isDeleted"_s).toBool());
+        QVERIFY(!info.value(u"hasLocalFile"_s).toBool());
+        sourceModel->copyActivityLink(activityIndex);
+        const auto link = QGuiApplication::clipboard()->text();
+        QVERIFY2(link.endsWith(u"/apps/files/trashbin/9801?dir=/"_s) && !link.contains(u"index.php"_s), qPrintable(link));
+
+        // Servers without pretty URLs: their own links show it, and the deleted files link follows
+        auto withIndexPhp = serverFileActivity(9802, u"file_created"_s, QDateTime::currentDateTime(), {u"/Old/new.pdf"_s});
+        withIndexPhp._link = QUrl(u"https://example.com/index.php/apps/files/?dir=/Old"_s);
+        sourceModel->addSyncFileItemToActivityList(withIndexPhp);
+        auto deletedIndex = -1;
+        for (auto row = 0; row < sourceModel->rowCount(); ++row) {
+            if (sourceModel->index(row, 0).data(OCC::ActivityListModel::ActivityRole).value<OCC::Activity>()._id == 9801) {
+                deletedIndex = row;
+            }
+        }
+        sourceModel->copyActivityLink(deletedIndex);
+        QVERIFY2(QGuiApplication::clipboard()->text().endsWith(u"/index.php/apps/files/trashbin/9801?dir=/"_s),
+                 qPrintable(QGuiApplication::clipboard()->text()));
+    }
+
+    void testServerActivityWithSeveralFiles()
+    {
+        const auto model = timelineModel();
+        const auto sourceModel = dynamic_cast<TestingALM *>(model->sourceModel());
+
+        OCC::Activity activity;
+        activity._type = OCC::Activity::ActivityType;
+        activity._id = 9601;
+        activity._accName = accountState->account()->displayName();
+        activity._objectType = u"files"_s;
+        activity._fileAction = u"file_created"_s;
+        activity._dateTime = QDateTime::currentDateTime();
+        activity._file = u"/Books/page-1.txt"_s;
+        activity._objects = {{11, u"/Books/page-1.txt"_s}, {12, u"/Books/page-2.txt"_s}, {13, u"/Books/page-3.png"_s}};
+        activity._isMultiObjectActivity = true;
+        sourceModel->addSyncFileItemToActivityList(activity);
+        model->refreshTimes();
+
+        const auto index = model->index(0, 0);
+        QCOMPARE(index.data(OCC::ActivityListModel::FileNameRole).toString(), u"3 files"_s);
+        QCOMPARE(index.data(OCC::ActivityListModel::ObjectCountRole).toInt(), 3);
+        const auto objects = index.data(OCC::ActivityListModel::ObjectsRole).toList();
+        QCOMPARE(objects.size(), 3);
+        QCOMPARE(objects.at(2).toMap().value(u"fileName"_s).toString(), u"page-3.png"_s);
+        QCOMPARE(objects.at(2).toMap().value(u"folder"_s).toString(), u"Books"_s);
+        QCOMPARE(objects.at(2).toMap().value(u"fileId"_s).toLongLong(), 13);
+
+        // It expands like a folded group
+        const auto key = index.data(OCC::SortedActivityListModel::GroupKeyRole).toString();
+        QVERIFY(!key.isEmpty());
+        model->toggleGroup(key);
+        QVERIFY(model->index(0, 0).data(OCC::SortedActivityListModel::GroupExpandedRole).toBool());
+
+        // Each file has its own link; files that are not on this computer report no local file
+        const auto info = sourceModel->activityFileInfo(index.data(OCC::ActivityListModel::ActivityIndexRole).toInt(), 2);
+        QVERIFY(info.value(u"hasLink"_s).toBool());
+        QVERIFY(!info.value(u"hasLocalFile"_s).toBool());
+        const auto invalid = sourceModel->activityFileInfo(index.data(OCC::ActivityListModel::ActivityIndexRole).toInt(), 7);
+        QVERIFY(!invalid.value(u"hasLink"_s).toBool());
     }
 };
 

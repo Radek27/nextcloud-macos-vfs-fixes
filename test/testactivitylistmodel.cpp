@@ -125,6 +125,49 @@ private Q_SLOTS:
         QCOMPARE(model->rowCount(), 50);
     };
 
+    static QJsonArray fileActivitiesJson(const int firstId, const int count, const QDateTime &newest)
+    {
+        QJsonArray activities;
+        for (auto i = 0; i < count; ++i) {
+            activities.append(QJsonObject{
+                {u"activity_id"_s, firstId - i},
+                {u"type"_s, u"file_changed"_s},
+                {u"object_type"_s, u"files"_s},
+                {u"subject"_s, u"You changed file.txt"_s},
+                {u"datetime"_s, newest.addSecs(-3600 * i).toString(Qt::ISODate)},
+            });
+        }
+        return activities;
+    }
+
+    [[nodiscard]] static int moreEntries(const QSharedPointer<TestingALM> &model)
+    {
+        auto count = 0;
+        for (auto row = 0; row < model->rowCount(); ++row) {
+            if (model->index(row, 0).data(OCC::ActivityListModel::ActivityRole).value<OCC::Activity>()._type
+                == OCC::Activity::DummyMoreActivitiesAvailableType) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    // The list stops at the limit; loading older activities continues with the next ones, of any age
+    void testLoadOlderActivities()
+    {
+        const auto model = testingALM();
+        model->ingestActivitiesForTest(fileActivitiesJson(50000, 150, QDateTime::currentDateTime()));
+        QCOMPARE(model->rowCount(), model->maxPossibleActivities());
+        QCOMPARE(moreEntries(model), 1);
+
+        model->loadOlderActivities();
+        QCOMPARE(moreEntries(model), 0);
+        // Older than the usual 30 days: still listed now
+        model->ingestActivitiesForTest(fileActivitiesJson(49900, 150, QDateTime::currentDateTime().addDays(-60)));
+        QCOMPARE(model->rowCount(), 2 * model->maxActivities() + 1);
+        QCOMPARE(moreEntries(model), 1);
+    }
+
     // Test receiving activity from local user action
     void testLocalSyncFileAction() {
         testActivityAdd(&TestingALM::addSyncFileItemToActivityList, testSyncFileItemActivity);

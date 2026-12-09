@@ -218,6 +218,14 @@ QtObject {
     property int activityListButtonWidth: 42
     property int activityListButtonHeight: 32
     property int activityListButtonIconSize: 18
+    // Activities window rows
+    readonly property int activityTileSize: 34
+    readonly property int activityTileChildSize: 22
+    readonly property int activityTileSourceSize: 64
+    readonly property int activityUnreadDotSize: 6
+    readonly property real activityRowIdleButtonOpacity: 0.0
+    readonly property color activityAttentionTint: darkMode ? Qt.rgba(1, 0.65, 0.15, 0.12) : Qt.rgba(1, 0.6, 0.1, 0.10)
+    readonly property color activityAttentionLabel: darkMode ? "#ffb340" : "#c26a00"
     property int minimumActivityItemHeight: 24
 
     property int talkReplyTextFieldPreferredHeight: 34
