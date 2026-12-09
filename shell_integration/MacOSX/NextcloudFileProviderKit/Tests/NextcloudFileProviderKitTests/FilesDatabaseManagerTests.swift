@@ -2539,6 +2539,34 @@ final class FilesDatabaseManagerTests: NextcloudFileProviderKitTestCase {
         XCTAssertEqual(stored?.syncTime, later)
     }
 
+    /// After an upload the row keeps the exact local (sub-second) date; the server only stores whole
+    /// seconds. A rescan with the same etag and the rounded date must not count as a change, or the
+    /// system rewrites the local mtime and NSDocument apps report "changed by another application".
+    func testServerRoundedModificationDateIsNotAChange() {
+        let ocId = "rounded-date-\(name)"
+        let firstSeen = Date(timeIntervalSince1970: 1_000_000)
+        var uploaded = seedRow(ocId: ocId, etag: "v1", syncTime: firstSeen)
+        uploaded.date = Date(timeIntervalSince1970: 1_796_730_648.304)
+        Self.dbManager.addItemMetadata(uploaded)
+
+        var rescanned = seedRow(ocId: ocId, etag: "v1", syncTime: Date(timeIntervalSince1970: 2_000_000))
+        rescanned.date = Date(timeIntervalSince1970: 1_796_730_648)
+        XCTAssertTrue(uploaded.isInSameDatabaseStoreableRemoteState(rescanned))
+
+        Self.dbManager.addItemMetadataPreservingLocalState(rescanned)
+        let stored = Self.dbManager.itemMetadata(ocId: ocId)
+        XCTAssertEqual(stored?.syncTime, firstSeen, "A server-rounded date must not rewrite the row.")
+        XCTAssertEqual(stored?.date, uploaded.date, "The exact local date must be kept.")
+    }
+
+    func testWholeSecondModificationDateChangeIsAChange() {
+        var a = seedRow(ocId: "date-change-\(name)", etag: "v1", syncTime: Date(timeIntervalSince1970: 1_000_000))
+        a.date = Date(timeIntervalSince1970: 1_796_730_648)
+        var b = a
+        b.date = Date(timeIntervalSince1970: 1_796_730_649)
+        XCTAssertFalse(a.isInSameDatabaseStoreableRemoteState(b))
+    }
+
     /// `visitedDirectory` is local-only and so not part of `isInSameDatabaseStoreableRemoteState`,
     /// so the skip must compare it explicitly or a recorded visit would be silently dropped.
     func testRecordingADirectoryVisitIsAlwaysWritten() {
