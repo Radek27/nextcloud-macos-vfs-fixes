@@ -87,6 +87,14 @@ SyncStatusInfo syncStatusForAccount(const OCC::AccountStatePtr &accountState)
         return {OCC::Theme::instance()->offline(), false};
     }
 
+#ifdef BUILD_FILE_PROVIDER_MODULE
+    if (OCC::Mac::FileProviderSettingsController::instance()->vfsEnabledForAccount(accountState->account()->userIdAtHostWithPort())
+        && OCC::Mac::FileProvider::instance()->service()->serverUnreachableForAccount(accountState->account())) {
+        // The app may still be connected over another route while the extension's requests fail.
+        return {OCC::Theme::instance()->offline(), false};
+    }
+#endif
+
     auto hasConfiguredSyncSource = false;
     bool hasError = false;
     bool hasWarning = false;

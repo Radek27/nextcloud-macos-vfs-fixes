@@ -251,6 +251,8 @@ extension Enumerator {
             }
         )
 
+        ServerReachability.shared.record(error, account: account.ncKitAccount)
+
         let networkElapsed = networkClock.now - networkStart
         signposter.endInterval("PROPFIND", propfindState, "files=\(files.count)")
         logger.performance(

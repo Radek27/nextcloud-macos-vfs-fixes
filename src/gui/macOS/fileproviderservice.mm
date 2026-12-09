@@ -283,6 +283,43 @@ Q_LOGGING_CATEGORY(lcMacFileProviderService, "nextcloud.gui.macfileproviderservi
                               Q_ARG(OCC::SyncResult::Status, _service->latestReceivedSyncStatusForAccount(account)));
 }
 
+- (void)reportServerUnreachable:(BOOL)unreachable forDomainIdentifier:(NSString *)domainIdentifier
+{
+    const auto domainIdString = QString::fromNSString(domainIdentifier);
+
+    if (!_service) {
+        qCWarning(OCC::lcMacFileProviderService) << "No service available to report server reachability";
+        return;
+    }
+
+    const auto accountState = OCC::AccountManager::instance()->accountFromFileProviderDomainIdentifier(domainIdString);
+    const auto account = accountState ? accountState->account() : OCC::AccountPtr{};
+    if (!account) {
+        qCWarning(OCC::lcMacFileProviderService) << "No account found for domain identifier:" << domainIdString;
+        return;
+    }
+
+    const auto userId = account->userIdAtHostWithPort();
+    if (_service->serverUnreachableForAccount(account) == static_cast<bool>(unreachable)) {
+        return;
+    }
+
+    if (unreachable) {
+        qCWarning(OCC::lcMacFileProviderService) << "The file provider extension cannot reach the server for account" << userId;
+    } else {
+        qCInfo(OCC::lcMacFileProviderService) << "The file provider extension reaches the server again for account" << userId;
+    }
+
+    _service->setServerUnreachable(userId, unreachable);
+
+    // Recompute the tray status on the main thread, like a sync status report does.
+    QMetaObject::invokeMethod(_service,
+                              "syncStateChanged",
+                              Qt::QueuedConnection,
+                              Q_ARG(OCC::AccountPtr, account),
+                              Q_ARG(OCC::SyncResult::Status, _service->latestReceivedSyncStatusForAccount(account)));
+}
+
 @end
 
 namespace OCC {
@@ -353,6 +390,23 @@ void FileProviderService::setRemoteChangesStalled(const QString &userId, bool st
         _remoteChangesStalled.insert(userId);
     } else {
         _remoteChangesStalled.remove(userId);
+    }
+}
+
+bool FileProviderService::serverUnreachableForAccount(const AccountPtr &account) const
+{
+    Q_ASSERT(account);
+    QReadLocker locker(&_syncStatusLock);
+    return _serverUnreachable.contains(account->userIdAtHostWithPort());
+}
+
+void FileProviderService::setServerUnreachable(const QString &userId, bool unreachable)
+{
+    QWriteLocker locker(&_syncStatusLock);
+    if (unreachable) {
+        _serverUnreachable.insert(userId);
+    } else {
+        _serverUnreachable.remove(userId);
     }
 }
 

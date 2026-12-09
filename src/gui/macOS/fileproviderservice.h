@@ -66,6 +66,20 @@ public:
      */
     void setRemoteChangesStalled(const QString &userId, bool stalled);
 
+    /**
+     * @brief Whether the file provider extension of an account reported that its requests do not reach the server.
+     * @param account The account to look up.
+     * @return true when the extension's requests keep failing to connect, even if the app itself is still connected.
+     */
+    [[nodiscard]] bool serverUnreachableForAccount(const AccountPtr &account) const;
+
+    /**
+     * @brief Remember whether the requests of the file provider extension of a user reach the server.
+     * @param userId The user ID at host with port.
+     * @param unreachable Whether the extension's requests keep failing to connect.
+     */
+    void setServerUnreachable(const QString &userId, bool unreachable);
+
 Q_SIGNALS:
     /**
      * @brief Emitted when a file provider extension reports its sync status.
@@ -169,6 +183,7 @@ private:
     mutable QReadWriteLock _syncStatusLock;
     QHash<QString, SyncResult::Status> _latestReceivedSyncStatus;
     QSet<QString> _remoteChangesStalled;
+    QSet<QString> _serverUnreachable;
 };
 
 } // namespace Mac

@@ -359,6 +359,7 @@ void ownCloudGui::slotComputeOverallSyncStatus()
     QList<QString> successFileProviderAccounts;
     QList<QString> idleFileProviderAccounts;
     QList<QString> stalledFileProviderAccounts;
+    QList<QString> unreachableFileProviderAccounts;
 
     for (const auto &accountState : allAccounts) {
         const auto account = accountState->account();
@@ -387,6 +388,11 @@ void ownCloudGui::slotComputeOverallSyncStatus()
             // although every other status looks fine. Only removing and adding the account again helps.
             errorFileProviderAccounts.append(accountTooltipLabel);
             stalledFileProviderAccounts.append(accountTooltipLabel);
+        } else if (fileProvider->service()->serverUnreachableForAccount(account)) {
+            // The extension's requests time out or fail to connect, although the app itself may still be
+            // connected over another route (e.g. connections opened before a VPN came up). Do not show "Syncing".
+            problemFileProviderAccounts.append(accountTooltipLabel);
+            unreachableFileProviderAccounts.append(accountTooltipLabel);
         } else {
             switch (fileProvider->service()->latestReceivedSyncStatusForAccount(accountState->account())) {
             case SyncResult::Undefined:
@@ -502,6 +508,12 @@ void ownCloudGui::slotComputeOverallSyncStatus()
     }
 
     QIcon statusIcon = Theme::instance()->syncStateIcon(iconStatus, true);
+#ifdef BUILD_FILE_PROVIDER_MODULE
+    if (iconStatus == SyncResult::Problem && !unreachableFileProviderAccounts.isEmpty()
+        && unreachableFileProviderAccounts.size() == problemFileProviderAccounts.size()) {
+        statusIcon = Theme::instance()->folderOfflineIcon(true);
+    }
+#endif
     _tray->setIcon(statusIcon);
 
     // create the tray blob message, check if we have an defined state
@@ -532,7 +544,13 @@ void ownCloudGui::slotComputeOverallSyncStatus()
             allStatusStrings += tr("macOS VFS for %1: Last sync was successful.").arg(accountId);
         }
         for (const auto &accountId : problemFileProviderAccounts) {
-            allStatusStrings += tr("macOS VFS for %1: A problem was encountered.").arg(accountId);
+            if (unreachableFileProviderAccounts.contains(accountId)) {
+                //: %1 is the account name
+                allStatusStrings +=
+                    tr("macOS VFS for %1: Cannot reach the server. Files are not synchronized until the connection works again.").arg(accountId);
+            } else {
+                allStatusStrings += tr("macOS VFS for %1: A problem was encountered.").arg(accountId);
+            }
         }
         for (const auto &accountId : errorFileProviderAccounts) {
             if (stalledFileProviderAccounts.contains(accountId)) {

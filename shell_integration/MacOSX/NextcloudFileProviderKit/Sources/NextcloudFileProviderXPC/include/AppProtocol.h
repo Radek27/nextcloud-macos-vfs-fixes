@@ -97,6 +97,17 @@ NS_ASSUME_NONNULL_BEGIN
  */
 - (void)reportRemoteChangesStalled:(BOOL)stalled forDomainIdentifier:(NSString *)domainIdentifier;
 
+/**
+ * @brief The file provider extension reports whether its own requests reach the server.
+ *
+ * The app can stay connected over a route the extension does not use, for example over connections opened before a VPN came up. The extension reports
+ * the server unreachable after several of its requests in a row failed to connect, and reachable again on the next answer from the server.
+ *
+ * @param unreachable YES when the extension's requests keep failing to connect, NO otherwise.
+ * @param domainIdentifier The file provider domain identifier for which the state is reported.
+ */
+- (void)reportServerUnreachable:(BOOL)unreachable forDomainIdentifier:(NSString *)domainIdentifier;
+
 @required
 
 /**
