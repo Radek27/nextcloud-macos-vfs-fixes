@@ -9,6 +9,7 @@
 #include "account.h"
 #include "accountmanager.h"
 #include "accountstate.h"
+#include "activity/downloadeditemsmodel.h"
 #include "activity/sortedactivitylistmodel.h"
 #include "activity/syncstatussummary.h"
 #include "application.h"
@@ -25,7 +26,6 @@
 #include "filedetails/sharemodel.h"
 #include "filedetails/sortedsharemodel.h"
 #include "folderman.h"
-#include "tray/usermodel.h"
 #include "governance/applygovernancelabel.h"
 #include "governance/deletegovernancelabel.h"
 #include "governance/getavailablegovernancelabels.h"
@@ -45,6 +45,7 @@
 #include "theme.h"
 #include "tray/trayaccountappsmodel.h"
 #include "tray/trayactivationpolicy.h"
+#include "tray/usermodel.h"
 #include "wheelhandler.h"
 #include "wizard/accountwizardcontroller.h"
 
@@ -177,6 +178,7 @@ ownCloudGui::ownCloudGui(Application *parent)
     qmlRegisterType<ActivityListModel>("com.nextcloud.desktopclient", 1, 0, "ActivityListModel");
     qmlRegisterType<FileActivityListModel>("com.nextcloud.desktopclient", 1, 0, "FileActivityListModel");
     qmlRegisterType<SortedActivityListModel>("com.nextcloud.desktopclient", 1, 0, "SortedActivityListModel");
+    qmlRegisterType<DownloadedItemsModel>("com.nextcloud.desktopclient", 1, 0, "DownloadedItemsModel");
     qmlRegisterType<WheelHandler>("com.nextcloud.desktopclient", 1, 0, "WheelHandler");
     qmlRegisterType<CallStateChecker>("com.nextcloud.desktopclient", 1, 0, "CallStateChecker");
     qmlRegisterType<NotificationSoundPlayer>("com.nextcloud.desktopclient", 1, 0, "NotificationSoundPlayer");

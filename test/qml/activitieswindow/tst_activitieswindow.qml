@@ -55,6 +55,23 @@ Item {
         }
     }
 
+    QtObject {
+        id: fakeFileProviderUser
+
+        readonly property bool hasFileProvider: true
+    }
+
+    Component {
+        id: fileProviderWindowComponent
+
+        ActivitiesWindow {
+            account: ({ id: "a1", name: "Alice", server: "cloud.example.com", accentColor: "#0082c9" })
+            activityUser: fakeFileProviderUser
+            activityModel: fakeActivityModel
+            syncStatusModel: fakeSyncStatusModel
+        }
+    }
+
     TestCase {
         id: testCase
 
@@ -156,6 +173,194 @@ Item {
             tryCompare(activityListView, "atYEnd", true);
             tryCompare(activityList, "atYBeginning", false);
             tryCompare(newActivitiesButtonLoader, "active", true);
+        }
+    }
+
+    TestCase {
+        name: "ActivitiesWindowOnThisMac"
+        when: windowShown
+
+        function createShownWindow(component)
+        {
+            const window = createTemporaryObject(component, testRoot);
+            verify(window);
+            window.show();
+            tryCompare(window, "visible", true);
+            return window;
+        }
+
+        // Repeater delegates are not in the QObject tree that findChild() searches, so look through the row
+        function categoryChip(window, key)
+        {
+            const row = findChild(window, "categoryChips");
+            verify(row);
+            for (let index = 0; index < row.children.length; ++index) {
+                if (row.children[index].objectName === "categoryChip_" + key) {
+                    return row.children[index];
+                }
+            }
+            return null;
+        }
+
+        function openOnThisMac(window)
+        {
+            const chip = categoryChip(window, "onthismac");
+            verify(chip);
+            chip.clicked();
+            tryCompare(window, "showOnThisMac", true);
+            const list = findChild(window, "downloadedFileList");
+            verify(list);
+            tryCompare(list, "count", 2);
+            return list;
+        }
+
+        function test_chipHiddenWithoutFileProvider()
+        {
+            const window = createShownWindow(activitiesWindowComponent);
+            const chip = categoryChip(window, "onthismac");
+            verify(chip);
+            compare(chip.visible, false);
+            compare(window.showOnThisMac, false);
+        }
+
+        function test_chipShowsDownloadedFilesInsteadOfActivities()
+        {
+            const window = createShownWindow(fileProviderWindowComponent);
+            const chip = categoryChip(window, "onthismac");
+            compare(chip.visible, true);
+
+            openOnThisMac(window);
+            compare(window.downloadedModel.refreshCount, 1);
+            compare(window.downloadedModel.currentAccountId, "a1");
+            compare(findChild(window, "onThisMacView").visible, true);
+            compare(findChild(window, "activityList").visible, false);
+            compare(chip.checked, true);
+
+            // Another chip brings the activity list back
+            categoryChip(window, "files").clicked();
+            compare(window.showOnThisMac, false);
+            compare(findChild(window, "activityList").visible, true);
+            compare(findChild(window, "onThisMacView").visible, false);
+            compare(chip.checked, false);
+        }
+
+        function test_accountHeadersOnlyForSeveralAccounts()
+        {
+            const window = createShownWindow(fileProviderWindowComponent);
+            openOnThisMac(window);
+            const list = findChild(window, "downloadedFileList");
+            compare(list.section.property, "accountSection");
+
+            window.downloadedModel.allAccounts = false;
+            compare(list.section.property, "");
+
+            window.downloadedModel.allAccounts = true;
+            window.downloadedModel.filledAccountCount = 1;
+            compare(list.section.property, "");
+        }
+
+        function test_sortMenuAndDirectionButton()
+        {
+            const window = createShownWindow(fileProviderWindowComponent);
+            openOnThisMac(window);
+            const model = window.downloadedModel;
+            const sortButton = findChild(window, "sortButton");
+            const directionButton = findChild(window, "sortDirectionButton");
+            compare(sortButton.text, "Sort: Size");
+            compare(directionButton.text, "Largest first");
+
+            directionButton.clicked();
+            compare(model.sortAscending, true);
+            compare(directionButton.text, "Smallest first");
+
+            sortButton.clicked();
+            const menu = findChild(window, "sortMenu");
+            tryCompare(menu, "visible", true);
+            const nameItem = menu.itemAt(1);
+            compare(nameItem.text, "Name");
+            nameItem.triggered();
+            compare(model.sortKey, 1);
+            compare(sortButton.text, "Sort: Name");
+            compare(directionButton.text, "A to Z");
+            menu.close();
+
+            model.sortKey = 2;
+            compare(directionButton.text, "Newest first");
+        }
+
+        function test_nameTooltipOnlyWhenShortened()
+        {
+            const window = createShownWindow(fileProviderWindowComponent);
+            openOnThisMac(window);
+            const list = findChild(window, "downloadedFileList");
+            tryVerify(() => list.itemAtIndex(0) !== null);
+            const row = list.itemAtIndex(0);
+            compare(row.titleTruncated, false);
+            compare(row.tooltipText, "");
+
+            row.width = 100; // too narrow for "big.mov" next to the tile
+            tryCompare(row, "titleTruncated", true);
+            compare(row.tooltipText, "big.mov");
+        }
+
+        function test_searchFieldFiltersDownloadedFiles()
+        {
+            const window = createShownWindow(fileProviderWindowComponent);
+            openOnThisMac(window);
+            const searchField = findChild(window, "searchField");
+            compare(searchField.placeholderText, "Search downloaded files");
+            searchField.text = "  big ";
+            tryCompare(window.downloadedModel, "searchText", "big");
+        }
+
+        function test_rowClickOpensFile()
+        {
+            const window = createShownWindow(fileProviderWindowComponent);
+            const list = openOnThisMac(window);
+            tryVerify(() => list.itemAtIndex(1) !== null);
+            list.itemAtIndex(1).clicked();
+            compare(window.downloadedModel.openedRows, [1]);
+        }
+
+        function test_menuShowsAndRemovesDownload()
+        {
+            const window = createShownWindow(fileProviderWindowComponent);
+            const list = openOnThisMac(window);
+            const menu = findChild(window, "downloadedFileMenu");
+            verify(menu);
+
+            menu.row = 0;
+            menu.itemAt(1).triggered();
+            compare(window.downloadedModel.shownRows, [0]);
+
+            menu.row = 1;
+            menu.itemAt(3).triggered();
+            compare(window.downloadedModel.removedRows, [1]);
+            tryCompare(list, "count", 1);
+        }
+
+        function test_reactivationRefreshesOnlyWhileShown()
+        {
+            const window = createShownWindow(fileProviderWindowComponent);
+            window.activeChanged();
+            compare(window.downloadedModel.refreshCount, 0);
+
+            openOnThisMac(window);
+            verify(window.downloadedModel.refreshCount > 0);
+            focusStealingWindow.show();
+            tryCompare(focusStealingWindow, "visible", true);
+            if (window.active) {
+                focusStealingWindow.hide();
+                skip("The test platform does not transfer activation between windows");
+                return;
+            }
+            // Activation can fire more than once on some platforms, so only
+            // check that coming back to the window refreshed the list again.
+            const refreshesBeforeActivation = window.downloadedModel.refreshCount;
+            window.requestActivate();
+            tryCompare(window, "active", true);
+            tryVerify(() => window.downloadedModel.refreshCount > refreshesBeforeActivation);
+            focusStealingWindow.hide();
         }
     }
 }

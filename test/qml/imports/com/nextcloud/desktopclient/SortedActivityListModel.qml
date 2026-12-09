@@ -10,6 +10,21 @@ ListModel {
     id: root
 
     property var sourceModel: null
+    // Filter and counter properties of the production type, unused by the fake rows
+    property bool timeline: false
+    property string categoryFilter: "all"
+    property string searchText: ""
+    readonly property int unreadMessageCount: 0
+    readonly property int messageCount: 0
+    readonly property int issueCount: 0
+
+    function refreshTimes()
+    {
+    }
+
+    function toggleGroup(row)
+    {
+    }
 
     function populate()
     {

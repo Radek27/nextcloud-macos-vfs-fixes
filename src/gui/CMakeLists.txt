@@ -251,6 +251,8 @@ set(client_SRCS
     activity/notificationhandler.cpp
     activity/sortedactivitylistmodel.h
     activity/sortedactivitylistmodel.cpp
+    activity/downloadeditemsmodel.h
+    activity/downloadeditemsmodel.cpp
     creds/credentialsfactory.h
     activity/talkreply.cpp
     creds/credentialsfactory.cpp
@@ -403,6 +405,7 @@ IF( APPLE )
         macOS/fileproviderutils_mac.mm
         macOS/fileproviderxpc_mac.mm
         macOS/fileproviderxpc_mac_utils.mm
+        macOS/materialiseditems_mac.mm
         macOS/progressobserver.m
         foregroundbackground_mac.mm
         foregroundbackground_cocoa.mm
@@ -439,6 +442,9 @@ IF( APPLE )
             macOS/fileproviderxpc_mac.mm
             macOS/fileproviderxpc_mac_utils.h
             macOS/fileproviderxpc_mac_utils.mm
+            macOS/materialiseditems.h
+            macOS/materialiseditems.cpp
+            macOS/materialiseditems_mac.mm
             macOS/progressobserver.h
             macOS/progressobserver.m)
     endif()

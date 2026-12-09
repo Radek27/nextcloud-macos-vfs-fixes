@@ -84,6 +84,7 @@ target_sources(MacTrayAccountRowTest PRIVATE ncaccountrowdelegatemock.h ncaccoun
 
 if(BUILD_FILE_PROVIDER_MODULE)
     nextcloud_add_test(FileProviderResponsivenessTracker)
+    nextcloud_add_test(MaterialisedItems)
     nextcloud_add_test(XPCServiceLifecycle)
     target_sources(XPCServiceLifecycleTest PRIVATE xpcservicetestpeer.mm)
     nextcloud_add_test(FileProviderXPCUtils)
