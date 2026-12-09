@@ -147,22 +147,25 @@ QString accessibleDomainRootPath(const QString &domainIdentifier)
     // Kept for the lifetime of the app so the security scope stays open
     static NSMutableDictionary<NSString *, NSURL *> *accessedRoots = [NSMutableDictionary dictionary];
 
-    NSString *const key = domainIdentifier.toNSString();
-    if (NSURL *const known = accessedRoots[key]) {
-        return QString::fromNSString(known.path);
-    }
+    // Called from the main thread and from background queues (list of downloaded files).
+    @synchronized(accessedRoots) {
+        NSString *const key = domainIdentifier.toNSString();
+        if (NSURL *const known = accessedRoots[key]) {
+            return QString::fromNSString(known.path);
+        }
 
-    NSURL *const rootURL = userVisibleURLForItem(managerForDomainIdentifier(domainIdentifier), NSFileProviderRootContainerItemIdentifier);
-    if (rootURL == nil) {
-        qCWarning(lcMacFileProviderUtils) << "No user-visible root URL for domain" << domainIdentifier;
-        return {};
-    }
+        NSURL *const rootURL = userVisibleURLForItem(managerForDomainIdentifier(domainIdentifier), NSFileProviderRootContainerItemIdentifier);
+        if (rootURL == nil) {
+            qCWarning(lcMacFileProviderUtils) << "No user-visible root URL for domain" << domainIdentifier;
+            return {};
+        }
 
-    if (![rootURL startAccessingSecurityScopedResource]) {
-        qCInfo(lcMacFileProviderUtils) << "Root URL of domain" << domainIdentifier << "is not security-scoped, using it as is";
+        if (![rootURL startAccessingSecurityScopedResource]) {
+            qCInfo(lcMacFileProviderUtils) << "Root URL of domain" << domainIdentifier << "is not security-scoped, using it as is";
+        }
+        accessedRoots[key] = rootURL;
+        return QString::fromNSString(rootURL.path);
     }
-    accessedRoots[key] = rootURL;
-    return QString::fromNSString(rootURL.path);
 }
 
 bool startDownloadingItem(const QString &localPath)
