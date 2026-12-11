@@ -304,7 +304,11 @@ public extension Item {
 
         var headers = [String: String]()
         if let token = metadata.lockToken {
-            headers["If"] = "<\(remotePath)> (<opaquelocktoken:\(token)>)"
+            // Percent-encode the tagged URL: HTTP header values must be ASCII, and a raw
+            // non-ASCII path (e.g. "Nákup") stops the server from seeing the token, so
+            // our own lock rejects the upload with 423. Same as upstream master.
+            let lockToken = token.hasPrefix("opaquelocktoken:") ? token : "opaquelocktoken:\(token)"
+            headers["If"] = "<\(remotePath.urlEncoded ?? remotePath)> (<\(lockToken)>)"
         }
 
         // Optimistic-concurrency guard. Without a precondition the PUT is
