@@ -330,6 +330,10 @@ extension Item {
             } catch {
                 logger.error("Could not remove lock from locally stored target item.", [.name: originalFileName, .error: error])
             }
+
+            // A save made while the document was open may have been refused with 423; upload it now.
+            let targetOcId = targetMetadata.ocId
+            await LockedUploadRetry.shared.lockWasReleased(ocId: targetOcId, domain: domain?.identifier, log: logger.log)
         } else {
             logger.error("Failed to find target item for released lock.", [.name: originalFileName])
         }
