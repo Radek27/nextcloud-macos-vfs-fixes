@@ -22,12 +22,21 @@ private final class SimulatedChunkServer: ChunkUploadTransport, @unchecked Senda
     /// After this many successful chunk PUTs the network "drops" (error -1005). `nil`: never.
     var successfulPutsBeforeNetworkLoss: Int?
 
-    func ensureChunkFolder(at url: String, options _: NKRequestOptions) async -> (created: Bool, error: NKError) {
-        if chunkFolders[url] != nil {
-            return (false, .success)
+    func ensureChunkFolder(
+        at url: String, options _: NKRequestOptions
+    ) async -> (created: Bool, chunks: [String: Int64]?, error: NKError) {
+        if let folder = chunkFolders[url] {
+            return (false, folder.mapValues { Int64($0.count) }, .success)
         }
         chunkFolders[url] = [:]
-        return (true, .success)
+        return (true, [:], .success)
+    }
+
+    /// Removes one chunk from every chunk folder, as a server might after a dropped connection.
+    func loseChunk(named name: String) {
+        for key in chunkFolders.keys {
+            chunkFolders[key]?[name] = nil
+        }
     }
 
     func uploadChunk(
@@ -202,6 +211,20 @@ final class InterruptedChunkedUploadSimulationTests: NextcloudFileProviderKitTes
 
         XCTAssertEqual(error, .success)
         XCTAssertEqual(server.putNames, ["3", "4"], "Only the chunks the server does not have yet are sent.")
+        XCTAssertEqual(server.files[remotePath], original)
+    }
+
+    /// P23: after the dropped connection the server no longer has chunk 2, although it was recorded as uploaded.
+    func testRestartWithChunkLostOnServerUploadsItAgain() async throws {
+        let original = bytes(35, startingAt: 0)
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        try await interruptedUploadThenRestart(original: original, modificationDate: date)
+        server.loseChunk(named: "2")
+
+        let error = await uploadFile(modificationDate: date)
+
+        XCTAssertEqual(error, .success)
+        XCTAssertEqual(server.putNames, ["2", "3", "4"])
         XCTAssertEqual(server.files[remotePath], original)
     }
 

@@ -366,17 +366,28 @@ struct NextcloudKitChunkUploadTransport: ChunkUploadTransport {
     let kit: NextcloudKit
     let account: String
 
-    func ensureChunkFolder(at url: String, options: NKRequestOptions) async -> (created: Bool, error: NKError) {
-        let readError = await kit.readFileOrFolderAsync(
-            serverUrlFileName: url, depth: "0", account: account, options: options
-        ).error
+    func ensureChunkFolder(
+        at url: String, options: NKRequestOptions
+    ) async -> (created: Bool, chunks: [String: Int64]?, error: NKError) {
+        // Depth 1 also lists the chunks already uploaded, so a resume can check them.
+        let read = await kit.readFileOrFolderAsync(
+            serverUrlFileName: url, depth: "1", account: account, options: options
+        )
 
-        guard readError.errorCode == 404 else {
-            return (false, readError)
+        guard read.error.errorCode == 404 else {
+            guard read.error == .success, let files = read.files else {
+                return (false, nil, read.error)
+            }
+            // The first entry is the folder itself.
+            var chunks: [String: Int64] = [:]
+            for file in files.dropFirst() where !file.directory {
+                chunks[file.fileName] = file.size
+            }
+            return (false, chunks, .success)
         }
 
         let createError = await kit.createFolderAsync(serverUrlFileName: url, account: account, options: options).error
-        return (createError == .success, createError)
+        return (createError == .success, createError == .success ? [:] : nil, createError)
     }
 
     func uploadChunk(
