@@ -138,6 +138,7 @@ set(client_SRCS
     ocsshareejob.cpp
     openfilemanager.h
     openfilemanager.cpp
+    openwith.h
     owncloudgui.h
     owncloudgui.cpp
     owncloudsetupwizard.h
@@ -310,6 +311,7 @@ IF( APPLE )
         macOS/localnetworkpermission.mm
         macOS/lowpowergpu_mac.h
         macOS/lowpowergpu_mac.mm
+        openwith_mac.mm
         macOS/macsandboxfilepicker.h
         macOS/macsandboxfilepicker.mm
         macOS/macsandboxfolderpicker.h
@@ -388,6 +390,7 @@ IF( APPLE )
         systray_mac_common.mm
         notificationsoundplayer_mac.mm
         macOS/lowpowergpu_mac.mm
+        openwith_mac.mm
         macOS/macsandboxfilepicker.mm
         macOS/macsandboxfolderpicker.mm
         macOS/macsandboxpanelutils.mm
@@ -489,7 +492,7 @@ IF( APPLE )
     endif()
 ENDIF()
 IF( NOT APPLE )
-    list(APPEND client_SRCS trayaccountpopup_qt.cpp localnetworkpermission.cpp)
+    list(APPEND client_SRCS trayaccountpopup_qt.cpp localnetworkpermission.cpp openwith.cpp)
 ENDIF()
 
 IF( NOT WIN32 AND NOT APPLE )

@@ -108,6 +108,8 @@ public Q_SLOTS:
     /// Reads the downloaded files of every File Provider account again. Ignored while a refresh is running.
     void refresh();
     void openFile(int row) const;
+    QVariantList openWithApps(int row) const;
+    void openFileWith(int row, const QString &appPath) const;
     void showInFinder(int row) const;
     /// Removes the local copy of the file in @p row; the file stays on the server.
     void removeDownload(int row);

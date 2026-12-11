@@ -8,6 +8,7 @@
 #include "activitylistmodel.h"
 #include "common/utility.h"
 #include "openfilemanager.h"
+#include "openwith.h"
 
 #ifdef BUILD_FILE_PROVIDER_MODULE
 #include "account.h"
@@ -321,6 +322,21 @@ void DownloadedItemsModel::openFile(const int row) const
 {
     if (const auto file = fileAt(row)) {
         QDesktopServices::openUrl(QUrl::fromLocalFile(file->localPath));
+    }
+}
+
+QVariantList DownloadedItemsModel::openWithApps(const int row) const
+{
+    if (const auto file = fileAt(row)) {
+        return appsForOpeningFile(file->localPath);
+    }
+    return {};
+}
+
+void DownloadedItemsModel::openFileWith(const int row, const QString &appPath) const
+{
+    if (const auto file = fileAt(row)) {
+        openFileWithApp(file->localPath, appPath);
     }
 }
 

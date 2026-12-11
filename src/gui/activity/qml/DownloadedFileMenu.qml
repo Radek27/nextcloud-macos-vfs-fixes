@@ -16,6 +16,8 @@ AutoSizingMenu {
 
     property var downloadedModel: null
     property int row: -1
+    // Apps for "Open With"; set right before the menu opens
+    property var openWithApps: []
 
     function iconUrl(name) {
         return "image://svgimage-custom-color/" + name + "/" + palette.windowText
@@ -26,6 +28,11 @@ AutoSizingMenu {
         text: qsTr("Open")
         icon.source: root.iconUrl("file-open.svg")
         onTriggered: root.downloadedModel.openFile(root.row)
+    }
+
+    OpenWithMenu {
+        apps: root.openWithApps
+        onAppChosen: appPath => root.downloadedModel.openFileWith(root.row, appPath)
     }
 
     MenuItem {

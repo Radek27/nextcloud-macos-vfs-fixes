@@ -74,7 +74,15 @@ ItemDelegate {
 
     Accessible.role: Accessible.ListItem
     Accessible.name: subtitle !== "" ? title + ", " + subtitle : title
-    Accessible.onPressAction: root.clicked()
+    // Files open on double-click (like Finder); the press action and Return do both, so they still open a file
+    Accessible.onPressAction: {
+        root.clicked()
+        root.doubleClicked()
+    }
+    Keys.onReturnPressed: root.doubleClicked()
+    Keys.onEnterPressed: root.doubleClicked()
+    // A click selects the row (focus ring) instead of opening the file
+    focusPolicy: Qt.StrongFocus
 
     // Native tooltip: the in-window one was drawn half transparent over the rows
     ToolTip {

@@ -22,6 +22,7 @@
 
 #include "configfile.h"
 #include "openfilemanager.h"
+#include "openwith.h"
 
 #ifdef BUILD_FILE_PROVIDER_MODULE
 #include "gui/macOS/fileprovidersettingscontroller.h"
@@ -1819,6 +1820,18 @@ void ActivityListModel::openActivityFile(const int activityIndex, const int obje
         QDesktopServices::openUrl(QUrl::fromLocalFile(target.localPath));
     } else if (target.deleted && !target.link.isEmpty()) {
         Utility::openBrowser(target.link);
+    }
+}
+
+QVariantList ActivityListModel::openWithApps(const int activityIndex, const int objectIndex) const
+{
+    return appsForOpeningFile(fileTarget(activityIndex, objectIndex).localPath);
+}
+
+void ActivityListModel::openActivityFileWith(const int activityIndex, const int objectIndex, const QString &appPath)
+{
+    if (const auto target = fileTarget(activityIndex, objectIndex); !target.localPath.isEmpty()) {
+        openFileWithApp(target.localPath, appPath);
     }
 }
 

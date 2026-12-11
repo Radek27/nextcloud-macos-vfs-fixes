@@ -39,6 +39,7 @@
         <file>src/gui/activity/qml/OnThisMacView.qml</file>
         <file>src/gui/activity/qml/SyncingNowList.qml</file>
         <file>src/gui/activity/qml/DownloadedFileMenu.qml</file>
+        <file>src/gui/activity/qml/OpenWithMenu.qml</file>
         <file>src/gui/activity/qml/TimelineMessageMenu.qml</file>
         <file>src/gui/activity/qml/TalkReplyTextField.qml</file>
         <file>src/gui/tray/CallNotificationDialog.qml</file>

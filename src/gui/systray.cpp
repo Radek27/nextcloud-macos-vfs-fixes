@@ -26,11 +26,13 @@
 #include "foregroundbackground_interface.h"
 #endif
 
+#include "openwith.h"
 #include <QCursor>
 #include <QEvent>
 #include <QGuiApplication>
 #include <QMenu>
 #include <QMouseEvent>
+
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
 #include <QScreen>
@@ -135,6 +137,9 @@ void Systray::createTrayEngine()
     _trayEngine->addImageProvider("avatars", new ImageProvider);
     _trayEngine->addImageProvider(QLatin1String("svgimage-custom-color"), new OCC::Ui::SvgImageProvider);
     _trayEngine->addImageProvider(QLatin1String("tray-image-provider"), new TrayImageProvider);
+    if (const auto appIconProvider = createAppIconProvider()) {
+        _trayEngine->addImageProvider(QLatin1String("appicon"), appIconProvider);
+    }
 }
 
 void Systray::openUrlInBrowser(const QUrl &url) const
