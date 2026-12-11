@@ -336,6 +336,8 @@ IF( APPLE )
         macOS/trayaccountpopup/ncpointinghandbutton.mm
         macOS/trayaccountpopup/ncalertboxrow.h
         macOS/trayaccountpopup/ncalertboxrow.mm
+        macOS/trayaccountpopup/ncsyncprogressrow.h
+        macOS/trayaccountpopup/ncsyncprogressrow.mm
         macOS/trayaccountpopup/ncspacerview.h
         macOS/trayaccountpopup/ncspacerview.mm
         macOS/trayaccountpopup/ncappspopup.h
@@ -388,6 +390,7 @@ IF( APPLE )
         macOS/trayaccountpopup/ncactionrow.mm
         macOS/trayaccountpopup/ncpointinghandbutton.mm
         macOS/trayaccountpopup/ncalertboxrow.mm
+        macOS/trayaccountpopup/ncsyncprogressrow.mm
         macOS/trayaccountpopup/ncspacerview.mm
         macOS/trayaccountpopup/ncappspopup.mm
         macOS/trayaccountpopup/ncnotificationactionspopup.mm
@@ -406,7 +409,10 @@ IF( APPLE )
         macOS/fileproviderxpc_mac.mm
         macOS/fileproviderxpc_mac_utils.mm
         macOS/materialiseditems_mac.mm
+        macOS/ncitemcollectingobserver.mm
         macOS/progressobserver.m
+        macOS/syncprogressmonitor_mac.mm
+        macOS/syncprogresssnapshot_mac.mm
         foregroundbackground_mac.mm
         foregroundbackground_cocoa.mm
         nativetitlebar_mac.mm
@@ -445,8 +451,22 @@ IF( APPLE )
             macOS/materialiseditems.h
             macOS/materialiseditems.cpp
             macOS/materialiseditems_mac.mm
+            macOS/ncitemcollectingobserver.h
+            macOS/ncitemcollectingobserver.mm
             macOS/progressobserver.h
-            macOS/progressobserver.m)
+            macOS/progressobserver.m
+            macOS/syncprogresslogthrottle.h
+            macOS/syncprogresslogthrottle.cpp
+            macOS/syncprogressmonitor.h
+            macOS/syncprogressmonitor_mac.mm
+            macOS/syncprogresssnapshot.h
+            macOS/syncprogresssnapshot.cpp
+            macOS/syncprogresssnapshot_mac.h
+            macOS/syncprogresssnapshot_mac.mm
+            macOS/syncspeedestimator.h
+            macOS/syncspeedestimator.cpp
+            macOS/syncstatusline.h
+            macOS/syncstatusline.cpp)
     endif()
 
     if(SPARKLE_FOUND AND BUILD_UPDATER)
