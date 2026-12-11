@@ -8,6 +8,7 @@
 #include "gui/macOS/trayaccountpopup/ncsectionheaderrow.h"
 #include "gui/macOS/trayaccountpopup/ncspacerview.h"
 #include "gui/macOS/trayaccountpopup/ncstaticinforow.h"
+#include "gui/macOS/trayaccountpopup/ncsyncprogressrow.h"
 #include "gui/macOS/trayaccountpopup/trayaccountpopupviewutils.h"
 #include "traypopupviewtestutils.h"
 
@@ -121,7 +122,8 @@ private Q_SLOTS:
         @autoreleasepool {
             const auto action = [[NCActionRow alloc] initWithTitle:@"Action" action:nil];
             const auto alert = [[NCAlertBoxRow alloc] initWithTitle:@"Alert" action:nil hoverAction:nil];
-            for (NSView *row in @[ action, alert ]) {
+            const auto sync = [[NCSyncProgressRow alloc] initWithAction:nil hoverAction:nil];
+            for (NSView *row in @[ action, alert, sync ]) {
                 [row mouseEntered:ViewTestUtils::mouseEvent(NSEventTypeMouseEntered)];
                 [row mouseUp:ViewTestUtils::mouseEvent(NSEventTypeLeftMouseUp)];
             }
@@ -233,6 +235,65 @@ private Q_SLOTS:
         @autoreleasepool {
             QCOMPARE(stack.arrangedSubviews.count, 0);
             QVERIFY(!trackedSpacer);
+        }
+    }
+
+    void syncProgressRowShowsProgressAndOwnsCallbacks()
+    {
+        NCSyncProgressRow *__attribute__((objc_precise_lifetime)) row = nil;
+        __weak NSObject *capturedObject = nil;
+        __block auto clicks = 0;
+        __block auto hovers = 0;
+        @autoreleasepool {
+            const auto object = [[NSObject alloc] init];
+            capturedObject = object;
+            row = [[NCSyncProgressRow alloc] initWithAction:^{
+                if (object) {
+                    ++clicks;
+                }
+            }
+                hoverAction:^(NSView *) {
+                    if (object) {
+                        ++hovers;
+                    }
+                }];
+        }
+        @autoreleasepool {
+            [row updateWithTitle:@"Uploading 1 file" timeLeft:@"3 minutes left" detail:@"↑ 1 MB of 4 MB" fraction:0.25];
+            QCOMPARE(QString::fromNSString(row.titleText), QStringLiteral("Uploading 1 file"));
+            QCOMPARE(QString::fromNSString(row.timeLeftText), QStringLiteral("3 minutes left"));
+            QCOMPARE(QString::fromNSString(row.detailText), QStringLiteral("↑ 1 MB of 4 MB"));
+            QVERIFY(!row.progressBar.indeterminate);
+            QCOMPARE(row.progressBar.doubleValue, 0.25);
+            QCOMPARE(QString::fromNSString(row.accessibilityLabel), QStringLiteral("Uploading 1 file, 3 minutes left, ↑ 1 MB of 4 MB"));
+            QVERIFY(row.toolTip.length == 0);
+
+            // Unknown progress shows a moving bar, and the empty time left is not read out.
+            [row updateWithTitle:@"Downloading 2 files" timeLeft:@"" detail:@"↓ 0 of 2 files" fraction:-1.0];
+            QVERIFY(row.progressBar.indeterminate);
+            QVERIFY(row.timeLeftText.length == 0);
+            QCOMPARE(QString::fromNSString(row.accessibilityLabel), QStringLiteral("Downloading 2 files, ↓ 0 of 2 files"));
+
+            // A detail line too long for the popup gets a tool tip, which goes away again when it fits.
+            NSString *longDetail = [@"" stringByPaddingToLength:200 withString:@"↑ 86 of 100 files " startingAtIndex:0];
+            [row updateWithTitle:@"Uploading" timeLeft:@"" detail:longDetail fraction:0.5];
+            QVERIFY([row.toolTip isEqualToString:longDetail]);
+            [row updateWithTitle:@"Uploading" timeLeft:@"" detail:@"short" fraction:1.0];
+            QVERIFY(row.toolTip.length == 0);
+            QVERIFY(!row.progressBar.indeterminate);
+
+            [row mouseEntered:ViewTestUtils::mouseEvent(NSEventTypeMouseEntered)];
+            [row mouseUp:ViewTestUtils::mouseEvent(NSEventTypeLeftMouseUp)];
+            QVERIFY([row accessibilityPerformPress]);
+            [row mouseExited:ViewTestUtils::mouseEvent(NSEventTypeMouseExited)];
+            QCOMPARE(clicks, 2);
+            QCOMPARE(hovers, 1);
+        }
+        @autoreleasepool {
+            row = nil;
+        }
+        @autoreleasepool {
+            QVERIFY(!capturedObject);
         }
     }
 };

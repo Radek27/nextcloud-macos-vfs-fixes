@@ -9,6 +9,7 @@
 #import "ncactionrow.h"
 #import "ncalertboxrow.h"
 #import "ncspacerview.h"
+#import "ncsyncprogressrow.h"
 #import "trayaccountpopupimageutils.h"
 #import "trayaccountpopupmetrics.h"
 #import "trayaccountpopupviewutils.h"
@@ -21,6 +22,12 @@
 #include <QCursor>
 #include <QVariantMap>
 
+#ifdef BUILD_FILE_PROVIDER_MODULE
+#include "account.h"
+#include "macOS/fileprovider.h"
+#include "macOS/syncprogressmonitor.h"
+#endif
+
 static_assert(__has_feature(objc_arc), "nctraypopup requires ARC.");
 
 using namespace OCC::Mac::TrayPopupImageUtils;
@@ -32,6 +39,10 @@ using namespace OCC::Mac::TrayPopupViewUtils;
     NCAccountRow *_activeAccountRow;
     id _mouseDownMonitor;
     OCC::TrayActivationPolicy _activationPolicy;
+    //! Account rows and their sync rows by user index, so the sync rows can be updated while the popup is open.
+    NSMutableDictionary<NSNumber *, NCAccountRow *> *_accountRows;
+    NSMutableDictionary<NSNumber *, NCSyncProgressRow *> *_syncRows;
+    QMetaObject::Connection _syncProgressConnection;
 }
 
 - (instancetype)init
@@ -46,6 +57,8 @@ using namespace OCC::Mac::TrayPopupViewUtils;
     // the panel visible so resignKeyWindow can leave that click for Qt to close.
     self.hidesOnDeactivate = NO;
     _stack = configurePopupPanel(self);
+    _accountRows = [NSMutableDictionary dictionary];
+    _syncRows = [NSMutableDictionary dictionary];
     __unsafe_unretained NCTrayPopup *popup = self;
     // Capture visibility before AppKit changes the key window for this press.
     _mouseDownMonitor =
@@ -62,6 +75,7 @@ using namespace OCC::Mac::TrayPopupViewUtils;
 - (void)dealloc
 {
     [NSEvent removeMonitor:_mouseDownMonitor];
+    QObject::disconnect(_syncProgressConnection);
 }
 
 - (BOOL)wasVisibleAtMouseDownForEvent:(NSEvent *)event
@@ -210,6 +224,9 @@ using namespace OCC::Mac::TrayPopupViewUtils;
     [self clearActiveAccountRow];
 
     clearStack(_stack);
+    [_accountRows removeAllObjects];
+    [_syncRows removeAllObjects];
+    [self connectSyncProgress];
 
     OCC::UserModel *model = OCC::UserModel::instance();
     addOwnedArrangedSubview(_stack, [[NCSpacerView alloc] initWithHeight:kTopPadding]);
@@ -220,11 +237,9 @@ using namespace OCC::Mac::TrayPopupViewUtils;
         NSImage *avatar = nsImageFromQImage(model->avatarForRow(i));
         NSImage *syncStatus = nsImageFromQImage(model->syncStatusIconForRow(i));
         const auto accountAlert = model->data(idx, OCC::UserModel::AccountAlertRole).toMap();
-        [_stack addArrangedSubview:[self makeRowForIndex:i
-                                                    name:name
-                                                  server:server
-                                                  avatar:avatar
-                                         syncStatusImage:syncStatus]];
+        NCAccountRow *accountRow = [self makeRowForIndex:i name:name server:server avatar:avatar syncStatusImage:syncStatus];
+        _accountRows[@(i)] = accountRow;
+        [_stack addArrangedSubview:accountRow];
         const auto accountAlertTitle = accountAlert.value(QStringLiteral("title")).toString();
         if (!accountAlertTitle.isEmpty()) {
             addOwnedArrangedSubview(_stack, [[NCAlertBoxRow alloc] initWithTitle:accountAlertTitle.toNSString()
@@ -234,6 +249,7 @@ using namespace OCC::Mac::TrayPopupViewUtils;
                 [self closeAccountActionsPopup];
             }]);
         }
+        [self updateSyncRowForIndex:i];
     }
 
     if (model->rowCount() > 0) {
@@ -295,11 +311,99 @@ using namespace OCC::Mac::TrayPopupViewUtils;
     }]);
     addOwnedArrangedSubview(_stack, [[NCSpacerView alloc] initWithHeight:kActionVerticalPadding]);
 
+    [self fitHeightKeepingTop:NO];
+}
+
+/** @brief Sizes the panel to its rows; while it is shown the top edge stays under the menu bar. */
+- (void)fitHeightKeepingTop:(BOOL)keepTop
+{
     [self.contentView layoutSubtreeIfNeeded];
     NSRect frame = self.frame;
-    frame.size.height = _stack.fittingSize.height;
-    [self setFrame:frame display:NO];
+    const auto height = _stack.fittingSize.height;
+    if (keepTop) {
+        frame.origin.y += frame.size.height - height;
+    }
+    frame.size.height = height;
+    [self setFrame:frame display:keepTop];
     [self invalidateShadow];
+}
+
+/** @brief Follows the File Provider progress so the sync rows stay current while the popup is open. */
+- (void)connectSyncProgress
+{
+#ifdef BUILD_FILE_PROVIDER_MODULE
+    if (_syncProgressConnection || !OCC::Mac::FileProvider::available()) {
+        return;
+    }
+    const auto monitor = OCC::Mac::FileProvider::instance()->syncProgressMonitor();
+    if (!monitor) {
+        return;
+    }
+    __weak NCTrayPopup *weakSelf = self;
+    _syncProgressConnection = QObject::connect(monitor, &OCC::Mac::SyncProgressMonitor::progressChanged, monitor, [weakSelf] {
+        NCTrayPopup *popup = weakSelf;
+        if (popup.visible) {
+            [popup refreshSyncRows];
+        }
+    });
+#endif
+}
+
+/** @brief Updates, adds or removes every account's sync row, then resizes the shown popup if rows came or went. */
+- (void)refreshSyncRows
+{
+    const auto rowsBefore = _stack.arrangedSubviews.count;
+    for (NSNumber *index in _accountRows.allKeys) {
+        [self updateSyncRowForIndex:index.intValue];
+    }
+    if (_stack.arrangedSubviews.count != rowsBefore) {
+        [self fitHeightKeepingTop:YES];
+    }
+}
+
+/**
+ * @brief Shows the account's current transfers in its sync row: adds the row under the account (and its alert) when
+ * something starts, updates it, and removes it when everything is done.
+ */
+- (void)updateSyncRowForIndex:(int)index
+{
+#ifdef BUILD_FILE_PROVIDER_MODULE
+    OCC::Mac::SyncStatusLine line;
+    const auto user = OCC::UserModel::instance()->user(index);
+    if (user && user->account() && _syncProgressConnection) {
+        line = OCC::Mac::FileProvider::instance()->syncProgressMonitor()->statusLine(user->account()->fileProviderDomainIdentifier());
+    }
+
+    NCSyncProgressRow *row = _syncRows[@(index)];
+    if (!line.visible) {
+        if (row) {
+            [_stack removeArrangedSubview:row];
+            [row removeFromSuperview];
+            [_syncRows removeObjectForKey:@(index)];
+        }
+        return;
+    }
+
+    if (!row) {
+        NCAccountRow *accountRow = _accountRows[@(index)];
+        if (!accountRow) {
+            return;
+        }
+        __unsafe_unretained NCTrayPopup *weakSelf = self;
+        row = [[NCSyncProgressRow alloc]
+            initWithAction:^{ [weakSelf openActivitiesForIndex:index]; }
+            hoverAction:^(NSView *) { [weakSelf closeAccountActionsPopup]; }];
+        auto position = [_stack.arrangedSubviews indexOfObject:accountRow] + 1;
+        if (position < _stack.arrangedSubviews.count && [_stack.arrangedSubviews[position] isKindOfClass:NCAlertBoxRow.class]) {
+            ++position;
+        }
+        [_stack insertArrangedSubview:row atIndex:position];
+        _syncRows[@(index)] = row;
+    }
+    [row updateWithTitle:line.title.toNSString() timeLeft:line.timeLeft.toNSString() detail:line.detail.toNSString() fraction:line.fraction];
+#else
+    Q_UNUSED(index)
+#endif
 }
 
 - (void)onAccountRowClicked:(int)index
