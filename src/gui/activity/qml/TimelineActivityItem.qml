@@ -108,6 +108,7 @@ Column {
         fileMenu.hasServerLink = info.hasLink
         fileMenu.isDeleted = info.isDeleted
         fileMenu.downloadState = info.downloadState
+        fileMenu.openWithApps = info.hasLocalFile ? root.activityModel.openWithApps(activityIndex, objectIndex) : []
         fileMenu.row = row
         // Right-align with the "more" button so the menu stays inside the window
         const menuX = anchor === row.moreButton ? anchor.width - fileMenu.width : x
@@ -153,11 +154,15 @@ Column {
                 root.activityModel.loadOlderActivities()
             } else if (root.isExpandable) {
                 root.sortedModel.toggleGroup(model.groupKey)
-            } else if (root.isSingleFile) {
+            } else if (!root.isSingleFile) {
+                root.defaultActionRequested(model.activityIndex)
+            }
+            // A file opens on double-click, like in Finder
+        }
+        onDoubleClicked: {
+            if (root.isSingleFile && root.activityModel) {
                 // Opens only files that are on this computer
                 root.activityModel.openActivityFile(model.activityIndex, -1)
-            } else {
-                root.defaultActionRequested(model.activityIndex)
             }
         }
 
@@ -239,7 +244,8 @@ Column {
             showMoreButton: true
             menuOpen: fileMenu.visible && fileMenu.row === childRow
 
-            onClicked: root.activityModel.openActivityFile(modelData.activityIndex, modelData.objectIndex)
+            // A file opens on double-click, like in Finder
+            onDoubleClicked: root.activityModel.openActivityFile(modelData.activityIndex, modelData.objectIndex)
             onMenuRequested: (anchor, x, y) => root.openFileMenu(anchor, x, y, modelData.activityIndex, modelData.objectIndex, childRow)
         }
     }

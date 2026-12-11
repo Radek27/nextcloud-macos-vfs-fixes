@@ -213,9 +213,11 @@ ColumnLayout {
             showMoreButton: true
             menuOpen: fileMenu.visible && fileMenu.row === index
 
-            onClicked: root.downloadedModel.openFile(index)
+            // Opens on double-click, like in Finder
+            onDoubleClicked: root.downloadedModel.openFile(index)
             onMenuRequested: (anchor, x, y) => {
                 fileMenu.row = index
+                fileMenu.openWithApps = root.downloadedModel.openWithApps(index)
                 // Right-align with the "more" button so the menu stays inside the window
                 fileMenu.popup(anchor, anchor === fileRow.moreButton ? anchor.width - fileMenu.width : x, y)
             }

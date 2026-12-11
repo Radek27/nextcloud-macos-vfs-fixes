@@ -29,6 +29,7 @@ ListModel {
 
     property int refreshCount: 0
     property var openedRows: []
+    property var openedWith: []
     property var shownRows: []
     property var removedRows: []
 
@@ -50,6 +51,17 @@ ListModel {
     function openFile(row)
     {
         openedRows = openedRows.concat([row]);
+    }
+
+    function openWithApps(row)
+    {
+        return [{ name: "TextEdit", path: "/Applications/TextEdit.app", isDefault: true },
+                { name: "Other", path: "/Applications/Other.app", isDefault: false }];
+    }
+
+    function openFileWith(row, appPath)
+    {
+        openedWith = openedWith.concat([[row, appPath]]);
     }
 
     function showInFinder(row)

@@ -147,6 +147,10 @@ public:
     // Per-row actions for the activity window. activityIndex is the row in this model; objectIndex picks one
     // file of an activity that covers several files (see ObjectsRole), -1 means the activity itself.
     Q_INVOKABLE void openActivityFile(int activityIndex, int objectIndex = -1);
+    /// Apps that can open the local file, for the "Open With" menu; empty when the file is not on this computer
+    Q_INVOKABLE QVariantList openWithApps(int activityIndex, int objectIndex = -1) const;
+    /// Opens the local file with the app at appPath; with an empty appPath the user chooses the app
+    Q_INVOKABLE void openActivityFileWith(int activityIndex, int objectIndex, const QString &appPath);
     Q_INVOKABLE void showActivityInFileManager(int activityIndex, int objectIndex = -1);
     Q_INVOKABLE void shareActivityFile(int activityIndex, int objectIndex = -1);
     Q_INVOKABLE void copyActivityLink(int activityIndex, int objectIndex = -1);
