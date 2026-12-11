@@ -13,6 +13,9 @@ The fixes are on branch [`vfs-fixes-35.0`](https://github.com/Radek27/nextcloud-
 on top of the official `stable-35.0` branch (35.0.5 plus a few later upstream commits).
 To build it yourself, see [HOW-TO-BUILD.md](HOW-TO-BUILD.md).
 
+**Not released yet** (on the branch since v35.0.5-vfs.3): fixes 12–16, the new Activities window,
+sync progress in the menu bar, and pause/resume.
+
 ---
 
 ## 1. Files from the server show up in Finder very late (minutes, hours, sometimes days)
@@ -267,6 +270,85 @@ Commits: `copy items on the server from the Finder context menu`,
 `refresh cached items when their menu flags change without a version change` — the last one makes
 macOS pick up new menu entries for files it already knows. **After updating, relaunch Finder** once
 (Option + right-click the Finder icon in the Dock → Relaunch) or the entries may not show up.
+
+## 12. A big upload fails for good after the connection drops
+
+**What you see:** a large file (hundreds of MB or more) that was uploading when Wi-Fi dropped or the
+cable was pulled never finishes. It keeps the "cloud with !" icon and is not tried again.
+
+**Why:** the server keeps the cut-off piece ("chunk") of the upload open for about a minute and then
+deletes it, even a good copy that was uploaded again in the meantime. The last step then failed with
+"Chunks on server do not sum up", and the app treated that as a permanent error.
+
+**Fix (commits):** `re-upload chunks lost on the server when resuming`, `restart chunked upload in a
+fresh folder after a lost connection`, `resume a chunked upload safely after a lost connection` — the
+cut-off piece is uploaded last, after the server's cleanup; if pieces are still missing, the app
+checks which ones and uploads only those again. Checked live: 1 GB upload, cable pulled, finished
+without starting over.
+
+## 13. Excel (or another app) can't save: "sharing violation" or the file is locked by yourself
+
+**What you see:** while a document is open, saving fails, or Excel reports a sharing violation, and
+the file becomes read-only — locked by your own app. More likely in folders with accents in the name
+(e.g. "Nákup").
+
+**Why:** the lock the app takes on the server was sent back in a form the server did not recognise
+for such folder names, and reading the folder during a save could forget the lock. Saves refused
+with "423 Locked" were then retried only after macOS's own wait, which can be over an hour.
+
+**Fix (commits):** `percent-encode the path in the lock-token If header`, `keep the lock token when a
+folder is read during an upload`, `retry uploads refused with 423 once the lock is released`.
+
+## 14. No way to see who locked a file
+
+**Fix (commit):** `Locked badge in Finder and clearer unlock results` — files someone else has locked
+get a "Locked" badge in Finder. Unlocking says whether it worked, whether the file was already
+unlocked, or who holds the lock, in which app, and until when, with "Open in Browser".
+
+## 15. The tray says "Syncing" or "A problem was encountered" when the server can't be reached
+
+**What you see:** with a VPN or a bad network, the tray kept saying "Syncing" while nothing worked,
+or showed a yellow "A problem was encountered." that never went away.
+
+**Fix (commits):** `show offline when the extension cannot reach the server` — the tray shows
+Offline with "Cannot reach the server". `recover when the extension stops responding or its domain
+disappears` — a stuck Files-on-demand part gets a notification with a Restart button, and a
+Nextcloud location that disappeared from Finder is added back by itself. (The Restart path was not
+tested against a really stuck extension.)
+
+## 16. "Some files couldn't be synced!" but the list is empty
+
+**Fix (commit):** `list items that failed to sync in the activity view` — each file that failed is
+listed with the reason and its folder, until it syncs.
+
+## New: a redesigned Activities window
+
+Commits: `timeline activity window`, `"On this Mac" list of downloaded files in the Activities
+window`, `live File Provider progress in the Activities status bar`, `per-file progress in the
+Activities window`, `open files on double-click and add an "Open With" menu`.
+
+- Activities sorted into Today, Yesterday, Last 7 days …, with similar changes folded into "N files",
+  search, filters and a menu per file (open, Open With, show in Finder, share, copy link, versions,
+  download / remove download).
+- Files open on double-click, as in Finder; a single click only selects.
+- **On this Mac:** every downloaded file with its size, biggest first, so you can see what takes up
+  space and remove downloads (the files stay on the server).
+- **Syncing now:** each file being uploaded or downloaded with its own progress, plus the overall
+  progress, time left and a "N failed" link at the bottom.
+
+## New: sync progress in the menu bar
+
+Commits: `sync progress row in the macOS menu-bar popup`, `Finishing, failed count and syncing icon
+for the macOS sync row`, `leave translations/ alone; singular and plural sync row titles`.
+
+While files transfer, the menu-bar popup shows a row per account: "Uploading 2 files", time left, a
+progress bar and speed, then waiting and failed counts. The menu-bar icon shows syncing.
+
+## New: pause and resume
+
+Commit: `pause and resume sync per account`. Pause in the account menu stops all uploads and
+downloads of that account, also after a restart, until you press Resume. An interrupted big upload
+continues where it stopped.
 
 ---
 
