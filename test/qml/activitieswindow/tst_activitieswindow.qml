@@ -69,6 +69,13 @@ Item {
         id: fakeFileProviderUser
 
         readonly property bool hasFileProvider: true
+        property bool fileProviderSyncPaused: false
+        property var pauseRequests: []
+
+        function setFileProviderSyncPaused(paused)
+        {
+            pauseRequests = pauseRequests.concat([paused]);
+        }
     }
 
     Component {
@@ -291,6 +298,21 @@ Item {
 
             fakeFileTransfers.clear();
             tryCompare(syncingNow, "visible", false);
+        }
+
+        function test_resumeButtonWhilePaused()
+        {
+            const window = createShownWindow(fileProviderWindowComponent);
+            const resume = findChild(window, "resumeSyncButton");
+            verify(resume);
+            compare(resume.visible, false);
+
+            fakeFileProviderUser.fileProviderSyncPaused = true;
+            tryVerify(() => resume.visible && resume.width > 0);
+            fakeFileProviderUser.pauseRequests = [];
+            mouseClick(resume);
+            compare(fakeFileProviderUser.pauseRequests, [false]);
+            fakeFileProviderUser.fileProviderSyncPaused = false;
         }
 
         function test_chipHiddenWithoutFileProvider()

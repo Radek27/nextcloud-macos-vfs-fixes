@@ -45,6 +45,8 @@ final class TransferReporter: @unchecked Sendable {
     private var entries = [UUID: Entry]()
     private var order = [UUID]()
     private var observations = [UUID: NSKeyValueObservation]()
+    private var progresses = [UUID: Progress]()
+    private var cancelledTokens = Set<UUID>()
     private var sendScheduled = false
     private var lastSentAt: DispatchTime?
     private var lastSentJson: String?
@@ -77,6 +79,7 @@ final class TransferReporter: @unchecked Sendable {
         lock.lock()
         entries[token] = entry
         order.append(token)
+        progresses[token] = progress
         lock.unlock()
 
         let observation = progress.observe(\.completedUnitCount) { [weak self] progress, _ in
@@ -97,13 +100,16 @@ final class TransferReporter: @unchecked Sendable {
     }
 
     ///
-    /// Stop listing a transfer, whether it succeeded or failed.
+    /// Stop listing a transfer, whether it succeeded or failed. Returns `true` when ``cancelAll()`` cancelled it.
     ///
-    func end(_ token: UUID) {
+    @discardableResult
+    func end(_ token: UUID) -> Bool {
         lock.lock()
         let removed = entries.removeValue(forKey: token) != nil
         order.removeAll { $0 == token }
         let observation = observations.removeValue(forKey: token)
+        progresses.removeValue(forKey: token)
+        let wasCancelled = cancelledTokens.remove(token) != nil
         lock.unlock()
 
         observation?.invalidate()
@@ -111,6 +117,26 @@ final class TransferReporter: @unchecked Sendable {
         if removed {
             changed()
         }
+
+        return wasCancelled
+    }
+
+    ///
+    /// Cancel every running transfer, as when the user pauses synchronization. Returns how many were cancelled.
+    ///
+    @discardableResult
+    func cancelAll() -> Int {
+        lock.lock()
+        let toCancel = order.compactMap { token in progresses[token] }
+        cancelledTokens.formUnion(order)
+        lock.unlock()
+
+        // Outside the lock: the cancellation handlers can call back into this reporter.
+        for progress in toCancel {
+            progress.cancel()
+        }
+
+        return toCancel.count
     }
 
     ///

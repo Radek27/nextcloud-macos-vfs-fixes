@@ -66,6 +66,7 @@ class User : public QObject
     Q_PROPERTY(bool hasLocalFolder READ hasLocalFolder NOTIFY hasLocalFolderChanged)
 #ifdef BUILD_FILE_PROVIDER_MODULE
     Q_PROPERTY(bool hasFileProvider READ hasFileProvider NOTIFY accountStateChanged)
+    Q_PROPERTY(bool fileProviderSyncPaused READ isFileProviderSyncPaused NOTIFY syncStatusChanged)
 #endif
     Q_PROPERTY(QString avatar READ avatarUrl NOTIFY avatarChanged)
     Q_PROPERTY(QVariantList recentActivities READ recentActivities NOTIFY recentActivitiesChanged)
@@ -104,6 +105,10 @@ public:
     [[nodiscard]] bool hasLocalFolder() const;
 #ifdef BUILD_FILE_PROVIDER_MODULE
     [[nodiscard]] bool hasFileProvider() const;
+    /// The user paused synchronization of this File Provider account (the extension reports SYNC_PAUSED).
+    [[nodiscard]] bool isFileProviderSyncPaused() const;
+    /// Pause or resume synchronization of this File Provider account.
+    Q_INVOKABLE void setFileProviderSyncPaused(bool paused);
 #endif
     [[nodiscard]] QVariantList recentActivities() const;
     [[nodiscard]] QVariantList trayNotifications() const;
@@ -345,6 +350,8 @@ public:
         AssistantEnabledRole,
         TrayNotificationsRole,
         AccountAlertRole,
+        HasFileProviderRole,
+        FileProviderSyncPausedRole,
     };
 
 Q_SIGNALS:
@@ -367,6 +374,8 @@ public Q_SLOTS:
     void login(const int id);
     void logout(const int id);
     void removeAccount(const int id);
+    //! Pause or resume synchronization of a File Provider account.
+    void setFileProviderSyncPaused(const int id, bool paused);
 
 protected:
     [[nodiscard]] QHash<int, QByteArray> roleNames() const override;

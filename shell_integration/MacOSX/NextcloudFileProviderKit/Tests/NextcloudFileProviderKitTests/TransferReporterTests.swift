@@ -158,6 +158,29 @@ struct TransferReporterTests {
         #expect(reporter.snapshot() == "[]")
     }
 
+    @Test("cancelAll cancels every running transfer and end reports it")
+    func cancelAll() {
+        let (reporter, _) = makeReporter()
+        let upload = Progress(totalUnitCount: 10)
+        let download = Progress(totalUnitCount: 10)
+        let uploadToken = reporter.begin(identifier: NSFileProviderItemIdentifier("u"), relativePath: "u", fileName: "u", direction: .upload, expectedBytes: 10, progress: upload)
+        let downloadToken = reporter.begin(identifier: NSFileProviderItemIdentifier("d"), relativePath: "d", fileName: "d", direction: .download, expectedBytes: 10, progress: download)
+
+        #expect(reporter.cancelAll() == 2)
+        #expect(upload.isCancelled)
+        #expect(download.isCancelled)
+        #expect(reporter.end(uploadToken))
+        #expect(reporter.end(downloadToken))
+        #expect(reporter.cancelAll() == 0)
+    }
+
+    @Test("A transfer that ends on its own was not cancelled")
+    func endWithoutCancel() {
+        let (reporter, _) = makeReporter()
+        let token = reporter.begin(identifier: NSFileProviderItemIdentifier("item"), relativePath: "a", fileName: "a", direction: .download, expectedBytes: 1, progress: Progress())
+        #expect(!reporter.end(token))
+    }
+
     @Test("The list is capped")
     func capped() {
         let (reporter, _) = makeReporter()

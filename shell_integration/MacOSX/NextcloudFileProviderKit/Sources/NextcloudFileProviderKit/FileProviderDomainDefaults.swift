@@ -23,6 +23,7 @@ public struct FileProviderDomainDefaults {
         case lastSeenExtensionVersion
         case debugLoggingEnabled
         case blockSync
+        case syncPaused
     }
 
     ///
@@ -213,6 +214,28 @@ public struct FileProviderDomainDefaults {
             } else {
                 logger.debug("Removing key \"debugLoggingEnabled\" (process-global) because the new value is nil.")
                 UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+    }
+
+    ///
+    /// Whether the user paused synchronization of this domain in the app.
+    ///
+    /// Unlike ``blockSync`` this is stored per domain, in the domain's settings, and set by the app over XPC. While it is `true` the extension behaves as
+    /// with ``blockSync``. It is kept here so a pause survives a restart of the extension or the app. Absent means not paused.
+    ///
+    public var syncPaused: Bool {
+        get {
+            internalConfig[ConfigKey.syncPaused.rawValue] as? Bool ?? false
+        }
+
+        set {
+            logger.info(newValue ? "Synchronization paused by the user." : "Synchronization resumed by the user.", [.domain: identifier.rawValue])
+
+            if newValue {
+                internalConfig[ConfigKey.syncPaused.rawValue] = true
+            } else {
+                internalConfig.removeValue(forKey: ConfigKey.syncPaused.rawValue)
             }
         }
     }

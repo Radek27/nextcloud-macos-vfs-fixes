@@ -35,6 +35,8 @@ public:
 
     [[nodiscard]] bool fileProviderDomainReachable(const QString &fileProviderDomainIdentifier);
     [[nodiscard]] bool processFileIdsChanged(const QString &fileProviderDomainIdentifier, const QList<qint64> &fileIds) const;
+    //! Pause or resume synchronization of a domain; the extension answers with a SYNC_PAUSED or normal sync status report.
+    void setSyncPaused(const QString &fileProviderDomainIdentifier, bool paused) const;
 
 public Q_SLOTS:
     void connectToFileProviderDomains();
