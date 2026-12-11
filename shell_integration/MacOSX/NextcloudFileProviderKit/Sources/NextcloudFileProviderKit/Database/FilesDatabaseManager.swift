@@ -371,7 +371,16 @@ public final class FilesDatabaseManager: Sendable {
         var inheritedKeepDownloadedByServerUrl: [String: Bool] = [:]
 
         for var updatedMetadata in updatedMetadatas {
-            if let existingMetadata = existingByOcId[updatedMetadata.ocId] {
+            // `existingMetadatas` holds only uploaded rows, but an upload in progress marks its row as not uploaded.
+            // Treating that item as new would overwrite its row with the server payload and drop local-only state
+            // such as `lockToken`, which made our own lock block the document ("Locked", read-only). Look the row up
+            // by ocId instead, so it is updated, or skipped while in transit.
+            // Only a row at the same location: an item that moved on the server is still handled as new here.
+            let existingRow = existingByOcId[updatedMetadata.ocId] ?? ncDatabase()
+                .object(ofType: RealmItemMetadata.self, forPrimaryKey: updatedMetadata.ocId)
+                .flatMap { !$0.deleted && $0.hasSameLocation(as: updatedMetadata) ? $0 : nil }
+
+            if let existingMetadata = existingRow {
                 if updatedMetadata.etag == existingMetadata.etag {
                     updatedMetadata.fileProviderContentVersion = existingMetadata.fileProviderContentVersion
                 }
@@ -460,7 +469,10 @@ public final class FilesDatabaseManager: Sendable {
             var updatedChildMetadatas = updatedMetadatas
 
             let readTargetMetadata: SendableItemMetadata? = if let targetMetadata = updatedMetadatas.first {
-                if targetMetadata.directory {
+                // A read of a single file returns only that file. It is not a child of `serverUrl`, so handle it as
+                // the read target only: as a child it was taken for a new item and recreated from the server
+                // payload, which dropped local-only state such as `lockToken`.
+                if targetMetadata.directory || targetMetadata.remotePath() == cleanServerUrl {
                     updatedChildMetadatas.removeFirst()
                 } else {
                     targetMetadata
@@ -525,6 +537,8 @@ public final class FilesDatabaseManager: Sendable {
                             readTargetMetadata.downloaded = existing.downloaded
                         }
                         readTargetMetadata.keepDownloaded = existing.keepDownloaded
+                        // Local-only like in `processItemMetadatasToUpdate`: keep our lock token unless the item moved.
+                        readTargetMetadata.lockToken = readTargetMetadata.hasSameLocation(as: existing) ? existing.lockToken : nil
                         metadatasToUpdate.insert(readTargetMetadata, at: 0)
                     }
                 } else {
