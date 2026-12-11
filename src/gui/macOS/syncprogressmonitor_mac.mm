@@ -116,6 +116,7 @@ public:
     QSet<QString> domainsBeingSetUp;
     QHash<QString, int> failedItems;
     QHash<QString, DownloadedSize> downloadedSizes;
+    QHash<QString, QList<SyncFileTransfer>> fileTransfers;
 };
 
 SyncProgressMonitor::SyncProgressMonitor(QObject *parent)
@@ -150,6 +151,7 @@ void SyncProgressMonitor::start()
                 [this](const QString &domainIdentifier, const QVariantList &, const int totalCount) {
                     setFailedItems(domainIdentifier, totalCount);
                 });
+        connect(service, &FileProviderService::transfersChanged, this, &SyncProgressMonitor::setFileTransfers);
     }
     updateWatchedDomains();
     _domainsTimer.start();
@@ -162,6 +164,32 @@ void SyncProgressMonitor::setFailedItems(const QString &domainIdentifier, const 
     }
     _impl->failedItems.insert(domainIdentifier, count);
     Q_EMIT lineChanged(domainIdentifier);
+}
+
+void SyncProgressMonitor::setFileTransfers(const QString &domainIdentifier, const QString &transfersJson)
+{
+    const auto transfers = SyncFileTransfer::listFromJson(transfersJson.toUtf8());
+    if (!transfers) {
+        qCWarning(lcMacSyncProgress) << "Could not parse the transfers reported for domain" << domainIdentifier;
+        return;
+    }
+    if (_impl->fileTransfers.value(domainIdentifier) == *transfers) {
+        return;
+    }
+    qCDebug(lcMacSyncProgress) << "Extension of domain" << domainIdentifier << "transfers" << transfers->size() << "files";
+    if (transfers->isEmpty()) {
+        _impl->fileTransfers.remove(domainIdentifier);
+    } else {
+        _impl->fileTransfers.insert(domainIdentifier, *transfers);
+    }
+    Q_EMIT fileTransfersChanged(domainIdentifier);
+    // The waiting count in the status line counts the moving files.
+    Q_EMIT lineChanged(domainIdentifier);
+}
+
+QList<SyncFileTransfer> SyncProgressMonitor::fileTransfers(const QString &domainIdentifier) const
+{
+    return _impl->fileTransfers.value(domainIdentifier);
 }
 
 void SyncProgressMonitor::afterReading(const QString &domainIdentifier)
@@ -230,7 +258,10 @@ SyncStatusLine SyncProgressMonitor::statusLine(const QString &domainIdentifier) 
         return {};
     }
     const auto now = SyncSpeedEstimator::Clock::now();
-    const SyncStatusLine::AccountInfo account{_impl->failedItems.value(domainIdentifier), _impl->downloadedSizes.value(domainIdentifier).bytes};
+    SyncStatusLine::AccountInfo account{_impl->failedItems.value(domainIdentifier), _impl->downloadedSizes.value(domainIdentifier).bytes};
+    if (const auto moving = _impl->fileTransfers.value(domainIdentifier).size(); moving > 0) {
+        account.filesMoving = moving;
+    }
     return SyncStatusLine::fromTransfers(domain->upload.transfer(now), domain->download.transfer(now), account);
 }
 
@@ -260,6 +291,9 @@ void SyncProgressMonitor::updateWatchedDomains()
         it = _impl->domains.erase(it);
         if (wasTransferring) {
             Q_EMIT transferringChanged(removedDomain, false);
+        }
+        if (_impl->fileTransfers.remove(removedDomain) > 0) {
+            Q_EMIT fileTransfersChanged(removedDomain);
         }
         Q_EMIT lineChanged(removedDomain);
     }

@@ -354,6 +354,13 @@ WizardStyledWindow {
             color: Style.wizardRowBorder
         }
 
+        SyncingNowList {
+            objectName: "syncingNow"
+            Layout.fillWidth: true
+            transfersModel: root.syncStatusModel ? root.syncStatusModel.fileTransfers : null
+            accentColor: root.account ? root.account.accentColor : Style.accentColor
+        }
+
         SyncStatus {
             id: syncStatus
 

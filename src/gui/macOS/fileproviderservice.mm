@@ -358,6 +358,16 @@ Q_LOGGING_CATEGORY(lcMacFileProviderService, "nextcloud.gui.macfileproviderservi
                               Q_ARG(int, static_cast<int>(totalCount)));
 }
 
+- (void)reportTransfers:(NSString *)transfersJson forDomainIdentifier:(NSString *)domainIdentifier
+{
+    // Sent up to twice per second while files move, so parsing is left to the listener on the main thread.
+    QMetaObject::invokeMethod(_service,
+                              "transfersChanged",
+                              Qt::QueuedConnection,
+                              Q_ARG(QString, QString::fromNSString(domainIdentifier)),
+                              Q_ARG(QString, QString::fromNSString(transfersJson)));
+}
+
 @end
 
 namespace OCC {

@@ -451,6 +451,23 @@ private Q_SLOTS:
         QCOMPARE(line.failed, u"2 failed"_s);
     }
 
+    void testStatusLineWaitingCountsFilesTheExtensionMoves()
+    {
+        auto uploading = upload(0, 10);
+        uploading.completedFiles = 0;
+        uploading.totalFiles = 10;
+        const auto allMoving = SyncStatusLine::fromTransfers({uploading, std::nullopt}, {}, {.filesMoving = 10});
+        // All ten are listed by the extension, so none is waiting.
+        QVERIFY(allMoving.summary.isEmpty());
+
+        const auto someMoving = SyncStatusLine::fromTransfers({uploading, std::nullopt}, {}, {.filesMoving = 3});
+        QCOMPARE(someMoving.summary, u"7 waiting"_s);
+
+        // Without the extension's list one file is taken as moving.
+        const auto estimated = SyncStatusLine::fromTransfers({uploading, std::nullopt}, {}, {});
+        QCOMPARE(estimated.summary, u"9 waiting"_s);
+    }
+
     void testStatusLineSummaryEmptyWhenNothingKnown()
     {
         const auto line = SyncStatusLine::fromTransfers({upload(10, 40), std::nullopt}, {download(1, 1, 1, 1), std::nullopt});

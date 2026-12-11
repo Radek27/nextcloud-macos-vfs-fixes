@@ -48,6 +48,12 @@ Item {
         property string transferTimeLeft: ""
         property string transferSummary: ""
         property string transferFailed: ""
+        property var fileTransfers: fakeFileTransfers
+    }
+
+    // Stands in for SyncFileTransfersModel (roles fileName, folder, upload, fraction, detail)
+    ListModel {
+        id: fakeFileTransfers
     }
 
     Component {
@@ -261,6 +267,30 @@ Item {
             compare(findChild(window, "activityList").sortedModel.categoryFilter, "issues");
             fakeSyncStatusModel.transferActive = false;
             fakeSyncStatusModel.transferFailed = "";
+        }
+
+        function test_syncingNowListsEachFile()
+        {
+            const window = createShownWindow(fileProviderWindowComponent);
+            const syncingNow = findChild(window, "syncingNow");
+            verify(syncingNow);
+            compare(syncingNow.visible, false);
+
+            fakeFileTransfers.append({fileName: "a.bin", folder: "Documents/Big", upload: true, fraction: 0.34, detail: "34 MB of 100 MB"});
+            fakeFileTransfers.append({fileName: "b.bin", folder: "", upload: false, fraction: -1, detail: "2 MB"});
+            tryCompare(syncingNow, "visible", true);
+            const list = findChild(window, "syncingNowList");
+            tryCompare(list, "count", 2);
+            tryVerify(() => list.height > 0);
+
+            const first = list.itemAtIndex(0);
+            verify(first);
+            compare(findChild(first, "syncingNowFileName").text, "a.bin  —  Documents/Big");
+            compare(findChild(first, "syncingNowDetail").text, "34 MB of 100 MB");
+            compare(findChild(list.itemAtIndex(1), "syncingNowFileName").text, "b.bin");
+
+            fakeFileTransfers.clear();
+            tryCompare(syncingNow, "visible", false);
         }
 
         function test_chipHiddenWithoutFileProvider()

@@ -188,6 +188,16 @@ Q_SIGNALS:
      */
     void itemSyncErrorsChanged(const QString &domainIdentifier, const QVariantList &errors, int totalCount);
 
+    /**
+     * @brief Emitted when a file provider extension reports the files it is uploading or downloading right now.
+     *
+     * The list is complete: consumers replace what they show for the domain with it. An empty list means nothing is moving.
+     *
+     * @param domainIdentifier The file provider domain identifier for the affected account.
+     * @param transfersJson The extension's JSON array, see SyncFileTransfer::listFromJson().
+     */
+    void transfersChanged(const QString &domainIdentifier, const QString &transfersJson);
+
 private:
     class MacImplementation;
     std::unique_ptr<MacImplementation> d;

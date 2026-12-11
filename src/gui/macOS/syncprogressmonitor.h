@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "activity/syncfiletransfer.h"
 #include "syncprogresssnapshot.h"
 #include "syncstatusline.h"
 
@@ -42,16 +43,21 @@ public:
     [[nodiscard]] bool isTransferring(const QString &domainIdentifier) const;
     /// Measures the size of the downloaded files of @p domainIdentifier again, unless that was done a short while ago.
     void refreshDownloadedSize(const QString &domainIdentifier);
+    /// The files the extension of @p domainIdentifier reports as uploading or downloading right now, oldest first.
+    [[nodiscard]] QList<SyncFileTransfer> fileTransfers(const QString &domainIdentifier) const;
 
 Q_SIGNALS:
     /// statusLine() of @p domainIdentifier may have changed.
     void lineChanged(const QString &domainIdentifier);
     /// The domain started or stopped transferring (isTransferring()).
     void transferringChanged(const QString &domainIdentifier, bool transferring);
+    /// fileTransfers() of @p domainIdentifier changed.
+    void fileTransfersChanged(const QString &domainIdentifier);
 
 private:
     void updateWatchedDomains();
     void setFailedItems(const QString &domainIdentifier, int count);
+    void setFileTransfers(const QString &domainIdentifier, const QString &transfersJson);
     /// After a new reading of @p domainIdentifier: tells the listeners.
     void afterReading(const QString &domainIdentifier);
 
