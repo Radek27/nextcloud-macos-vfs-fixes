@@ -124,15 +124,32 @@ SyncStatusLine SyncStatusLine::fromTransfers(const Transfer &upload, const Trans
     }
 
     const auto fileCount = static_cast<int>(std::min<qint64>(remainingFiles, std::numeric_limits<int>::max()));
+    // Separate strings for one file: the English text then needs no plural forms in translations/ (not edited here).
+    const auto oneFile = fileCount == 1;
     if (active.size() > 1) {
-        //: Title of the sync row in the menu-bar popup while files go both up and down. %n = files not done yet.
-        line.title = tr("Syncing %n file(s)", nullptr, fileCount);
+        if (oneFile) {
+            //: Title of the sync row in the menu-bar popup while files go both up and down, with one file left.
+            line.title = tr("Syncing 1 file");
+        } else {
+            //: Title of the sync row in the menu-bar popup while files go both up and down. %1 = files not done yet (not 1).
+            line.title = tr("Syncing %1 files").arg(fileCount);
+        }
     } else if (active.constFirst()->snapshot.kind == Kind::Uploading) {
-        //: Title of the sync row in the menu-bar popup. %n = files still to upload.
-        line.title = tr("Uploading %n file(s)", nullptr, fileCount);
+        if (oneFile) {
+            //: Title of the sync row in the menu-bar popup with one file left to upload.
+            line.title = tr("Uploading 1 file");
+        } else {
+            //: Title of the sync row in the menu-bar popup. %1 = files still to upload (not 1).
+            line.title = tr("Uploading %1 files").arg(fileCount);
+        }
     } else {
-        //: Title of the sync row in the menu-bar popup. %n = files still to download.
-        line.title = tr("Downloading %n file(s)", nullptr, fileCount);
+        if (oneFile) {
+            //: Title of the sync row in the menu-bar popup with one file left to download.
+            line.title = tr("Downloading 1 file");
+        } else {
+            //: Title of the sync row in the menu-bar popup. %1 = files still to download (not 1).
+            line.title = tr("Downloading %1 files").arg(fileCount);
+        }
     }
 
     if (finishing && !longestSecondsLeft) {
