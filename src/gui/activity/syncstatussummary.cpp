@@ -16,6 +16,7 @@
 #include "gui/macOS/fileprovider.h"
 #include "gui/macOS/fileproviderservice.h"
 #include "gui/macOS/fileprovidersettingscontroller.h"
+#include "gui/macOS/syncprogressmonitor.h"
 #endif
 
 #include <theme.h>
@@ -100,6 +101,10 @@ SyncStatusSummary::SyncStatusSummary(QObject *parent)
     connect(folderMan, &FolderMan::folderSyncStateChange, this, &SyncStatusSummary::onFolderSyncStateChanged);
 #ifdef BUILD_FILE_PROVIDER_MODULE
     connect(Mac::FileProvider::instance()->service(), &Mac::FileProviderService::syncStateChanged, this, &SyncStatusSummary::onFileProviderDomainSyncStateChanged);
+    if (const auto monitor = Mac::FileProvider::instance()->syncProgressMonitor()) {
+        // Every reading, and once a second while something moves.
+        connect(monitor, &Mac::SyncProgressMonitor::lineChanged, this, &SyncStatusSummary::onFileProviderTransferChanged);
+    }
 #endif
 }
 
@@ -130,7 +135,11 @@ void SyncStatusSummary::loadForAccount(const AccountStatePtr &accountState)
     setAccountState(accountState);
     clearFolderErrors();
     connectToFoldersProgress(FolderMan::instance()->map());
+    setTransfer({});
     initSyncState();
+#ifdef BUILD_FILE_PROVIDER_MODULE
+    onFileProviderTransferChanged(accountState->account()->fileProviderDomainIdentifier());
+#endif
 }
 
 double SyncStatusSummary::syncProgress() const
@@ -236,6 +245,12 @@ void SyncStatusSummary::setSyncState(const SyncResult::Status state)
         setSyncStatusString(tr("Offline"));
         setSyncStatusDetailString("");
         setSyncIcon(Theme::instance()->offline());
+        return;
+    }
+
+    // The extension reports its state now and then; while files move, what moves is more useful.
+    if (_transfer.active) {
+        showTransfer();
         return;
     }
 
@@ -355,6 +370,73 @@ void SyncStatusSummary::onFileProviderDomainSyncStateChanged(const AccountPtr &a
     setSyncState(state);
 }
 #endif
+
+#ifdef BUILD_FILE_PROVIDER_MODULE
+void SyncStatusSummary::onFileProviderTransferChanged(const QString &domainIdentifier)
+{
+    if (!_accountState || domainIdentifier.isEmpty() || domainIdentifier != _accountState->account()->fileProviderDomainIdentifier()) {
+        return;
+    }
+    const auto monitor = Mac::FileProvider::instance()->syncProgressMonitor();
+    if (!monitor) {
+        return;
+    }
+    const auto line = monitor->statusLine(domainIdentifier);
+    if (line.visible) {
+        // Measured at most once a minute; the summary shows it once it is known.
+        monitor->refreshDownloadedSize(domainIdentifier);
+    }
+    setTransfer({line.visible, line.title, line.timeLeft, line.detail, line.summary, line.failed, line.fraction});
+}
+#endif
+
+bool SyncStatusSummary::transferActive() const
+{
+    return _transfer.active;
+}
+
+QString SyncStatusSummary::transferTimeLeft() const
+{
+    return _transfer.timeLeft;
+}
+
+QString SyncStatusSummary::transferSummary() const
+{
+    return _transfer.summary;
+}
+
+QString SyncStatusSummary::transferFailed() const
+{
+    return _transfer.failed;
+}
+
+void SyncStatusSummary::setTransfer(const Transfer &transfer)
+{
+    const auto wasActive = _transfer.active;
+    if (!transfer.active) {
+        if (!wasActive) {
+            return;
+        }
+        _transfer = {};
+        Q_EMIT transferChanged();
+        // Back to what the sync state says.
+        initSyncState();
+        return;
+    }
+
+    _transfer = transfer;
+    Q_EMIT transferChanged();
+    showTransfer();
+}
+
+void SyncStatusSummary::showTransfer()
+{
+    setSyncing(true);
+    setSyncStatusString(_transfer.title);
+    setSyncStatusDetailString(_transfer.detail);
+    setSyncProgress(_transfer.fraction < 0 ? 0.0 : _transfer.fraction);
+    setSyncIcon(Theme::instance()->sync());
+}
 
 constexpr double calculateOverallPercent(
     qint64 totalFileCount, qint64 completedFile, qint64 totalSize, qint64 completedSize)

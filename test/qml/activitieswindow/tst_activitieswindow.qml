@@ -44,6 +44,10 @@ Item {
         readonly property int totalFiles: 0
         readonly property real syncProgress: 0
         readonly property bool needsSandboxReapproval: false
+        property bool transferActive: false
+        property string transferTimeLeft: ""
+        property string transferSummary: ""
+        property string transferFailed: ""
     }
 
     Component {
@@ -212,6 +216,51 @@ Item {
             verify(list);
             tryCompare(list, "count", 2);
             return list;
+        }
+
+        function showTransfer(timeLeft, summary, failed)
+        {
+            fakeSyncStatusModel.transferActive = true;
+            fakeSyncStatusModel.transferTimeLeft = timeLeft;
+            fakeSyncStatusModel.transferSummary = summary;
+            fakeSyncStatusModel.transferFailed = failed;
+        }
+
+        function test_statusBarShowsFileProviderTransfer()
+        {
+            const window = createShownWindow(fileProviderWindowComponent);
+            const timeLeft = findChild(window, "transferTimeLeft");
+            const summaryRow = findChild(window, "transferSummaryRow");
+            verify(timeLeft);
+            verify(summaryRow);
+            compare(timeLeft.visible, false);
+            compare(summaryRow.visible, false);
+
+            showTransfer("7 seconds left", "12 waiting · 709 MB on this Mac", "1 failed");
+            compare(timeLeft.visible, true);
+            compare(timeLeft.text, "7 seconds left");
+            compare(summaryRow.visible, true);
+            compare(findChild(window, "transferFailed").text, "1 failed");
+
+            // Without failures the count is left out, the rest stays
+            fakeSyncStatusModel.transferFailed = "";
+            compare(findChild(window, "transferFailed").visible, false);
+            compare(summaryRow.visible, true);
+            fakeSyncStatusModel.transferActive = false;
+        }
+
+        function test_failedCountSelectsIssues()
+        {
+            const window = createShownWindow(fileProviderWindowComponent);
+            openOnThisMac(window);
+            showTransfer("", "", "2 failed");
+            const failed = findChild(window, "transferFailed");
+            tryVerify(() => failed.visible && failed.width > 0);
+            mouseClick(failed);
+            compare(window.showOnThisMac, false);
+            compare(findChild(window, "activityList").sortedModel.categoryFilter, "issues");
+            fakeSyncStatusModel.transferActive = false;
+            fakeSyncStatusModel.transferFailed = "";
         }
 
         function test_chipHiddenWithoutFileProvider()

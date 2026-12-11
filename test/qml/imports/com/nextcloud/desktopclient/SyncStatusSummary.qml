@@ -14,4 +14,8 @@ QtObject {
     readonly property int totalFiles: 0
     readonly property real syncProgress: 0
     readonly property bool needsSandboxReapproval: false
+    readonly property bool transferActive: false
+    readonly property string transferTimeLeft: ""
+    readonly property string transferSummary: ""
+    readonly property string transferFailed: ""
 }
