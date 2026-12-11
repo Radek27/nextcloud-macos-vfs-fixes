@@ -632,7 +632,7 @@ final class ItemModifyTests: NextcloudFileProviderKitTestCase {
         XCTAssertNil(remoteInterface.lastUploadIfMatchHeader)
         XCTAssertEqual(
             remoteInterface.lastUploadIfHeader,
-            "<\(remoteItem.remotePath)> (<opaquelocktoken:files_lock/test-token>)"
+            "<\(remoteItem.remotePath.urlEncoded!)> (<opaquelocktoken:files_lock/test-token>)"
         )
         XCTAssertEqual(modifiedItem?.metadata.fileProviderContentVersion, modifiedItem?.metadata.etag)
         XCTAssertNotEqual(modifiedItem?.itemVersion.contentVersion, Data("etag-before-lock".utf8))
