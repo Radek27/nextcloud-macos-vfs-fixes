@@ -134,7 +134,8 @@ SPDX-License-Identifier = "Apache-2.0"
 [[annotations]]
 path = [
     "Nextcloud Desktop Client.xcworkspace/**",
-    "shell_integration/MacOSX/KeepDownloaded.icns"
+    "shell_integration/MacOSX/KeepDownloaded.icns",
+    "shell_integration/MacOSX/Locked.icns"
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Nextcloud GmbH and Nextcloud contributors"

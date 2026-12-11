@@ -23,7 +23,7 @@ public final class Item: NSObject, NSFileProviderItem, Sendable {
     private let displayFileActions: Bool
     private let remoteSupportsTrash: Bool
 
-    private var lockStateAllowsModifications: Bool {
+    var lockStateAllowsModifications: Bool {
         metadata.lock == false || (
             metadata.lockOwnerType == NKLockType.token.rawValue &&
                 account.id == metadata.lockOwner &&

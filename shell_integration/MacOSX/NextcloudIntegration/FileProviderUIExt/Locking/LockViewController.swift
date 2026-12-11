@@ -28,6 +28,9 @@ class LockViewController: NSViewController {
     @IBOutlet weak var loadingIndicator: NSProgressIndicator!
     @IBOutlet weak var warnImage: NSImageView!
 
+    /// The web interface page of the file, offered when the server refuses to unlock it.
+    private var browserUrl: URL?
+
     public override var nibName: NSNib.Name? {
         return NSNib.Name(self.className)
     }
@@ -64,6 +67,12 @@ class LockViewController: NSViewController {
         }
 
         closeButton.setAccessibilityTitle(String(localized: "Close"))
+
+        // A refused unlock explains who holds the lock, which needs more than one line.
+        descriptionLabel.usesSingleLineMode = false
+        descriptionLabel.lineBreakMode = .byWordWrapping
+        descriptionLabel.maximumNumberOfLines = 0
+        descriptionLabel.preferredMaxLayoutWidth = descriptionLabel.frame.width
     }
 
     @IBAction func closeAction(_ sender: Any) {
@@ -81,6 +90,77 @@ class LockViewController: NSViewController {
         descriptionLabel.stringValue = error
         warnImage.contentTintColor = .systemRed
         stopIndicatingLoading()
+    }
+
+    private func presentSuccess(_ message: String) {
+        descriptionLabel.stringValue = message
+        warnImage.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: String(localized: "Checkmark in a circle"))
+        warnImage.contentTintColor = .systemGreen
+        stopIndicatingLoading()
+    }
+
+    /// Explains a refused unlock with the lock details the server sent back.
+    private func refusedUnlockDescription(lock: NKLock?) -> String {
+        let explanation = String(localized: "Only the person holding the lock or the owner of the file can unlock it. You can check the file in the browser.")
+
+        guard let lock else {
+            return String(localized: "The server refused to unlock this file because someone else holds the lock.") + " " + explanation
+        }
+
+        let expiry: String
+        if let expiryDate = lock.expiryDate {
+            // %@ is the date and time the lock runs out.
+            expiry = String(format: String(localized: "The lock expires %@."), expiryDate.formatted(date: .abbreviated, time: .shortened))
+        } else {
+            expiry = String(localized: "The lock does not expire.")
+        }
+
+        return lockHolderDescription(lock) + " " + expiry + " " + explanation
+    }
+
+    /// One sentence naming who held `lock`, through what, and since when.
+    private func lockHolderDescription(_ lock: NKLock) -> String {
+        var holder: String
+        switch lock.ownerType {
+        case .app:
+            let editor = lock.ownerEditor.flatMap { $0.isEmpty ? nil : $0 } ?? lock.owner
+            // %1$@ is the lock owner's display name, %2$@ the id of the server app holding the lock, e.g. "richdocuments".
+            holder = String(format: String(localized: "Lock held by %1$@ in the app \"%2$@\""), lock.ownerDisplayName, editor)
+        case .token:
+            // %@ is the lock owner's display name.
+            holder = String(format: String(localized: "Lock held by %@ from a desktop or mobile client"), lock.ownerDisplayName)
+        default:
+            // %@ is the lock owner's display name.
+            holder = String(format: String(localized: "Lock held by %@"), lock.ownerDisplayName)
+        }
+
+        if let time = lock.time {
+            // %@ is the date and time the lock was taken.
+            holder += " " + String(format: String(localized: "since %@"), time.formatted(date: .abbreviated, time: .shortened))
+        }
+
+        return holder + "."
+    }
+
+    /// Adds a button below the message that opens the file in the web interface, where the lock can be inspected.
+    private func offerOpenInBrowser(serverUrl: String, fileId: String) {
+        guard !fileId.isEmpty, let url = URL(string: serverUrl + "/index.php/f/" + fileId), let stackView = descriptionLabel.superview as? NSStackView else {
+            return
+        }
+
+        browserUrl = url
+        let button = NSButton(title: String(localized: "Open in Browser"), target: self, action: #selector(openInBrowserAction(_:)))
+        button.bezelStyle = .rounded
+        stackView.addArrangedSubview(button)
+    }
+
+    @objc private func openInBrowserAction(_ sender: NSButton) {
+        guard let browserUrl else {
+            return
+        }
+
+        NSWorkspace.shared.open(browserUrl)
+        closeAction(sender)
     }
 
     private func fetchCapabilities(account: Account, kit: NextcloudKit) async -> Capabilities? {
@@ -215,14 +295,31 @@ class LockViewController: NSViewController {
             do {
                 let _ = try await kit.lockUnlockFile(serverUrlFileName: serverUrlFileName, shouldLock: locking, account: account.ncKitAccount)
                 logger.info(locking ? "Successfully locked file." : "Successfully unlocked file.", [.item: itemIdentifier, .name: itemMetadata.fileName, .url: serverUrlFileName])
+                var message = String(format: self.locking ? String(localized: "File \"%@\" locked!") : String(localized: "File \"%@\" unlocked!"), itemMetadata.fileName)
+                if !locking, let previousLock = NKLock(lockedFile: itemMetadata) {
+                    message += " " + lockHolderDescription(previousLock)
+                }
+                presentSuccess(message)
             } catch {
-                presentError("Could not lock file: \(error.localizedDescription)")
-            }
+                guard !locking else {
+                    presentError("Could not lock file: \(error.localizedDescription)")
+                    return
+                }
 
-            descriptionLabel.stringValue = String(format: self.locking ? String(localized: "File \"%@\" locked!") : String(localized: "File \"%@\" unlocked!"), itemMetadata.fileName)
-            warnImage.image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: String(localized: "Checkmark in a circle"))
-            warnImage.contentTintColor = .systemGreen
-            stopIndicatingLoading()
+                switch UnlockOutcome(unlockError: error as? NKError) {
+                case .unlocked, .alreadyUnlocked:
+                    logger.info("File was not locked on the server any more.", [.item: itemIdentifier, .name: itemMetadata.fileName])
+                    presentSuccess(String(format: String(localized: "File \"%@\" is not locked on the server any more."), itemMetadata.fileName))
+                case let .refused(lock):
+                    logger.info("Server refused to remove the lock.", [.item: itemIdentifier, .name: itemMetadata.fileName])
+                    presentError(refusedUnlockDescription(lock: lock))
+                    offerOpenInBrowser(serverUrl: account.serverUrl, fileId: itemMetadata.fileId)
+                    return
+                case let .failed(description):
+                    presentError(String(format: String(localized: "Could not unlock file: %@"), description))
+                    return
+                }
+            }
 
             if let manager = NSFileProviderManager(for: actionViewController.domain) {
                 do {
