@@ -245,10 +245,8 @@ static NSView *compactAccountActionsSeparator()
             if (userIndex < topLeft.row() || userIndex > bottomRight.row()) {
                 return;
             }
-            if (!roles.isEmpty()
-                && !roles.contains(OCC::UserModel::RecentActivitiesRole)
-                && !roles.contains(OCC::UserModel::TrayNotificationsRole)
-                && !roles.contains(OCC::UserModel::IsConnectedRole)) {
+            if (!roles.isEmpty() && !roles.contains(OCC::UserModel::RecentActivitiesRole) && !roles.contains(OCC::UserModel::TrayNotificationsRole)
+                && !roles.contains(OCC::UserModel::IsConnectedRole) && !roles.contains(OCC::UserModel::FileProviderSyncPausedRole)) {
                 return;
             }
 
@@ -327,6 +325,20 @@ static NSView *compactAccountActionsSeparator()
     } hoverAction:^(NSView *) {
         [weakSelf hideAppsPopup];
     }]);
+    if (model->data(userModelIndex, OCC::UserModel::HasFileProviderRole).toBool()) {
+        const BOOL paused = model->data(userModelIndex, OCC::UserModel::FileProviderSyncPausedRole).toBool();
+        const auto pauseTitle = paused
+            //: Account menu in the menu-bar popup: start synchronizing a paused account again.
+            ? QCoreApplication::translate("TrayAccountPopup", "Resume sync")
+            //: Account menu in the menu-bar popup: stop uploading and downloading for this account until resumed.
+            : QCoreApplication::translate("TrayAccountPopup", "Pause sync");
+        addOwnedArrangedSubview(_stack,
+                                [[NCActionRow alloc] initWithTitle:pauseTitle.toNSString()
+                                    width:kAccountActionsPopupWidth
+                                    enabled:YES
+                                    action:^{ [weakOwner setSyncPaused:!paused forIndex:userIndex]; }
+                                    hoverAction:^(NSView *) { [weakSelf hideAppsPopup]; }]);
+    }
     if (assistantEnabled) {
         addOwnedArrangedSubview(_stack, [[NCActionRow alloc] initWithTitle:QCoreApplication::translate("MainWindow", "Assistant").toNSString()
                                                                       width:kAccountActionsPopupWidth

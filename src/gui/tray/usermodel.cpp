@@ -30,6 +30,7 @@
 #include "gui/macOS/fileprovider.h"
 #include "gui/macOS/fileproviderservice.h"
 #include "gui/macOS/fileprovidersettingscontroller.h"
+#include "gui/macOS/fileproviderxpc.h"
 #endif
 
 #include <QtCore>
@@ -1985,6 +1986,29 @@ bool User::hasFileProvider() const
 }
 #endif
 
+bool User::isFileProviderSyncPaused() const
+{
+#ifdef BUILD_FILE_PROVIDER_MODULE
+    return hasFileProvider() && Mac::FileProvider::instance()->service()->latestReceivedSyncStatusForAccount(_account->account()) == SyncResult::Paused;
+#else
+    return false;
+#endif
+}
+
+void User::setFileProviderSyncPaused(const bool paused)
+{
+#ifdef BUILD_FILE_PROVIDER_MODULE
+    if (!hasFileProvider()) {
+        return;
+    }
+    if (const auto xpc = Mac::FileProvider::instance()->xpc()) {
+        xpc->setSyncPaused(_account->account()->fileProviderDomainIdentifier(), paused);
+    }
+#else
+    Q_UNUSED(paused)
+#endif
+}
+
 bool User::hasActivities() const
 {
     return _account->account()->capabilities().hasActivities();
@@ -2360,8 +2384,9 @@ void UserModel::addUser(AccountStatePtr &user, const bool &isCurrent)
         });
 
         connect(u, &User::syncStatusChanged, this, [this, row] {
-            Q_EMIT dataChanged(index(row, 0), index(row, 0), { UserModel::SyncStatusIconRole,
-                                                            UserModel::SyncStatusOkRole });
+            Q_EMIT dataChanged(index(row, 0),
+                               index(row, 0),
+                               {UserModel::SyncStatusIconRole, UserModel::SyncStatusOkRole, UserModel::FileProviderSyncPausedRole});
         });
 
         connect(u, &User::recentActivitiesChanged, this, [this, row] {
@@ -2482,6 +2507,14 @@ void UserModel::logout(const int id)
     _users[id]->logout();
 }
 
+void UserModel::setFileProviderSyncPaused(const int id, const bool paused)
+{
+    if (id < 0 || id >= _users.size()) {
+        return;
+    }
+    _users[id]->setFileProviderSyncPaused(paused);
+}
+
 void UserModel::removeAccount(const int id)
 {
     if (id < 0 || id >= _users.size()) {
@@ -2599,6 +2632,16 @@ QVariant UserModel::data(const QModelIndex &index, int role) const
     case AccountAlertRole:
         result = _users[index.row()]->accountAlert();
         break;
+    case HasFileProviderRole:
+#ifdef BUILD_FILE_PROVIDER_MODULE
+        result = _users[index.row()]->hasFileProvider();
+#else
+        result = false;
+#endif
+        break;
+    case FileProviderSyncPausedRole:
+        result = _users[index.row()]->isFileProviderSyncPaused();
+        break;
     }
 
     return result;
@@ -2623,6 +2666,8 @@ QHash<int, QByteArray> UserModel::roleNames() const
     roles[RemoveAccountTextRole] = "removeAccountText";
     roles[SyncStatusIconRole] = "syncStatusIcon";
     roles[SyncStatusOkRole] = "syncStatusOk";
+    roles[HasFileProviderRole] = "hasFileProvider";
+    roles[FileProviderSyncPausedRole] = "fileProviderSyncPaused";
     roles[RecentActivitiesRole] = "recentActivities";
     roles[AssistantEnabledRole] = "assistantEnabled";
     roles[TrayNotificationsRole] = "trayNotifications";

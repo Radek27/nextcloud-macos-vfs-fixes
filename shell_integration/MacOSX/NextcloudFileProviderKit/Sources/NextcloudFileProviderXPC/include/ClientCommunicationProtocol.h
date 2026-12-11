@@ -44,6 +44,15 @@
 - (void)setIgnoreList:(NSArray<NSString *> *)ignoreList;
 
 /**
+ * @brief Pause or resume synchronization of this domain, as chosen by the user in the app.
+ *
+ * While paused the extension refuses every request that needs the server (like `blockSync`) and cancels the uploads and downloads that are
+ * running; uploads are asked for again after resuming. The choice is stored, so it survives restarts. The extension reports `SYNC_PAUSED`
+ * through `reportSyncStatus:forDomainIdentifier:` while paused.
+ */
+- (void)setSyncPaused:(BOOL)paused;
+
+/**
  * @brief Process numeric WebDAV file IDs received from notify-push.
  *
  * An empty array represents a legacy notification without file IDs and must trigger a refresh.
