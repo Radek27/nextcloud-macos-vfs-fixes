@@ -22,10 +22,10 @@ private final class FakeChunkTransport: ChunkUploadTransport, @unchecked Sendabl
     }
 
     var chunkFolderExists = true
-    /// What the server reports as already in the chunk folder. `nil`: listing not available.
-    var serverChunks: [String: Int64]?
+    private(set) var freshStarts: [Bool] = []
     var moveError: NKError = .success
     var failingChunkName: String?
+    var failingChunkError = NKError(errorCode: 400, errorDescription: "Bad request")
     var moveReturnsFile = true
     var readbackFile: NKFile?
 
@@ -35,13 +35,14 @@ private final class FakeChunkTransport: ChunkUploadTransport, @unchecked Sendabl
     private(set) var readbackCount = 0
 
     func ensureChunkFolder(
-        at _: String, options _: NKRequestOptions
-    ) async -> (created: Bool, chunks: [String: Int64]?, error: NKError) {
-        if chunkFolderExists {
-            return (false, serverChunks, .success)
+        at _: String, startFresh: Bool, options _: NKRequestOptions
+    ) async -> (created: Bool, error: NKError) {
+        freshStarts.append(startFresh)
+        if chunkFolderExists, !startFresh {
+            return (false, .success)
         }
         chunkFolderExists = true
-        return (true, [:], .success)
+        return (true, .success)
     }
 
     func uploadChunk(
@@ -59,7 +60,7 @@ private final class FakeChunkTransport: ChunkUploadTransport, @unchecked Sendabl
         puts.append(ChunkPut(name: name, data: data, headers: options.customHeader ?? [:], localChunkFileCount: fileCount))
 
         if name == failingChunkName {
-            return NKError(errorCode: 502, errorDescription: "Bad gateway")
+            return failingChunkError
         }
         progressHandler(Int64(data.count))
         return .success
@@ -276,28 +277,27 @@ struct StreamingChunkedUploadTests {
         #expect(transport.puts.map(\.name) == ["1", "2", "3", "4"])
     }
 
-    @Test("A resume uploads again the chunks recorded as done that are missing on the server")
-    func resumeReuploadsChunksMissingOnServer() async {
+    @Test("A new upload asks for a fresh chunk folder, a resume keeps the existing one")
+    func freshFolderOnlyForNewUploads() async {
         let transport = FakeChunkTransport()
-        // Chunks 1 and 2 are recorded as done, but only 1 is on the server; 2 is there only partly.
-        transport.serverChunks = ["1": 10, "2": 4]
+        _ = await upload(transport: transport)
+        _ = await upload(transport: transport, remainingChunks: [(fileName: "4", size: 35)])
 
-        let result = await upload(transport: transport, remainingChunks: [(fileName: "4", size: 35), (fileName: "3", size: 30)])
-
-        #expect(result.error == .success)
-        #expect(transport.puts.map(\.name) == ["2", "3", "4"])
-        #expect(transport.puts.first?.data == content.subdata(in: 10 ..< 20))
+        #expect(transport.freshStarts == [true, false])
     }
 
-    @Test("A resume trusts the stored list when the server has every chunk recorded as done")
-    func resumeWithAllRecordedChunksOnServer() async {
+    @Test("A chunk cut off by a network error restarts the upload with a transient error")
+    func networkLossDuringChunkRestarts() async {
         let transport = FakeChunkTransport()
-        transport.serverChunks = ["1": 10, "2": 10]
+        transport.failingChunkError = NKError(errorCode: -1005, errorDescription: "The network connection was lost.")
+        transport.failingChunkName = "2"
 
-        let result = await upload(transport: transport, remainingChunks: [(fileName: "3", size: 30), (fileName: "4", size: 35)])
+        let result = await upload(transport: transport)
 
-        #expect(result.error == .success)
-        #expect(transport.puts.map(\.name) == ["3", "4"])
+        #expect(result.error == .chunkUploadInterrupted)
+        #expect(result.error.mustRestartChunkedUpload)
+        #expect(result.error.transientItemError != nil)
+        #expect(transport.moveHeaders == nil)
     }
 
     @Test("\"Chunks on server do not sum up\" from the MOVE restarts the upload with a transient error")
@@ -370,7 +370,7 @@ struct StreamingChunkedUploadTests {
 
         let result = await upload(transport: transport, completed: { completedNames.append($0.fileName) })
 
-        #expect(result.error.errorCode == 502)
+        #expect(result.error.errorCode == 400)
         #expect(completedNames == ["1"])
         #expect(transport.puts.map(\.name) == ["1", "2"])
         #expect(transport.moveHeaders == nil)

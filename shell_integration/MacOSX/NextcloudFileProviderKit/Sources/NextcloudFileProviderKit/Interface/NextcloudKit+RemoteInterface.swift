@@ -367,27 +367,25 @@ struct NextcloudKitChunkUploadTransport: ChunkUploadTransport {
     let account: String
 
     func ensureChunkFolder(
-        at url: String, options: NKRequestOptions
-    ) async -> (created: Bool, chunks: [String: Int64]?, error: NKError) {
-        // Depth 1 also lists the chunks already uploaded, so a resume can check them.
-        let read = await kit.readFileOrFolderAsync(
-            serverUrlFileName: url, depth: "1", account: account, options: options
-        )
+        at url: String, startFresh: Bool, options: NKRequestOptions
+    ) async -> (created: Bool, error: NKError) {
+        if startFresh {
+            let deleteError = await kit.deleteFileOrFolderAsync(serverUrlFileName: url, account: account, options: options).error
+            guard deleteError == .success || deleteError.errorCode == 404 else {
+                return (false, deleteError)
+            }
+        } else {
+            let readError = await kit.readFileOrFolderAsync(
+                serverUrlFileName: url, depth: "0", account: account, options: options
+            ).error
 
-        guard read.error.errorCode == 404 else {
-            guard read.error == .success, let files = read.files else {
-                return (false, nil, read.error)
+            guard readError.errorCode == 404 else {
+                return (false, readError)
             }
-            // The first entry is the folder itself.
-            var chunks: [String: Int64] = [:]
-            for file in files.dropFirst() where !file.directory {
-                chunks[file.fileName] = file.size
-            }
-            return (false, chunks, .success)
         }
 
         let createError = await kit.createFolderAsync(serverUrlFileName: url, account: account, options: options).error
-        return (createError == .success, createError == .success ? [:] : nil, createError)
+        return (createError == .success, createError)
     }
 
     func uploadChunk(

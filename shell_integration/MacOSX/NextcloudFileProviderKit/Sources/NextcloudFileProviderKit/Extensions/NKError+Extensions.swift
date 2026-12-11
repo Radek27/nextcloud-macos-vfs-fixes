@@ -54,6 +54,7 @@ extension NKError {
         }
         return nsError.code == (NKError.chunkUploadPlanMismatch.error as NSError).code
             || nsError.code == (NKError.chunkUploadIncompleteOnServer.error as NSError).code
+            || nsError.code == (NKError.chunkUploadInterrupted.error as NSError).code
     }
 
     ///
