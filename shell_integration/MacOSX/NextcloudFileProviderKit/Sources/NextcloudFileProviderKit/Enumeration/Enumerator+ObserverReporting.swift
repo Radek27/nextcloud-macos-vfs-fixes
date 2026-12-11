@@ -140,6 +140,18 @@ extension Enumerator {
             logger.debug("Reporting updated item in change batch.", [.item: metadata.ocId, .name: metadata.fileName])
         }
 
+        // Someone else's lock may be gone: retry uploads the server refused with 423.
+        let unlockedFiles = updated.filter { !$0.directory && !$0.lock }.map(\.ocId)
+        if !unlockedFiles.isEmpty {
+            let domainIdentifier = domain?.identifier
+            let log = logger.log
+            Task {
+                for ocId in unlockedFiles {
+                    await LockedUploadRetry.shared.lockWasReleased(ocId: ocId, domain: domainIdentifier, log: log)
+                }
+            }
+        }
+
         for metadata in deleted {
             logger.debug("Reporting deleted item in change batch.", [.item: metadata.ocId, .name: metadata.fileName])
         }

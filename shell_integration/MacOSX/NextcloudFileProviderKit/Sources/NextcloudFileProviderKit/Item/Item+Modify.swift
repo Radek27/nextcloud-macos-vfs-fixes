@@ -434,6 +434,10 @@ public extension Item {
                 ]))
             }
 
+            if error.isLockedError {
+                await LockedUploadRetry.shared.uploadWasRefused(ocId: ocId)
+            }
+
             if error.isPreconditionFailedError || error.isLockedError {
                 logger.info("Clearing stale lock token after lock/precondition error.", [.item: itemIdentifier])
                 metadata.lockToken = nil
@@ -487,6 +491,7 @@ public extension Item {
 
         // Re-arm the per-domain dedup so a future quota event can surface a fresh summary.
         await InsufficientQuotaReporter.clearSummaryDedup(domainIdentifier: domain?.identifier)
+        await LockedUploadRetry.shared.uploadSucceeded(ocId: ocId)
 
         logger.info(
             """
