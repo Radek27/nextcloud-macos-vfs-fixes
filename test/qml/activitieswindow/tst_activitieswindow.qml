@@ -414,13 +414,39 @@ Item {
             tryCompare(window.downloadedModel, "searchText", "big");
         }
 
-        function test_rowClickOpensFile()
+        function test_rowDoubleClickOpensFile()
         {
             const window = createShownWindow(fileProviderWindowComponent);
             const list = openOnThisMac(window);
             tryVerify(() => list.itemAtIndex(1) !== null);
-            list.itemAtIndex(1).clicked();
+            const row = list.itemAtIndex(1);
+            // A single click only selects, like in Finder
+            mouseClick(row);
+            compare(window.downloadedModel.openedRows, []);
+            mouseDoubleClickSequence(row);
             compare(window.downloadedModel.openedRows, [1]);
+        }
+
+        function test_openWithMenuListsAppsAndOpens()
+        {
+            const window = createShownWindow(fileProviderWindowComponent);
+            const list = openOnThisMac(window);
+            tryVerify(() => list.itemAtIndex(1) !== null);
+            const menu = findChild(window, "downloadedFileMenu");
+            list.itemAtIndex(1).menuRequested(list.itemAtIndex(1), 0, 0);
+            tryCompare(menu, "visible", true);
+            compare(menu.openWithApps.length, 2);
+            compare(menu.openWithApps[0].isDefault, true);
+
+            const openWith = menu.itemAt(1).subMenu;
+            verify(openWith);
+            // Default app, other app, separator, "Other …"
+            tryCompare(openWith, "count", 4);
+            compare(openWith.itemAt(0).text, "TextEdit (default)");
+            openWith.itemAt(1).triggered();
+            openWith.itemAt(3).triggered();
+            compare(window.downloadedModel.openedWith, [[1, "/Applications/Other.app"], [1, ""]]);
+            menu.close();
         }
 
         function test_menuShowsAndRemovesDownload()
@@ -431,11 +457,11 @@ Item {
             verify(menu);
 
             menu.row = 0;
-            menu.itemAt(1).triggered();
+            menu.itemAt(2).triggered();
             compare(window.downloadedModel.shownRows, [0]);
 
             menu.row = 1;
-            menu.itemAt(3).triggered();
+            menu.itemAt(4).triggered();
             compare(window.downloadedModel.removedRows, [1]);
             tryCompare(list, "count", 1);
         }

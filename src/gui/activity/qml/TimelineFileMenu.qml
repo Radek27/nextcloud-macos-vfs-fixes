@@ -23,6 +23,8 @@ AutoSizingMenu {
     property bool isDeleted: false // the server link goes to the deleted files (trash bin)
     // "unknown" for File Provider files, "" otherwise; set right before the menu opens
     property string downloadState: ""
+    // Apps for "Open With"; set right before the menu opens
+    property var openWithApps: []
 
     readonly property string fileManagerName: Qt.platform.os === "osx" ? qsTr("Show in Finder") : qsTr("Show in file manager")
 
@@ -36,6 +38,11 @@ AutoSizingMenu {
         icon.source: root.iconUrl("file-open.svg")
         enabled: root.hasLocalFile
         onTriggered: root.activityModel.openActivityFile(root.activityIndex, root.objectIndex)
+    }
+
+    OpenWithMenu {
+        apps: root.openWithApps
+        onAppChosen: appPath => root.activityModel.openActivityFileWith(root.activityIndex, root.objectIndex, appPath)
     }
 
     MenuItem {
