@@ -162,6 +162,12 @@ SyncStatusInfo syncStatusForAccount(const OCC::AccountStatePtr &accountState)
         case OCC::SyncResult::NotYetStarted:
             break;
         }
+
+        // The extension's last status can be "finished" while macOS still uploads or downloads files
+        // (seen during a 1 GB upload), so the system's own progress counts too.
+        if (OCC::Mac::FileProvider::instance()->syncProgressMonitor()->isTransferring(account->fileProviderDomainIdentifier())) {
+            hasSyncing = true;
+        }
     }
 #endif
 
@@ -477,6 +483,14 @@ User::User(AccountStatePtr &account, const bool &isCurrent, QObject *parent)
     refreshAccountAlert();
 
 #ifdef BUILD_FILE_PROVIDER_MODULE
+    connect(Mac::FileProvider::instance()->syncProgressMonitor(),
+            &Mac::SyncProgressMonitor::transferringChanged,
+            this,
+            [this](const QString &domainIdentifier) {
+                if (domainIdentifier == _account->account()->fileProviderDomainIdentifier()) {
+                    updateSyncStatus();
+                }
+            });
     connect(Mac::FileProvider::instance()->service(), &Mac::FileProviderService::syncStateChanged,
             this, [this](const OCC::AccountPtr &account, OCC::SyncResult::Status) {
         if (account == _account->account()) {

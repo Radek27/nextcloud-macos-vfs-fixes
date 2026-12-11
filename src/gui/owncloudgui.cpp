@@ -144,6 +144,10 @@ ownCloudGui::ownCloudGui(Application *parent)
     _fileProviderReachabilityRecheckTimer.setInterval(std::chrono::seconds(5 * 60 + 5));
     connect(&_fileProviderReachabilityRecheckTimer, &QTimer::timeout, this, &ownCloudGui::slotComputeOverallSyncStatus);
     connect(Mac::FileProvider::instance()->service(), &Mac::FileProviderService::syncStateChanged, this, &ownCloudGui::slotComputeOverallSyncStatus);
+    connect(Mac::FileProvider::instance()->syncProgressMonitor(),
+            &Mac::SyncProgressMonitor::transferringChanged,
+            this,
+            &ownCloudGui::slotComputeOverallSyncStatus);
     // Queued: both are emitted from the reachability check inside slotComputeOverallSyncStatus().
     connect(
         Mac::FileProvider::instance(),
@@ -422,10 +426,12 @@ void ownCloudGui::slotComputeOverallSyncStatus()
             problemFileProviderAccounts.append(accountTooltipLabel);
             unreachableFileProviderAccounts.append(accountTooltipLabel);
         } else {
+            // The extension's last status can be "finished" while macOS still uploads or downloads files.
+            const auto transferring = fileProvider->syncProgressMonitor()->isTransferring(accountFpId);
             switch (fileProvider->service()->latestReceivedSyncStatusForAccount(accountState->account())) {
             case SyncResult::Undefined:
             case SyncResult::NotYetStarted:
-                idleFileProviderAccounts.append(accountTooltipLabel);
+                (transferring ? syncingFileProviderAccounts : idleFileProviderAccounts).append(accountTooltipLabel);
                 break;
             case SyncResult::SyncPrepare:
             case SyncResult::SyncRunning:
@@ -433,7 +439,7 @@ void ownCloudGui::slotComputeOverallSyncStatus()
                 syncingFileProviderAccounts.append(accountTooltipLabel);
                 break;
             case SyncResult::Success:
-                successFileProviderAccounts.append(accountTooltipLabel);
+                (transferring ? syncingFileProviderAccounts : successFileProviderAccounts).append(accountTooltipLabel);
                 break;
             case SyncResult::Problem:
                 // Yellow tray icon — soft warning. Reserve for cases like unresolved

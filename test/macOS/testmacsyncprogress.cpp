@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
+#include "gui/macOS/syncprogresshold.h"
 #include "gui/macOS/syncprogresslogthrottle.h"
 #include "gui/macOS/syncprogresssnapshot.h"
 #include "gui/macOS/syncprogresssnapshot_mac.h"
@@ -307,6 +308,179 @@ private Q_SLOTS:
         QCOMPARE(line.title, u"Uploading 2 file(s)"_s);
         QVERIFY(line.timeLeft.isEmpty());
         QCOMPARE(line.fraction, -1.0);
+    }
+
+    void testHoldKeepsTheHighestReadingAfterADrop()
+    {
+        // Run c1: the last reading before the last chunk was 931 MB (the system throttles them), then 0 while the
+        // server put the file together, then done. Shown as finishing with a full bar.
+        SyncProgressHold hold;
+        hold.addReading(upload(931 * megabyte, 1074 * megabyte), start);
+        hold.addReading(upload(0, 1074 * megabyte), start + 2s);
+        auto shown = hold.shown(start + 2s);
+        QVERIFY(shown.held);
+        QVERIFY(shown.finishing);
+        QCOMPARE(shown.snapshot.completedUnits, 1074 * megabyte);
+        QCOMPARE(shown.snapshot.totalUnits, 1074 * megabyte);
+
+        hold.addReading(upload(1, 1), start + 15s);
+        shown = hold.shown(start + 15s);
+        QVERIFY(!shown.held);
+        QVERIFY(!shown.snapshot.isActive());
+    }
+
+    void testHoldReleasesWhenTheReadingPassesIt()
+    {
+        SyncProgressHold hold;
+        hold.addReading(upload(50, 100), start);
+        hold.addReading(upload(10, 100), start + 1s);
+        const auto held = hold.shown(start + 1s);
+        QVERIFY(held.held);
+        // Fell back, but not to 0: the old value stays, without "finishing".
+        QCOMPARE(held.snapshot.completedUnits, 50LL);
+        QVERIFY(!held.finishing);
+        hold.addReading(upload(60, 100), start + 2s);
+        const auto shown = hold.shown(start + 2s);
+        QVERIFY(!shown.held);
+        QCOMPARE(shown.snapshot.completedUnits, 60LL);
+    }
+
+    void testHoldFollowsARealRestart()
+    {
+        SyncProgressHold hold;
+        hold.addReading(upload(50 * megabyte, 100 * megabyte), start);
+        hold.addReading(upload(0, 100 * megabyte), start + 1s);
+        QVERIFY(hold.shown(start + 1s).finishing);
+        // Climbing steadily from 0 again: a real restart, shown after a few seconds. No longer finishing.
+        for (auto second = 2; second <= 6; ++second) {
+            hold.addReading(upload(second * megabyte, 100 * megabyte), start + std::chrono::seconds(second));
+            const auto shown = hold.shown(start + std::chrono::seconds(second));
+            QVERIFY(shown.held);
+            QVERIFY(!shown.finishing);
+            QCOMPARE(shown.snapshot.completedUnits, 50 * megabyte);
+        }
+        hold.addReading(upload(8 * megabyte, 100 * megabyte), start + 8s);
+        const auto shown = hold.shown(start + 8s);
+        QVERIFY(!shown.held);
+        QCOMPARE(shown.snapshot.completedUnits, 8 * megabyte);
+    }
+
+    void testHoldEndsWithoutReadings()
+    {
+        SyncProgressHold hold;
+        hold.addReading(upload(50, 100), start);
+        hold.addReading(upload(0, 100), start + 1s);
+        QVERIFY(hold.shown(start + 1min).held);
+        // Two minutes without any reading: not believable any more, the real value is shown.
+        const auto shown = hold.shown(start + 3min);
+        QVERIFY(!shown.held);
+        QCOMPARE(shown.snapshot.completedUnits, 0LL);
+    }
+
+    void testHoldStartsOverForAnotherTransfer()
+    {
+        SyncProgressHold hold;
+        hold.addReading(upload(50, 100), start);
+        // Another total: another transfer (or the file grew), not a drop.
+        hold.addReading(upload(0, 200), start + 1s);
+        const auto shown = hold.shown(start + 1s);
+        QVERIFY(!shown.held);
+        QCOMPARE(shown.snapshot.totalUnits, 200LL);
+    }
+
+    void testHoldTellsWhenFinishing_data()
+    {
+        QTest::addColumn<qint64>("completedBeforeDrop");
+        QTest::addColumn<qint64>("dropTo");
+        QTest::addColumn<bool>("finishing");
+        QTest::newRow("all bytes sent, file not done") << 1000LL << -1LL << true;
+        QTest::newRow("still sending") << 500LL << -1LL << false;
+        QTest::newRow("held at 99 %") << 995LL << 100LL << true;
+        QTest::newRow("held at 83 %") << 830LL << 100LL << false;
+        QTest::newRow("fell to 0 at 83 %") << 830LL << 0LL << true;
+    }
+
+    void testHoldTellsWhenFinishing()
+    {
+        QFETCH(qint64, completedBeforeDrop);
+        QFETCH(qint64, dropTo);
+        QFETCH(bool, finishing);
+
+        auto reading = upload(completedBeforeDrop, 1000);
+        reading.completedFiles = 0;
+        reading.totalFiles = 1;
+        SyncProgressHold hold;
+        hold.addReading(reading, start);
+        if (dropTo >= 0) {
+            reading.completedUnits = dropTo;
+            hold.addReading(reading, start + 1s);
+        }
+        QCOMPARE(hold.shown(start + 1s).finishing, finishing);
+    }
+
+    void testStatusLineFinishing()
+    {
+        auto snapshot = upload(1000 * megabyte, 1000 * megabyte);
+        snapshot.completedFiles = 0;
+        snapshot.totalFiles = 1;
+        const auto line = SyncStatusLine::fromTransfers({snapshot, 2.0 * megabyte, false, true}, {download(1, 1, 1, 1), std::nullopt});
+        QVERIFY(line.visible);
+        QCOMPARE(line.timeLeft, u"Finishing…"_s);
+        // No speed while the server works.
+        QCOMPARE(line.detail, u"↑ %1 of %1"_s.arg(OCC::Utility::octetsToString(1000 * megabyte)));
+        QCOMPARE(line.fraction, 1.0);
+    }
+
+    void testStatusLineHeldShowsNoTimeLeft()
+    {
+        const auto line = SyncStatusLine::fromTransfers({upload(830, 1000), 10.0, true, false}, {download(1, 1, 1, 1), std::nullopt});
+        QVERIFY(line.timeLeft.isEmpty());
+        QCOMPARE(line.detail, u"↑ %1 of %2"_s.arg(OCC::Utility::octetsToString(830), OCC::Utility::octetsToString(1000)));
+    }
+
+    void testStatusLineSummaryAndFailed()
+    {
+        auto uploading = upload(2, 14);
+        uploading.completedFiles = 2;
+        uploading.totalFiles = 14;
+        const auto line = SyncStatusLine::fromTransfers({uploading, std::nullopt},
+                                                        {download(0, 1, 0, 1), std::nullopt},
+                                                        {.failedItems = 2, .bytesOnThisMac = 151 * megabyte});
+        // 12 upload files are not done, one of them is taken as moving; the one download is moving.
+        QCOMPARE(line.summary, u"11 waiting · %1 on this Mac"_s.arg(OCC::Utility::octetsToString(151 * megabyte)));
+        QCOMPARE(line.failed, u"2 failed"_s);
+    }
+
+    void testStatusLineSummaryEmptyWhenNothingKnown()
+    {
+        const auto line = SyncStatusLine::fromTransfers({upload(10, 40), std::nullopt}, {download(1, 1, 1, 1), std::nullopt});
+        QVERIFY(line.summary.isEmpty());
+        QVERIFY(line.failed.isEmpty());
+    }
+
+    void testStatusLineWaitingWhenNothingMoves()
+    {
+        // Run c3: macOS keeps a refused file at 30 of 31 to retry it later; the speed went to 0.
+        auto stuck = upload(943718400, 943718403);
+        stuck.completedFiles = 30;
+        stuck.totalFiles = 31;
+        auto line = SyncStatusLine::fromTransfers({stuck, 0.0}, {download(1, 1, 1, 1), std::nullopt}, {.failedItems = 1});
+        QCOMPARE(line.timeLeft, u"Waiting…"_s);
+        QCOMPARE(line.detail, u"↑ 30 of 31 files"_s);
+        QCOMPARE(line.failed, u"1 failed"_s);
+
+        // Not while the other direction still moves, and not before a speed is known.
+        line = SyncStatusLine::fromTransfers({stuck, 0.0}, {download(10, 400, 0, 1), 10.0});
+        QCOMPARE(line.timeLeft, u"%1 left"_s.arg(OCC::Utility::durationToDescriptiveString1(39 * 1000)));
+        line = SyncStatusLine::fromTransfers({stuck, std::nullopt}, {download(1, 1, 1, 1), std::nullopt});
+        QVERIFY(line.timeLeft.isEmpty());
+    }
+
+    void testStatusLineHiddenWhenOnlyFailures()
+    {
+        // Failed items without transfers are shown by the account's alert row, not by the sync row.
+        const auto line = SyncStatusLine::fromTransfers({upload(1, 1), std::nullopt}, {download(1, 1, 1, 1), std::nullopt}, {.failedItems = 3});
+        QVERIFY(!line.visible);
     }
 };
 

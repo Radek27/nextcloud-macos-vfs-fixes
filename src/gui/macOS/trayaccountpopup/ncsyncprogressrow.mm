@@ -45,6 +45,9 @@ NSTextField *makeLabel(const CGFloat fontSize, const NSFontWeight weight, NSColo
     NSTextField *_titleLabel;
     NSTextField *_timeLeftLabel;
     NSTextField *_detailLabel;
+    NSTextField *_summaryLabel;
+    NSTextField *_failedLabel;
+    NSStackView *_secondLine;
     NSProgressIndicator *_progressBar;
 }
 
@@ -68,9 +71,25 @@ NSTextField *makeLabel(const CGFloat fontSize, const NSFontWeight weight, NSColo
     _titleLabel = makeLabel(kTitleFontSize, NSFontWeightSemibold, NSColor.labelColor);
     _timeLeftLabel = makeLabel(kDetailFontSize, NSFontWeightRegular, NSColor.secondaryLabelColor);
     _detailLabel = makeLabel(kDetailFontSize, NSFontWeightRegular, NSColor.secondaryLabelColor);
-    // The time left stays whole; the title gives way.
-    [_timeLeftLabel setContentCompressionResistancePriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
-    [_titleLabel setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+    _summaryLabel = makeLabel(kDetailFontSize, NSFontWeightRegular, NSColor.secondaryLabelColor);
+    _failedLabel = makeLabel(kDetailFontSize, NSFontWeightSemibold, NSColor.systemRedColor);
+    // The time left and the failed count stay whole; the other texts give way.
+    for (NSTextField *whole in @[ _timeLeftLabel, _failedLabel ]) {
+        [whole setContentCompressionResistancePriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
+    }
+    for (NSTextField *shrinking in @[ _titleLabel, _detailLabel, _summaryLabel ]) {
+        [shrinking setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+    }
+
+    // "12 waiting · 151 MB on this Mac" and "2 failed" share the second line, which is left out while both are empty.
+    _secondLine = [NSStackView stackViewWithViews:@[ _summaryLabel, _failedLabel ]];
+    _secondLine.orientation = NSUserInterfaceLayoutOrientationHorizontal;
+    _secondLine.spacing = kTitleTimeGap;
+    NSStackView *lines = [NSStackView stackViewWithViews:@[ _detailLabel, _secondLine ]];
+    lines.orientation = NSUserInterfaceLayoutOrientationVertical;
+    lines.alignment = NSLayoutAttributeLeading;
+    lines.spacing = kLineGap;
+    lines.translatesAutoresizingMaskIntoConstraints = NO;
 
     _progressBar = [[NSProgressIndicator alloc] init];
     _progressBar.style = NSProgressIndicatorStyleBar;
@@ -79,7 +98,7 @@ NSTextField *makeLabel(const CGFloat fontSize, const NSFontWeight weight, NSColo
     _progressBar.maxValue = 1.0;
     _progressBar.translatesAutoresizingMaskIntoConstraints = NO;
 
-    for (NSView *view in @[ _titleLabel, _timeLeftLabel, _progressBar, _detailLabel ]) {
+    for (NSView *view in @[ _titleLabel, _timeLeftLabel, _progressBar, lines ]) {
         [self addSubview:view];
     }
 
@@ -97,10 +116,10 @@ NSTextField *makeLabel(const CGFloat fontSize, const NSFontWeight weight, NSColo
         [_progressBar.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-kHPad],
         [_progressBar.topAnchor constraintEqualToAnchor:_titleLabel.bottomAnchor constant:kLineGap],
 
-        [_detailLabel.leadingAnchor constraintEqualToAnchor:_titleLabel.leadingAnchor],
-        [_detailLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingAnchor constant:-kHPad],
-        [_detailLabel.topAnchor constraintEqualToAnchor:_progressBar.bottomAnchor constant:kLineGap],
-        [_detailLabel.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-kBottomMargin],
+        [lines.leadingAnchor constraintEqualToAnchor:_titleLabel.leadingAnchor],
+        [lines.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingAnchor constant:-kHPad],
+        [lines.topAnchor constraintEqualToAnchor:_progressBar.bottomAnchor constant:kLineGap],
+        [lines.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-kBottomMargin],
     ]];
 
     self.accessibilityElement = YES;
@@ -123,16 +142,41 @@ NSTextField *makeLabel(const CGFloat fontSize, const NSFontWeight weight, NSColo
     return _detailLabel.stringValue;
 }
 
+- (NSString *)summaryText
+{
+    return _summaryLabel.stringValue;
+}
+
+- (NSString *)failedText
+{
+    return _failedLabel.stringValue;
+}
+
+- (BOOL)showsSecondLine
+{
+    return !_secondLine.hidden;
+}
+
 - (NSProgressIndicator *)progressBar
 {
     return _progressBar;
 }
 
-- (void)updateWithTitle:(NSString *)title timeLeft:(NSString *)timeLeft detail:(NSString *)detail fraction:(double)fraction
+- (void)updateWithTitle:(NSString *)title
+               timeLeft:(NSString *)timeLeft
+                 detail:(NSString *)detail
+                summary:(NSString *)summary
+                 failed:(NSString *)failed
+               fraction:(double)fraction
 {
     _titleLabel.stringValue = title != nil ? title : @"";
     _timeLeftLabel.stringValue = timeLeft != nil ? timeLeft : @"";
     _detailLabel.stringValue = detail != nil ? detail : @"";
+    _summaryLabel.stringValue = summary != nil ? summary : @"";
+    _failedLabel.stringValue = failed != nil ? failed : @"";
+    _summaryLabel.hidden = self.summaryText.length == 0;
+    _failedLabel.hidden = self.failedText.length == 0;
+    _secondLine.hidden = _summaryLabel.hidden && _failedLabel.hidden;
 
     const BOOL indeterminate = fraction < 0.0;
     if (_progressBar.indeterminate != indeterminate) {
@@ -148,7 +192,7 @@ NSTextField *makeLabel(const CGFloat fontSize, const NSFontWeight weight, NSColo
     }
 
     NSMutableArray<NSString *> *spoken = [NSMutableArray arrayWithObject:self.titleText];
-    for (NSString *part in @[ self.timeLeftText, self.detailText ]) {
+    for (NSString *part in @[ self.timeLeftText, self.detailText, self.summaryText, self.failedText ]) {
         if (part.length > 0) {
             [spoken addObject:part];
         }
@@ -156,10 +200,19 @@ NSTextField *makeLabel(const CGFloat fontSize, const NSFontWeight weight, NSColo
     self.accessibilityLabel = [spoken componentsJoinedByString:@", "];
 
     const auto availableWidth = kPopupWidth - kTextLeading - kHPad;
-    // Only a cut-off detail line gets a tool tip; it changes with every update, so it is set or cleared each time.
-    NSString *toolTip = labelLikelyClipsText(_detailLabel, self.detailText, availableWidth) ? self.detailText : nil;
-    self.toolTip = toolTip;
-    _detailLabel.toolTip = toolTip;
+    const auto failedWidth = _failedLabel.hidden ? 0.0 : _failedLabel.intrinsicContentSize.width + kTitleTimeGap;
+    // Only cut-off lines get a tool tip; they change with every update, so it is set or cleared each time.
+    NSMutableArray<NSString *> *clipped = [NSMutableArray array];
+    if (labelLikelyClipsText(_detailLabel, self.detailText, availableWidth)) {
+        [clipped addObject:self.detailText];
+    }
+    if (!_summaryLabel.hidden && labelLikelyClipsText(_summaryLabel, self.summaryText, availableWidth - failedWidth)) {
+        [clipped addObject:self.summaryText];
+    }
+    NSString *toolTip = clipped.count > 0 ? [clipped componentsJoinedByString:@"\n"] : nil;
+    for (NSView *view in @[ self, _detailLabel, _summaryLabel ]) {
+        view.toolTip = toolTip;
+    }
 }
 
 - (void)layout
