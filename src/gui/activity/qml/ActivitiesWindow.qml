@@ -362,6 +362,11 @@ WizardStyledWindow {
             syncStatusModel: root.syncStatusModel
             user: root.activityUser
             activityListModel: root.activityModel
+            onFailedClicked: {
+                root.showOnThisMac = false
+                activityList.sortedModel.categoryFilter = "issues"
+                activityList.positionAtTop()
+            }
         }
     }
 }

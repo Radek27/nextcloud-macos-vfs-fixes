@@ -21,6 +21,9 @@ RowLayout {
     property var user: null
     property var activityListModel: null
 
+    /// The user clicked the count of files that could not be synced.
+    signal failedClicked()
+
     spacing: Style.trayHorizontalMargin
 
     NC.SyncStatusSummary {
@@ -57,23 +60,37 @@ RowLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
 
-        EnforcedPlainTextLabel {
-            id: syncProgressText
-
+        RowLayout {
             Layout.fillWidth: true
+            spacing: Style.smallSpacing
 
-            text: root.model.syncStatusString
-            verticalAlignment: Text.AlignVCenter
-            font.pixelSize: Style.topLinePixelSize
-            font.bold: true
-            wrapMode: Text.Wrap
+            EnforcedPlainTextLabel {
+                id: syncProgressText
+
+                Layout.fillWidth: true
+
+                text: root.model.syncStatusString
+                verticalAlignment: Text.AlignVCenter
+                font.pixelSize: Style.topLinePixelSize
+                font.bold: true
+                wrapMode: Text.Wrap
+            }
+
+            // Time left of a macOS File Provider transfer
+            EnforcedPlainTextLabel {
+                objectName: "transferTimeLeft"
+                visible: root.model.transferActive === true && text !== ""
+                text: root.model.transferTimeLeft ?? ""
+                font.pixelSize: Style.subLinePixelSize
+                color: palette.placeholderText
+            }
         }
 
         Loader {
             Layout.fillWidth: true
             Layout.preferredHeight: Style.progressBarPreferredHeight
 
-            active: root.model.syncing && root.model.totalFiles > 0
+            active: root.model.syncing && (root.model.totalFiles > 0 || root.model.transferActive === true)
             visible: active
 
             sourceComponent: NCProgressBar {
@@ -92,6 +109,46 @@ RowLayout {
             visible: root.model.syncStatusDetailString !== ""
             font.pixelSize: Style.subLinePixelSize
             wrapMode: Text.Wrap
+        }
+
+        // "12 waiting · 709 MB on this Mac" and "1 failed" of a macOS File Provider transfer
+        RowLayout {
+            objectName: "transferSummaryRow"
+            Layout.fillWidth: true
+            spacing: Style.smallSpacing
+            visible: root.model.transferActive === true && (transferSummaryText.text !== "" || transferFailedText.text !== "")
+
+            EnforcedPlainTextLabel {
+                id: transferSummaryText
+                Layout.fillWidth: true
+                text: root.model.transferSummary ?? ""
+                visible: text !== ""
+                font.pixelSize: Style.subLinePixelSize
+                color: palette.placeholderText
+                elide: Text.ElideRight
+            }
+
+            EnforcedPlainTextLabel {
+                id: transferFailedText
+                objectName: "transferFailed"
+                text: root.model.transferFailed ?? ""
+                visible: text !== ""
+                font.pixelSize: Style.subLinePixelSize
+                font.weight: Font.DemiBold
+                font.underline: failedMouseArea.containsMouse
+                color: Style.errorBoxBackgroundColor
+                Accessible.role: Accessible.Link
+                Accessible.name: qsTr("Show the files that could not be synced")
+                Accessible.onPressAction: root.failedClicked()
+
+                MouseArea {
+                    id: failedMouseArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.failedClicked()
+                }
+            }
         }
     }
 

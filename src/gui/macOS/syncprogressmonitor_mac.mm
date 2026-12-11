@@ -171,6 +171,11 @@ void SyncProgressMonitor::afterReading(const QString &domainIdentifier)
         if (domain->transferring != transferring) {
             domain->transferring = transferring;
             Q_EMIT transferringChanged(domainIdentifier, transferring);
+            // Uploaded and downloaded files stay on this Mac, so the size measured while they moved is out of date.
+            if (!transferring && _impl->downloadedSizes.contains(domainIdentifier)) {
+                _impl->downloadedSizes[domainIdentifier].measuredAt.reset();
+                refreshDownloadedSize(domainIdentifier);
+            }
         }
         if (transferring && !_tickTimer.isActive()) {
             _tickTimer.start();
