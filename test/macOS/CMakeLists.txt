@@ -55,7 +55,7 @@ set(native_tests
     MacNotificationCenter
 )
 if(BUILD_FILE_PROVIDER_MODULE)
-    list(APPEND native_tests MacProgressObserver)
+    list(APPEND native_tests MacProgressObserver MacSyncProgress)
 endif()
 
 set(native_test_sources

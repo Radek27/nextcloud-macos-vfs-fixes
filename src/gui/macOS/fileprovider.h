@@ -14,6 +14,7 @@
 #include "fileproviderresponsivenesstracker.h"
 #include "fileproviderservice.h"
 #include "fileproviderxpc.h"
+#include "syncprogressmonitor.h"
 
 namespace OCC {
 
@@ -46,6 +47,8 @@ public:
     [[nodiscard]] FileProviderXPC *xpc() const;
     [[nodiscard]] FileProviderDomainManager *domainManager() const;
     [[nodiscard]] FileProviderService *service() const;
+    //! Upload and download progress of every File Provider account, as reported by the system.
+    [[nodiscard]] SyncProgressMonitor *syncProgressMonitor() const;
 
     [[nodiscard]] std::optional<bool> fileProviderDomainHasDirtyUserData(const QString &fileProviderDomainIdentifier);
 
@@ -68,6 +71,8 @@ private:
     std::unique_ptr<FileProviderDomainManager> _domainManager;
     std::unique_ptr<FileProviderXPC> _xpc;
     std::unique_ptr<FileProviderService> _service;
+    //! Upload and download progress of every domain, as reported by the system.
+    std::unique_ptr<SyncProgressMonitor> _syncProgressMonitor;
     //! Lives here, not in FileProviderXPC, because configureXPC() replaces that object.
     FileProviderResponsivenessTracker _extensionResponsiveness;
     //! Domains reported missing: their extension cannot answer, and they come back under a new identifier.

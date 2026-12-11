@@ -9,6 +9,7 @@
 #include <QMetaObject>
 #include <QOperatingSystemVersion>
 #include <QThread>
+#include <QTimer>
 
 #include "libsync/configfile.h"
 #include "gui/macOS/fileproviderxpc.h"
@@ -46,6 +47,11 @@ FileProvider::FileProvider(QObject * const parent)
     if (_service) {
         qCDebug(lcMacFileProvider) << "Initialised file provider service.";
     }
+
+    // Started from the event loop: it reads FileProviderSettingsController, which needs FileProvider::instance(),
+    // and that is only set once this constructor has returned.
+    _syncProgressMonitor = std::make_unique<SyncProgressMonitor>();
+    QTimer::singleShot(0, _syncProgressMonitor.get(), &SyncProgressMonitor::start);
 }
 
 FileProvider *FileProvider::instance()
@@ -194,6 +200,11 @@ FileProviderDomainManager *FileProvider::domainManager() const
 FileProviderService *FileProvider::service() const
 {
     return _service.get();
+}
+
+SyncProgressMonitor *FileProvider::syncProgressMonitor() const
+{
+    return _syncProgressMonitor.get();
 }
 
 } // namespace Mac
