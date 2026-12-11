@@ -49,8 +49,11 @@ extension NKError {
             return true
         }
         let nsError = error as NSError
-        return nsError.domain == streamingChunkedUploadErrorDomain
-            && nsError.code == (NKError.chunkUploadPlanMismatch.error as NSError).code
+        guard nsError.domain == streamingChunkedUploadErrorDomain else {
+            return false
+        }
+        return nsError.code == (NKError.chunkUploadPlanMismatch.error as NSError).code
+            || nsError.code == (NKError.chunkUploadIncompleteOnServer.error as NSError).code
     }
 
     ///

@@ -32,8 +32,11 @@ import NextcloudKit
 /// The server requests a streaming chunked upload needs. `NextcloudKit` provides them; tests use a fake.
 protocol ChunkUploadTransport {
     /// Makes sure the server-side chunk folder exists: reads it and creates it (MKCOL) when it is missing.
-    /// `created` tells whether it had to be created, i.e. holds no chunks.
-    func ensureChunkFolder(at url: String, options: NKRequestOptions) async -> (created: Bool, error: NKError)
+    /// `created` tells whether it had to be created, i.e. holds no chunks. `chunks` lists the chunk files already
+    /// in an existing folder (name → size in bytes), or is `nil` when the listing is not available.
+    func ensureChunkFolder(
+        at url: String, options: NKRequestOptions
+    ) async -> (created: Bool, chunks: [String: Int64]?, error: NKError)
 
     /// Uploads one chunk file (PUT).
     func uploadChunk(
@@ -102,6 +105,21 @@ extension NKError {
         code: -7003,
         userInfo: [NSLocalizedDescriptionKey: "Could not read the file to upload."]
     ))
+
+    /// The server could not join the chunks because some were missing or incomplete ("Chunks on server do not
+    /// sum up to …"). The upload must start over.
+    static let chunkUploadIncompleteOnServer = NKError(error: NSError(
+        domain: streamingChunkedUploadErrorDomain,
+        code: -7004,
+        userInfo: [NSLocalizedDescriptionKey: "Some upload chunks were missing on the server. The upload starts over."]
+    ))
+}
+
+/// Whether a failed final MOVE means the server's chunks do not add up to the file (Nextcloud's
+/// `ChunkingV2Plugin`: "Chunks on server do not sum up to X but to Y bytes"). Other 400 replies are left alone,
+/// so a permanent error is not turned into an endless re-upload.
+func isChunksIncompleteOnServerError(_ error: NKError) -> Bool {
+    error.errorCode == 400 && error.errorDescription.localizedCaseInsensitiveContains("do not sum up")
 }
 
 /// Splits a file into chunks of `chunkSize` bytes (the last one can be shorter), named "1", "2", ….
@@ -305,7 +323,9 @@ func streamChunkedUpload(
         return (nil, .cancelled)
     }
 
-    let (folderCreated, folderError) = await transport.ensureChunkFolder(at: chunkFolderUrl, options: chunkOptions)
+    let (folderCreated, serverChunks, folderError) = await transport.ensureChunkFolder(
+        at: chunkFolderUrl, options: chunkOptions
+    )
     guard folderError == .success else {
         logger.error("Could not read or create the chunk folder on the server.", [.error: folderError])
         return (nil, folderError)
@@ -316,6 +336,19 @@ func streamChunkedUpload(
     if folderCreated, chunksToUpload != plan {
         logger.info("The chunk folder on the server was gone. Uploading all chunks again.", [.url: localPath])
         chunksToUpload = plan
+    } else if !folderCreated, chunksToUpload != plan, let serverChunks {
+        // Resume: the stored list says which chunks are done, but the server may have lost some of them (seen
+        // after a dropped connection, knowledge/problems.md P23). Upload again every chunk that is not on the
+        // server with the right size, or the final MOVE fails with "Chunks on server do not sum up".
+        let pending = Set(chunksToUpload.map(\.fileName))
+        let missing = plan.filter { !pending.contains($0.fileName) && serverChunks[$0.fileName] != $0.length }
+        if !missing.isEmpty {
+            logger.info(
+                "Chunks recorded as uploaded are missing on the server. Uploading them again.",
+                [.name: missing.map(\.fileName).joined(separator: ","), .url: localPath]
+            )
+            chunksToUpload = (chunksToUpload + missing).sorted { $0.offset < $1.offset }
+        }
     }
 
     // Chunk files left by an earlier attempt are never needed: chunks are written again from the source.
@@ -427,6 +460,9 @@ func streamChunkedUpload(
 
     guard moveError == .success else {
         logger.error("The server could not assemble the uploaded chunks.", [.error: moveError])
+        if isChunksIncompleteOnServerError(moveError) {
+            return (nil, .chunkUploadIncompleteOnServer)
+        }
         return (nil, moveError)
     }
 
