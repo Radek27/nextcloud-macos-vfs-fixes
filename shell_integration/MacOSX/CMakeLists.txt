@@ -183,6 +183,10 @@ if(APPLE)
             # File provider badge icon asset for items marked as "Always keep downloaded"
             install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/KeepDownloaded.icns
                 DESTINATION ${OWNCLOUD_OSX_BUNDLE}/Contents/Resources)
+
+            # File provider badge icon asset for items locked on the server so that they cannot be edited here
+            install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/Locked.icns
+                DESTINATION ${OWNCLOUD_OSX_BUNDLE}/Contents/Resources)
         endif()
     endif()
 endif()
