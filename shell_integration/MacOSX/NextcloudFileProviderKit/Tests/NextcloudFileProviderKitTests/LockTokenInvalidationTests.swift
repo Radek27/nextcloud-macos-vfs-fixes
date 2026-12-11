@@ -178,6 +178,68 @@ final class LockTokenInvalidationTests: NextcloudFileProviderKitTestCase {
             "Lock token must be preserved when path has not changed"
         )
     }
+
+    /// An enumeration of the folder while an upload of a locked document is in progress (the row is then marked as not
+    /// uploaded) must not treat the document as new and drop our lock token: that made our own lock block the
+    /// document locally ("Locked", read-only) right after a save.
+    func testFolderReadDuringUploadKeepsLockToken() throws {
+        let account = Account(user: "test", id: "t", serverUrl: "https://example.com", password: "")
+        var local = SendableItemMetadata(ocId: "locked-doc", fileName: "Nákup.xlsx", account: account)
+        local.etag = "before-upload"
+        local.lock = true
+        local.lockOwner = account.id
+        local.lockOwnerType = NKLockType.token.rawValue
+        local.lockToken = "files_lock/our-token"
+        local.downloaded = true
+        local.uploaded = false
+        local.status = Status.uploading.rawValue
+        Self.dbManager.addItemMetadata(local)
+
+        var server = local
+        server.etag = "after-upload"
+        server.lockToken = nil
+        server.uploaded = true
+        server.status = Status.normal.rawValue
+
+        let result = Self.dbManager.depth1ReadUpdateItemMetadatas(
+            account: account.ncKitAccount,
+            serverUrl: account.davFilesUrl,
+            updatedMetadatas: [server],
+            keepExistingDownloadState: true
+        )
+
+        XCTAssertEqual(result?.created.contains { $0.ocId == "locked-doc" }, false, "An existing row must not be recreated")
+        XCTAssertEqual(Self.dbManager.itemMetadata(ocId: "locked-doc")?.lockToken, "files_lock/our-token")
+    }
+
+    /// Once the upload finished, a changed server state updates the row but still keeps our lock token.
+    func testFolderReadAfterUploadKeepsLockToken() throws {
+        let account = Account(user: "test", id: "t", serverUrl: "https://example.com", password: "")
+        var local = SendableItemMetadata(ocId: "locked-doc-2", fileName: "doc.xlsx", account: account)
+        local.etag = "old"
+        local.lock = true
+        local.lockOwner = account.id
+        local.lockOwnerType = NKLockType.token.rawValue
+        local.lockToken = "files_lock/our-token-2"
+        local.downloaded = true
+        local.uploaded = true
+        Self.dbManager.addItemMetadata(local)
+
+        var server = local
+        server.etag = "new"
+        server.lockToken = nil
+
+        _ = Self.dbManager.depth1ReadUpdateItemMetadatas(
+            account: account.ncKitAccount,
+            serverUrl: account.davFilesUrl,
+            updatedMetadatas: [server],
+            keepExistingDownloadState: true
+        )
+
+        let stored = Self.dbManager.itemMetadata(ocId: "locked-doc-2")
+        XCTAssertEqual(stored?.etag, "new")
+        XCTAssertEqual(stored?.lockToken, "files_lock/our-token-2")
+    }
 }
 
 // MARK: - NKError extensions (Fix 3)
