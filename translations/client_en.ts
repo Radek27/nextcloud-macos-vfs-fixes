@@ -8571,28 +8571,4 @@ This is a new, experimental mode. If you decide to use it, please report any iss
         <translation type="unfinished"></translation>
     </message>
 </context>
-<context>
-    <name>SyncStatusLine</name>
-    <message numerus="yes">
-        <source>Syncing %n file(s)</source>
-        <translation>
-            <numerusform>Syncing %n file</numerusform>
-            <numerusform>Syncing %n files</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>Uploading %n file(s)</source>
-        <translation>
-            <numerusform>Uploading %n file</numerusform>
-            <numerusform>Uploading %n files</numerusform>
-        </translation>
-    </message>
-    <message numerus="yes">
-        <source>Downloading %n file(s)</source>
-        <translation>
-            <numerusform>Downloading %n file</numerusform>
-            <numerusform>Downloading %n files</numerusform>
-        </translation>
-    </message>
-</context>
 </TS>
