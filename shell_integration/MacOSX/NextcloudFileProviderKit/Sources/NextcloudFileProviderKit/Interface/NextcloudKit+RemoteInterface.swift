@@ -458,4 +458,79 @@ struct NextcloudKitChunkUploadTransport: ChunkUploadTransport {
         let result = await kit.readFileOrFolderAsync(serverUrlFileName: url, depth: "0", account: account, options: options)
         return (result.files?.first, result.error)
     }
+
+    func listChunks(in folderUrl: String, options: NKRequestOptions) async -> [String: Int64]? {
+        // NextcloudKit's file list takes sizes from `oc:size`, which chunk files in the uploads folder do not have
+        // (all sizes came back wrong in P23). Ask for `getcontentlength` and read the reply here.
+        let body = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <d:propfind xmlns:d="DAV:"><d:prop><d:getcontentlength/><d:resourcetype/></d:prop></d:propfind>
+        """
+        let result = await kit.readFileOrFolderAsync(
+            serverUrlFileName: folderUrl, depth: "1", requestBody: body.data(using: .utf8), account: account, options: options
+        )
+        guard result.error == .success, let data = result.responseData?.data else {
+            return nil
+        }
+        return ChunkListingParser.parse(data)
+    }
+}
+
+/// Reads chunk names and sizes from a PROPFIND reply (`d:href` + `d:getcontentlength`). Folders are skipped.
+final class ChunkListingParser: NSObject, XMLParserDelegate {
+    private var chunks: [String: Int64] = [:]
+    private var href = ""
+    private var length: Int64?
+    private var isCollection = false
+    private var text = ""
+
+    static func parse(_ data: Data) -> [String: Int64]? {
+        let delegate = ChunkListingParser()
+        let parser = XMLParser(data: data)
+        parser.shouldProcessNamespaces = true
+        parser.delegate = delegate
+        return parser.parse() ? delegate.chunks : nil
+    }
+
+    func parser(
+        _: XMLParser, didStartElement elementName: String, namespaceURI _: String?, qualifiedName _: String?,
+        attributes _: [String: String] = [:]
+    ) {
+        text = ""
+        switch elementName {
+        case "response":
+            href = ""
+            length = nil
+            isCollection = false
+        case "collection":
+            isCollection = true
+        default:
+            break
+        }
+    }
+
+    func parser(_: XMLParser, foundCharacters string: String) {
+        text += string
+    }
+
+    func parser(_: XMLParser, didEndElement elementName: String, namespaceURI _: String?, qualifiedName _: String?) {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch elementName {
+        case "href":
+            href = value
+        case "getcontentlength":
+            if let size = Int64(value) {
+                length = size
+            }
+        case "response":
+            let trimmed = href.hasSuffix("/") ? String(href.dropLast()) : href
+            let name = (trimmed as NSString).lastPathComponent.removingPercentEncoding ?? ""
+            if !isCollection, !name.isEmpty, let length {
+                chunks[name] = length
+            }
+        default:
+            break
+        }
+        text = ""
+    }
 }

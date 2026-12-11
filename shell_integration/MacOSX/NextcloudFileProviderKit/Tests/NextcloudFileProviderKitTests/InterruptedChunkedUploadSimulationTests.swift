@@ -12,27 +12,46 @@ import XCTest
 
 ///
 /// A server that keeps chunk folders between upload attempts and assembles them on MOVE, like Nextcloud's
-/// chunking v2: chunks are joined in numeric order, and the result must have the announced `OC-Total-Length`.
+/// chunking: chunks are joined in numeric order, and the result must have the announced `OC-Total-Length`.
+///
+/// It also has a clock and models what the live tests showed (knowledge/problems.md P23): when a chunk PUT is cut
+/// off, the server's side of that request lives on until it times out, and then deletes the chunk file at that
+/// path, even a good copy uploaded in the meantime. A timed-out request fires at the start of the next request.
 ///
 private final class SimulatedChunkServer: ChunkUploadTransport, @unchecked Sendable {
     private(set) var chunkFolders: [String: [String: Data]] = [:]
     private(set) var files: [String: Data] = [:]
     private(set) var putNames: [String] = []
+    private(set) var listCount = 0
+    private(set) var deletedFolders: [String] = []
+
+    /// Seconds since the start of the test. Each chunk PUT takes `putDuration`.
+    var clock: TimeInterval = 0
+    let putDuration: TimeInterval = 5
+    /// How long the server keeps a cut-off PUT alive (the proxy's body timeout).
+    var deadRequestTimeout: TimeInterval = 60
 
     /// After this many successful chunk PUTs the network "drops" (error -1005). `nil`: never.
     var successfulPutsBeforeNetworkLoss: Int?
 
-    /// Chunks whose PUT was cut off, per folder. Like the real server (P23), later PUTs of such a chunk in the
-    /// same folder report success but are not stored; only deleting the folder clears it.
-    private(set) var brokenChunks: [String: Set<String>] = [:]
-    private(set) var deletedFolders: [String] = []
+    private var deadRequests: [(folder: String, name: String, deadline: TimeInterval)] = []
+
+    private func endTimedOutRequests() {
+        deadRequests.removeAll { request in
+            guard clock >= request.deadline else {
+                return false
+            }
+            chunkFolders[request.folder]?[request.name] = nil
+            return true
+        }
+    }
 
     func ensureChunkFolder(
         at url: String, startFresh: Bool, options _: NKRequestOptions
     ) async -> (created: Bool, error: NKError) {
+        endTimedOutRequests()
         if startFresh, chunkFolders[url] != nil {
             chunkFolders[url] = nil
-            brokenChunks[url] = nil
             deletedFolders.append(url)
         }
         if chunkFolders[url] != nil {
@@ -50,27 +69,29 @@ private final class SimulatedChunkServer: ChunkUploadTransport, @unchecked Senda
         taskHandler _: @escaping (URLSessionTask) -> Void,
         progressHandler _: @escaping (Int64) -> Void
     ) async -> NKError {
+        endTimedOutRequests()
         let separator = url.lastIndex(of: "/")!
         let folder = String(url[..<separator])
         let name = String(url[url.index(after: separator)...])
 
         if let limit = successfulPutsBeforeNetworkLoss, putNames.count >= limit {
-            brokenChunks[folder, default: []].insert(name)
+            clock += 1
+            deadRequests.append((folder, name, clock + deadRequestTimeout))
             return NKError(errorCode: -1005, errorDescription: "The network connection was lost.")
         }
         guard chunkFolders[folder] != nil else {
             return NKError(errorCode: 404, errorDescription: "Chunk folder missing")
         }
-        if brokenChunks[folder]?.contains(name) != true {
-            chunkFolders[folder]?[name] = try? Data(contentsOf: URL(fileURLWithPath: localPath))
-        }
+        chunkFolders[folder]?[name] = try? Data(contentsOf: URL(fileURLWithPath: localPath))
         putNames.append(name)
+        clock += putDuration
         return .success
     }
 
     func assembleChunks(
         from sourceUrl: String, to destinationUrl: String, fileSize _: Int64, options: NKRequestOptions
     ) async -> (file: NKFile?, error: NKError) {
+        endTimedOutRequests()
         let folder = String(sourceUrl.dropLast("/.file".count))
         guard let chunks = chunkFolders[folder] else {
             return (nil, NKError(errorCode: 404, errorDescription: "Chunk folder missing"))
@@ -80,8 +101,12 @@ private final class SimulatedChunkServer: ChunkUploadTransport, @unchecked Senda
             .sorted { Int($0)! < Int($1)! }
             .reduce(into: Data()) { $0.append(chunks[$1]!) }
 
-        guard String(assembled.count) == options.customHeader?["OC-Total-Length"] else {
-            return (nil, NKError(errorCode: 400, errorDescription: "Assembled size does not match OC-Total-Length"))
+        let expected = options.customHeader?["OC-Total-Length"] ?? ""
+        guard String(assembled.count) == expected else {
+            return (nil, NKError(
+                errorCode: 400,
+                errorDescription: "Chunks on server do not sum up to \(expected) but to \(assembled.count) bytes"
+            ))
         }
 
         files[destinationUrl] = assembled
@@ -91,6 +116,12 @@ private final class SimulatedChunkServer: ChunkUploadTransport, @unchecked Senda
 
     func readFile(at _: String, options _: NKRequestOptions) async -> (file: NKFile?, error: NKError) {
         (nil, NKError(errorCode: 404, errorDescription: "Not found"))
+    }
+
+    func listChunks(in folderUrl: String, options _: NKRequestOptions) async -> [String: Int64]? {
+        endTimedOutRequests()
+        listCount += 1
+        return chunkFolders[folderUrl]?.mapValues { Int64($0.count) }
     }
 
     func resetPutLog() {
@@ -112,6 +143,8 @@ final class InterruptedChunkedUploadSimulationTests: NextcloudFileProviderKitTes
     private var dbManager: FilesDatabaseManager!
     private var remoteInterface: MockRemoteInterface!
     private var server: SimulatedChunkServer!
+    /// The extension's in-memory record of cut-off chunks; replaced to simulate an extension restart.
+    private var registry = InterruptedChunkRegistry()
     private var fileUrl: URL!
     private var remotePath: String!
 
@@ -130,7 +163,8 @@ final class InterruptedChunkedUploadSimulationTests: NextcloudFileProviderKitTes
 
         let server = server!
         let logger = logger
-        remoteInterface.chunkedUploadOverride = { localPath, remotePath, uploadId, chunkSize, remaining, chunksDirectory, started, completed in
+        registry = InterruptedChunkRegistry()
+        remoteInterface.chunkedUploadOverride = { [unowned self] localPath, remotePath, uploadId, chunkSize, remaining, chunksDirectory, started, completed in
             await streamChunkedUpload(
                 localPath: localPath,
                 chunkFolderUrl: "https://cloud.example.com/remote.php/dav/uploads/user/" + uploadId,
@@ -148,7 +182,11 @@ final class InterruptedChunkedUploadSimulationTests: NextcloudFileProviderKitTes
                 },
                 chunkUploadCompleteHandler: { chunk in
                     completed(RemoteFileChunk(ncKitChunk: chunk, remoteChunkStoreFolderName: uploadId))
-                }
+                },
+                interruptedChunks: self.registry,
+                quietPeriod: 90,
+                now: { Date(timeIntervalSince1970: server.clock) },
+                wait: { server.clock += $0 }
             )
         }
 
@@ -186,47 +224,83 @@ final class InterruptedChunkedUploadSimulationTests: NextcloudFileProviderKitTes
         ).remoteError
     }
 
-    /// Network drops after 2 of 4 chunks; the item is left in the upload-error state, then the Mac restarts and
-    /// the extension runs its startup cleanup.
-    private func interruptedUploadThenRestart(original: Data, modificationDate: Date) async throws {
+    /// Network drops after 2 of 4 chunks (chunk 3 is cut off at t = 11 s, the server deletes it at t = 71 s). The
+    /// network is back after `offline` seconds. With `restart`, the item is left in the upload-error state and
+    /// the extension restarts (losing its memory of the cut-off chunk) and runs its startup cleanup.
+    private func interruptedUpload(
+        original: Data, modificationDate: Date, offline: TimeInterval = 50, restart: Bool = true
+    ) async throws {
         try writeFile(original, modificationDate: modificationDate)
         server.successfulPutsBeforeNetworkLoss = 2
 
         let error = await uploadFile(modificationDate: modificationDate)
-        XCTAssertEqual(error, .chunkUploadInterrupted)
+        XCTAssertEqual(error.errorCode, -1005)
         XCTAssertEqual(server.putNames, ["1", "2"])
         XCTAssertNil(server.files[remotePath])
 
-        if var metadata = dbManager.itemMetadata(ocId: itemIdentifier) {
-            metadata.status = Status.uploadError.rawValue
-            dbManager.addItemMetadata(metadata)
+        if restart {
+            if var metadata = dbManager.itemMetadata(ocId: itemIdentifier) {
+                metadata.status = Status.uploadError.rawValue
+                dbManager.addItemMetadata(metadata)
+            }
+            registry = InterruptedChunkRegistry()
+            cleanupAbandonedChunkUploads(usingRemoteInterface: remoteInterface, dbManager: dbManager, logger: logger)
         }
 
-        // Restart: the extension starts again and cleans up uploads that cannot be resumed.
-        cleanupAbandonedChunkUploads(usingRemoteInterface: remoteInterface, dbManager: dbManager, logger: logger)
+        server.clock += offline
         server.successfulPutsBeforeNetworkLoss = nil
         server.resetPutLog()
     }
 
-    func testRestartWithoutEditResumesAndUploadsOriginal() async throws {
+    /// The live case (P23 run 23:17): the resume finishes just before the server deletes the cut-off chunk.
+    func testNetworkLossResumesAndUploadsCutOffChunkLastAfterQuietPeriod() async throws {
         let original = bytes(35, startingAt: 0)
         let date = Date(timeIntervalSince1970: 1_700_000_000)
-        try await interruptedUploadThenRestart(original: original, modificationDate: date)
+        try await interruptedUpload(original: original, modificationDate: date, restart: false)
 
         let error = await uploadFile(modificationDate: date)
 
         XCTAssertEqual(error, .success)
-        XCTAssertEqual(
-            server.putNames, ["1", "2", "3", "4"],
-            "After a connection loss mid-chunk the upload starts over in a fresh chunk folder (P23)."
-        )
-        XCTAssertEqual(server.deletedFolders.count, 1, "The old chunk folder with the broken chunk is deleted.")
+        XCTAssertEqual(server.putNames, ["4", "3"], "Resumed, cut-off chunk last.")
+        XCTAssertGreaterThanOrEqual(server.clock, 11 + 90, "Chunk 3 went up only after the quiet period.")
+        XCTAssertEqual(server.listCount, 0)
+        XCTAssertTrue(server.deletedFolders.isEmpty)
+        XCTAssertEqual(server.files[remotePath], original)
+    }
+
+    /// After an extension restart the cut-off chunk is not known any more. The server deletes it after it was
+    /// uploaded again; the MOVE fails, and only that chunk is uploaded again.
+    func testRestartWithoutEditResumesAndRepairsDeletedChunk() async throws {
+        let original = bytes(35, startingAt: 0)
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        try await interruptedUpload(original: original, modificationDate: date)
+
+        let error = await uploadFile(modificationDate: date)
+
+        XCTAssertEqual(error, .success)
+        XCTAssertEqual(server.putNames, ["3", "4", "3"], "Only the chunk deleted by the server is sent again.")
+        XCTAssertEqual(server.listCount, 1)
+        XCTAssertEqual(server.files[remotePath], original)
+    }
+
+    /// The network comes back after the server already gave up on the cut-off PUT: a plain resume.
+    func testLongOutageResumesWithoutWaiting() async throws {
+        let original = bytes(35, startingAt: 0)
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        try await interruptedUpload(original: original, modificationDate: date, offline: 200, restart: false)
+        let clockBefore = server.clock
+
+        let error = await uploadFile(modificationDate: date)
+
+        XCTAssertEqual(error, .success)
+        XCTAssertEqual(server.putNames, ["4", "3"])
+        XCTAssertEqual(server.clock, clockBefore + 2 * server.putDuration, "No waiting.")
         XCTAssertEqual(server.files[remotePath], original)
     }
 
     func testRestartThenEditWithOtherSizeUploadsEditedFile() async throws {
         let date = Date(timeIntervalSince1970: 1_700_000_000)
-        try await interruptedUploadThenRestart(original: bytes(35, startingAt: 0), modificationDate: date)
+        try await interruptedUpload(original: bytes(35, startingAt: 0), modificationDate: date)
 
         let edited = bytes(47, startingAt: 100)
         let editDate = date.addingTimeInterval(600)
@@ -240,7 +314,7 @@ final class InterruptedChunkedUploadSimulationTests: NextcloudFileProviderKitTes
 
     func testRestartThenEditWithSameSizeUploadsEditedFile() async throws {
         let date = Date(timeIntervalSince1970: 1_700_000_000)
-        try await interruptedUploadThenRestart(original: bytes(35, startingAt: 0), modificationDate: date)
+        try await interruptedUpload(original: bytes(35, startingAt: 0), modificationDate: date)
 
         let edited = bytes(35, startingAt: 100)
         let editDate = date.addingTimeInterval(600)
@@ -256,7 +330,7 @@ final class InterruptedChunkedUploadSimulationTests: NextcloudFileProviderKitTes
     /// `rsync -t`). Same size and same time look like the same file.
     func testRestartThenEditKeepingSizeAndModificationTimeUploadsEditedFile() async throws {
         let date = Date(timeIntervalSince1970: 1_700_000_000)
-        try await interruptedUploadThenRestart(original: bytes(35, startingAt: 0), modificationDate: date)
+        try await interruptedUpload(original: bytes(35, startingAt: 0), modificationDate: date)
 
         let edited = bytes(35, startingAt: 100)
         try writeFile(edited, modificationDate: date)
