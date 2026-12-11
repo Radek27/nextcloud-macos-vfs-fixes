@@ -235,6 +235,10 @@ set(client_SRCS
     tray/svgimageprovider.cpp
     activity/syncstatussummary.h
     activity/syncstatussummary.cpp
+    activity/syncfiletransfer.h
+    activity/syncfiletransfer.cpp
+    activity/syncfiletransfersmodel.h
+    activity/syncfiletransfersmodel.cpp
     activity/activitydata.h
     activity/activitydata.cpp
     activity/activitylistmodel.h

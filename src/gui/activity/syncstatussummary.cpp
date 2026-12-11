@@ -104,6 +104,7 @@ SyncStatusSummary::SyncStatusSummary(QObject *parent)
     if (const auto monitor = Mac::FileProvider::instance()->syncProgressMonitor()) {
         // Every reading, and once a second while something moves.
         connect(monitor, &Mac::SyncProgressMonitor::lineChanged, this, &SyncStatusSummary::onFileProviderTransferChanged);
+        connect(monitor, &Mac::SyncProgressMonitor::fileTransfersChanged, this, &SyncStatusSummary::onFileProviderFileTransfersChanged);
     }
 #endif
 }
@@ -136,9 +137,11 @@ void SyncStatusSummary::loadForAccount(const AccountStatePtr &accountState)
     clearFolderErrors();
     connectToFoldersProgress(FolderMan::instance()->map());
     setTransfer({});
+    _fileTransfers->setTransfers({});
     initSyncState();
 #ifdef BUILD_FILE_PROVIDER_MODULE
     onFileProviderTransferChanged(accountState->account()->fileProviderDomainIdentifier());
+    onFileProviderFileTransfersChanged(accountState->account()->fileProviderDomainIdentifier());
 #endif
 }
 
@@ -388,7 +391,22 @@ void SyncStatusSummary::onFileProviderTransferChanged(const QString &domainIdent
     }
     setTransfer({line.visible, line.title, line.timeLeft, line.detail, line.summary, line.failed, line.fraction});
 }
+
+void SyncStatusSummary::onFileProviderFileTransfersChanged(const QString &domainIdentifier)
+{
+    if (!_accountState || domainIdentifier.isEmpty() || domainIdentifier != _accountState->account()->fileProviderDomainIdentifier()) {
+        return;
+    }
+    if (const auto monitor = Mac::FileProvider::instance()->syncProgressMonitor()) {
+        _fileTransfers->setTransfers(monitor->fileTransfers(domainIdentifier));
+    }
+}
 #endif
+
+SyncFileTransfersModel *SyncStatusSummary::fileTransfers() const
+{
+    return _fileTransfers;
+}
 
 bool SyncStatusSummary::transferActive() const
 {
