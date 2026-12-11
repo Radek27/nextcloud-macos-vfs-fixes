@@ -22,21 +22,24 @@ private final class SimulatedChunkServer: ChunkUploadTransport, @unchecked Senda
     /// After this many successful chunk PUTs the network "drops" (error -1005). `nil`: never.
     var successfulPutsBeforeNetworkLoss: Int?
 
+    /// Chunks whose PUT was cut off, per folder. Like the real server (P23), later PUTs of such a chunk in the
+    /// same folder report success but are not stored; only deleting the folder clears it.
+    private(set) var brokenChunks: [String: Set<String>] = [:]
+    private(set) var deletedFolders: [String] = []
+
     func ensureChunkFolder(
-        at url: String, options _: NKRequestOptions
-    ) async -> (created: Bool, chunks: [String: Int64]?, error: NKError) {
-        if let folder = chunkFolders[url] {
-            return (false, folder.mapValues { Int64($0.count) }, .success)
+        at url: String, startFresh: Bool, options _: NKRequestOptions
+    ) async -> (created: Bool, error: NKError) {
+        if startFresh, chunkFolders[url] != nil {
+            chunkFolders[url] = nil
+            brokenChunks[url] = nil
+            deletedFolders.append(url)
+        }
+        if chunkFolders[url] != nil {
+            return (false, .success)
         }
         chunkFolders[url] = [:]
-        return (true, [:], .success)
-    }
-
-    /// Removes one chunk from every chunk folder, as a server might after a dropped connection.
-    func loseChunk(named name: String) {
-        for key in chunkFolders.keys {
-            chunkFolders[key]?[name] = nil
-        }
+        return (true, .success)
     }
 
     func uploadChunk(
@@ -47,17 +50,20 @@ private final class SimulatedChunkServer: ChunkUploadTransport, @unchecked Senda
         taskHandler _: @escaping (URLSessionTask) -> Void,
         progressHandler _: @escaping (Int64) -> Void
     ) async -> NKError {
-        if let limit = successfulPutsBeforeNetworkLoss, putNames.count >= limit {
-            return NKError(errorCode: -1005, errorDescription: "The network connection was lost.")
-        }
-
         let separator = url.lastIndex(of: "/")!
         let folder = String(url[..<separator])
         let name = String(url[url.index(after: separator)...])
+
+        if let limit = successfulPutsBeforeNetworkLoss, putNames.count >= limit {
+            brokenChunks[folder, default: []].insert(name)
+            return NKError(errorCode: -1005, errorDescription: "The network connection was lost.")
+        }
         guard chunkFolders[folder] != nil else {
             return NKError(errorCode: 404, errorDescription: "Chunk folder missing")
         }
-        chunkFolders[folder]?[name] = try? Data(contentsOf: URL(fileURLWithPath: localPath))
+        if brokenChunks[folder]?.contains(name) != true {
+            chunkFolders[folder]?[name] = try? Data(contentsOf: URL(fileURLWithPath: localPath))
+        }
         putNames.append(name)
         return .success
     }
@@ -187,7 +193,7 @@ final class InterruptedChunkedUploadSimulationTests: NextcloudFileProviderKitTes
         server.successfulPutsBeforeNetworkLoss = 2
 
         let error = await uploadFile(modificationDate: modificationDate)
-        XCTAssertEqual(error.errorCode, -1005)
+        XCTAssertEqual(error, .chunkUploadInterrupted)
         XCTAssertEqual(server.putNames, ["1", "2"])
         XCTAssertNil(server.files[remotePath])
 
@@ -210,21 +216,11 @@ final class InterruptedChunkedUploadSimulationTests: NextcloudFileProviderKitTes
         let error = await uploadFile(modificationDate: date)
 
         XCTAssertEqual(error, .success)
-        XCTAssertEqual(server.putNames, ["3", "4"], "Only the chunks the server does not have yet are sent.")
-        XCTAssertEqual(server.files[remotePath], original)
-    }
-
-    /// P23: after the dropped connection the server no longer has chunk 2, although it was recorded as uploaded.
-    func testRestartWithChunkLostOnServerUploadsItAgain() async throws {
-        let original = bytes(35, startingAt: 0)
-        let date = Date(timeIntervalSince1970: 1_700_000_000)
-        try await interruptedUploadThenRestart(original: original, modificationDate: date)
-        server.loseChunk(named: "2")
-
-        let error = await uploadFile(modificationDate: date)
-
-        XCTAssertEqual(error, .success)
-        XCTAssertEqual(server.putNames, ["2", "3", "4"])
+        XCTAssertEqual(
+            server.putNames, ["1", "2", "3", "4"],
+            "After a connection loss mid-chunk the upload starts over in a fresh chunk folder (P23)."
+        )
+        XCTAssertEqual(server.deletedFolders.count, 1, "The old chunk folder with the broken chunk is deleted.")
         XCTAssertEqual(server.files[remotePath], original)
     }
 
