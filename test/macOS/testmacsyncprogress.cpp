@@ -260,7 +260,7 @@ private Q_SLOTS:
         snapshot.totalFiles = 1;
         const auto line = SyncStatusLine::fromTransfers({snapshot, 2.0 * megabyte}, {download(1, 1, 1, 1), std::nullopt});
         QVERIFY(line.visible);
-        QCOMPARE(line.title, u"Uploading 1 file(s)"_s);
+        QCOMPARE(line.title, u"Uploading 1 file"_s);
         QCOMPARE(line.detail,
                  u"↑ %1 of %2 (%3/s)"_s.arg(OCC::Utility::octetsToString(250 * megabyte),
                                             OCC::Utility::octetsToString(1000 * megabyte),
@@ -274,7 +274,7 @@ private Q_SLOTS:
     {
         // Folder and package downloads count files as units: no sizes, speed or time left.
         const auto line = SyncStatusLine::fromTransfers({upload(1, 1), std::nullopt}, {download(4, 8, 4, 8), 1.0});
-        QCOMPARE(line.title, u"Downloading 4 file(s)"_s);
+        QCOMPARE(line.title, u"Downloading 4 files"_s);
         QCOMPARE(line.detail, u"↓ 4 of 8 files"_s);
         QVERIFY(line.timeLeft.isEmpty());
         QCOMPARE(line.fraction, 0.5);
@@ -287,7 +287,7 @@ private Q_SLOTS:
         uploading.totalFiles = 100;
         const auto downloading = download(10, 40, 0, 1);
         const auto line = SyncStatusLine::fromTransfers({uploading, std::nullopt}, {downloading, 10.0});
-        QCOMPARE(line.title, u"Syncing 15 file(s)"_s);
+        QCOMPARE(line.title, u"Syncing 15 files"_s);
         QCOMPARE(line.detail,
                  u"↑ 86 of 100 files · ↓ %1 of %2 (%3/s)"_s.arg(OCC::Utility::octetsToString(10),
                                                                 OCC::Utility::octetsToString(40),
@@ -305,7 +305,7 @@ private Q_SLOTS:
         snapshot.totalFiles = 2;
         const auto line = SyncStatusLine::fromTransfers({snapshot, std::nullopt}, {download(1, 1, 1, 1), std::nullopt});
         QVERIFY(line.visible);
-        QCOMPARE(line.title, u"Uploading 2 file(s)"_s);
+        QCOMPARE(line.title, u"Uploading 2 files"_s);
         QVERIFY(line.timeLeft.isEmpty());
         QCOMPARE(line.fraction, -1.0);
     }
