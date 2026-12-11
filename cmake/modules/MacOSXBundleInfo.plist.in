@@ -84,6 +84,18 @@
             <key>UTTypeIconFile</key>
             <string>KeepDownloaded.icns</string>
         </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.locked</string>
+            <key>UTTypeDescription</key>
+            <string>Locked</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Locked.icns</string>
+        </dict>
     </array>
     <key>CFBundleDocumentTypes</key>
     <array>
