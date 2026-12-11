@@ -179,6 +179,7 @@ nextcloud_add_test(ActivityListModel)
 nextcloud_add_test(SortedActivityListModel)
 nextcloud_add_test(DownloadedItemsModel)
 nextcloud_add_test(ActivityData)
+nextcloud_add_test(SyncFileTransfers)
 add_executable(ActivitiesWindowQmlTest
     qml/activitieswindow/activitieswindowqmltest.cpp
 )

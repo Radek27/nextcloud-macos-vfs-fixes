@@ -9,6 +9,7 @@
 #include "accountfwd.h"
 #include "accountstate.h"
 #include "folderman.h"
+#include "syncfiletransfersmodel.h"
 
 #include <theme.h>
 #include <folder.h>
@@ -32,6 +33,7 @@ class SyncStatusSummary : public QObject
     Q_PROPERTY(QString transferTimeLeft READ transferTimeLeft NOTIFY transferChanged)
     Q_PROPERTY(QString transferSummary READ transferSummary NOTIFY transferChanged)
     Q_PROPERTY(QString transferFailed READ transferFailed NOTIFY transferChanged)
+    Q_PROPERTY(QAbstractListModel *fileTransfers READ fileTransfers CONSTANT)
 
 public:
     /// What the macOS File Provider uploads or downloads right now (the menu-bar popup's sync row).
@@ -58,6 +60,8 @@ public:
     [[nodiscard]] QString transferTimeLeft() const;
     [[nodiscard]] QString transferSummary() const;
     [[nodiscard]] QString transferFailed() const;
+    /// The files of the account that are uploading or downloading right now (macOS File Provider only).
+    [[nodiscard]] SyncFileTransfersModel *fileTransfers() const;
 
     /**
      * @brief Shows @p transfer instead of the sync state while it is active, and goes back to the sync state after it.
@@ -98,6 +102,7 @@ private:
     void onFileProviderDomainSyncStateChanged(const AccountPtr &account, const SyncResult::Status status);
     /// Follows the File Provider's uploads and downloads of this account (Mac::SyncProgressMonitor).
     void onFileProviderTransferChanged(const QString &domainIdentifier);
+    void onFileProviderFileTransfersChanged(const QString &domainIdentifier);
 #endif
 
     void setSyncState(const SyncResult::Status state);
@@ -136,5 +141,6 @@ private:
     QString _syncStatusDetailString;
     bool _needsSandboxReapproval = false;
     Transfer _transfer;
+    SyncFileTransfersModel *_fileTransfers = new SyncFileTransfersModel(this);
 };
 }

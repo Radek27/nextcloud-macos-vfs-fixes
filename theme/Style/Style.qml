@@ -317,6 +317,10 @@ QtObject {
     property int progressBarContentBorderWidth: 1
     property int progressBarBackgroundBorderWidth: 1
 
+    // "Syncing now" list above the Activities status bar: rows shown before it scrolls, and the height of each row's bar
+    readonly property int syncingNowMaximumVisibleRows: 7
+    readonly property int syncingNowProgressBarHeight: 5
+
     property int newActivitiesButtonWidth: 150
     property int newActivitiesButtonHeight: 40
 

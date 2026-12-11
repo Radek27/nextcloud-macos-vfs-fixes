@@ -107,8 +107,8 @@ SyncStatusLine SyncStatusLine::fromTransfers(const Transfer &upload, const Trans
     int fractionCount = 0;
     for (const auto *transfer : std::as_const(active)) {
         remainingFiles += transfer->snapshot.remainingFiles();
-        // The system tells how many files are not done, not how many are moving. One file per direction is taken
-        // as moving, so this is an estimate.
+        // The system tells how many files are not done, not how many are moving. Without the extension's list one
+        // file per direction is taken as moving, so this is an estimate.
         waitingFiles += std::max<qint64>(0, transfer->snapshot.remainingFiles() - 1);
         finishing = finishing || transfer->finishing;
         const auto stalled = transfer->unitsPerSecond && *transfer->unitsPerSecond <= 0.0 && !transfer->held && !transfer->finishing;
@@ -152,6 +152,9 @@ SyncStatusLine SyncStatusLine::fromTransfers(const Transfer &upload, const Trans
     line.detail = details.join(separator);
 
     QStringList summary;
+    if (account.filesMoving) {
+        waitingFiles = std::max<qint64>(0, remainingFiles - *account.filesMoving);
+    }
     if (waitingFiles > 0) {
         //: Files not started yet, in the menu-bar popup. %n = number of files.
         summary.append(tr("%n waiting", nullptr, static_cast<int>(std::min<qint64>(waitingFiles, std::numeric_limits<int>::max()))));

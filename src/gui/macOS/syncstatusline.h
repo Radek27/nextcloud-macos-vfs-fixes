@@ -42,6 +42,8 @@ public:
         int failedItems = 0;
         /// Bytes of downloaded files, or -1 while unknown.
         qint64 bytesOnThisMac = -1;
+        /// Files the extension reports as moving right now (both directions), or std::nullopt when it reported none.
+        std::optional<qint64> filesMoving;
     };
 
     /// False when nothing is transferred; the row is then hidden.

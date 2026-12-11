@@ -120,6 +120,18 @@ NS_ASSUME_NONNULL_BEGIN
  */
 - (void)reportItemSyncErrors:(NSString *)errorsJson totalCount:(NSInteger)totalCount forDomainIdentifier:(NSString *)domainIdentifier;
 
+/**
+ * @brief The file provider extension reports the files it is uploading or downloading right now.
+ *
+ * Sent with the full current list at most twice per second while it changes, and whenever the app connects; the app replaces what it shows for the
+ * domain with it. An empty list means nothing is moving. Only files the system has handed to the extension are listed, not the ones still queued.
+ *
+ * @param transfersJson A JSON array of objects with the string keys `identifier`, `relativePath`, `fileName`, `direction` (`upload` or `download`)
+ *                      and the integer keys `completedBytes` and `totalBytes`.
+ * @param domainIdentifier The file provider domain identifier for which the list is reported.
+ */
+- (void)reportTransfers:(NSString *)transfersJson forDomainIdentifier:(NSString *)domainIdentifier;
+
 @required
 
 /**

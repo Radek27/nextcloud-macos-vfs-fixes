@@ -18,4 +18,5 @@ QtObject {
     readonly property string transferTimeLeft: ""
     readonly property string transferSummary: ""
     readonly property string transferFailed: ""
+    readonly property var fileTransfers: null
 }

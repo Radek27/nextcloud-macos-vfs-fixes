@@ -76,6 +76,17 @@ import OSLog
     ///
     let itemSyncErrors = ItemSyncErrorReporter()
 
+    ///
+    /// The files being uploaded or downloaded right now, shown with their progress in the app. See ``TransferReporter``.
+    ///
+    lazy var transfers = TransferReporter { [weak self] json in
+        guard let self else {
+            return
+        }
+
+        app?.reportTransfers?(json, forDomainIdentifier: domain.identifier.rawValue)
+    }
+
     // Serialization state for `setupDomainAccount(…)`. See the method for details.
     private let setupLock = NSLock()
     private var pendingAccount: Account?
@@ -289,7 +300,18 @@ import OSLog
                 return
             }
 
+            let transfer = item.metadata.directory ? nil : transfers.begin(
+                identifier: itemIdentifier,
+                relativePath: relativePath(of: item.metadata, account: ncAccount),
+                fileName: item.metadata.fileName,
+                direction: .download,
+                expectedBytes: item.metadata.size,
+                progress: progress
+            )
             let (localUrl, updatedItem, error) = await item.fetchContents(domain: self.domain, progress: progress, dbManager: dbManager)
+            if let transfer {
+                transfers.end(transfer)
+            }
             removeSyncAction(actionId)
             completionHandler(localUrl, updatedItem, error)
         }
@@ -342,6 +364,20 @@ import OSLog
 
         let progress = Progress()
         Task {
+            let transfer = url == nil || Self.isDirectory(itemTemplate) ? nil : transfers.begin(
+                identifier: itemTemplate.itemIdentifier,
+                relativePath: relativePath(parent: itemTemplate.parentItemIdentifier, fileName: itemTemplate.filename, account: ncAccount, dbManager: dbManager),
+                fileName: itemTemplate.filename,
+                direction: .upload,
+                expectedBytes: itemTemplate.documentSize??.int64Value ?? 0,
+                progress: progress
+            )
+            defer {
+                if let transfer {
+                    transfers.end(transfer)
+                }
+            }
+
             let (item, error) = await Item.create(
                 basedOn: itemTemplate,
                 fields: fields,
@@ -460,6 +496,20 @@ import OSLog
                 )
                 completionHandler(item, [], false, error)
                 return
+            }
+
+            let transfer = !changedFields.contains(.contents) || newContents == nil || Self.isDirectory(item) ? nil : transfers.begin(
+                identifier: identifier,
+                relativePath: relativePath(of: existingItem.metadata, account: ncAccount),
+                fileName: item.filename,
+                direction: .upload,
+                expectedBytes: item.documentSize??.int64Value ?? 0,
+                progress: progress
+            )
+            defer {
+                if let transfer {
+                    transfers.end(transfer)
+                }
             }
 
             let (modifiedItem, error) = await existingItem.modify(
@@ -1133,6 +1183,7 @@ import OSLog
         reportRemoteChangesStalled()
         reportServerUnreachable()
         reportItemSyncErrors()
+        transfers.publishNow()
     }
 
     // MARK: Item sync errors
@@ -1168,6 +1219,13 @@ import OSLog
 
         logger.info("Item no longer fails; updating the app.", [.item: identifier])
         reportItemSyncErrors()
+    }
+
+    ///
+    /// Folders and packages are not listed as transfers: their progress counts files, not bytes.
+    ///
+    static func isDirectory(_ item: NSFileProviderItem) -> Bool {
+        item.contentType?.conforms(to: .directory) == true
     }
 
     ///
