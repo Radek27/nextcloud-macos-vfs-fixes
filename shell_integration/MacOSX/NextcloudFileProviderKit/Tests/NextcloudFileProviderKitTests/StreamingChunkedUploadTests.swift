@@ -22,6 +22,9 @@ private final class FakeChunkTransport: ChunkUploadTransport, @unchecked Sendabl
     }
 
     var chunkFolderExists = true
+    /// What the server reports as already in the chunk folder. `nil`: listing not available.
+    var serverChunks: [String: Int64]?
+    var moveError: NKError = .success
     var failingChunkName: String?
     var moveReturnsFile = true
     var readbackFile: NKFile?
@@ -31,12 +34,14 @@ private final class FakeChunkTransport: ChunkUploadTransport, @unchecked Sendabl
     private(set) var moveTimeout: TimeInterval?
     private(set) var readbackCount = 0
 
-    func ensureChunkFolder(at _: String, options _: NKRequestOptions) async -> (created: Bool, error: NKError) {
+    func ensureChunkFolder(
+        at _: String, options _: NKRequestOptions
+    ) async -> (created: Bool, chunks: [String: Int64]?, error: NKError) {
         if chunkFolderExists {
-            return (false, .success)
+            return (false, serverChunks, .success)
         }
         chunkFolderExists = true
-        return (true, .success)
+        return (true, [:], .success)
     }
 
     func uploadChunk(
@@ -65,6 +70,9 @@ private final class FakeChunkTransport: ChunkUploadTransport, @unchecked Sendabl
     ) async -> (file: NKFile?, error: NKError) {
         moveHeaders = options.customHeader ?? [:]
         moveTimeout = options.timeout
+        guard moveError == .success else {
+            return (nil, moveError)
+        }
         guard moveReturnsFile else {
             return (nil, .success)
         }
@@ -266,6 +274,56 @@ struct StreamingChunkedUploadTests {
 
         #expect(result.error == .success)
         #expect(transport.puts.map(\.name) == ["1", "2", "3", "4"])
+    }
+
+    @Test("A resume uploads again the chunks recorded as done that are missing on the server")
+    func resumeReuploadsChunksMissingOnServer() async {
+        let transport = FakeChunkTransport()
+        // Chunks 1 and 2 are recorded as done, but only 1 is on the server; 2 is there only partly.
+        transport.serverChunks = ["1": 10, "2": 4]
+
+        let result = await upload(transport: transport, remainingChunks: [(fileName: "4", size: 35), (fileName: "3", size: 30)])
+
+        #expect(result.error == .success)
+        #expect(transport.puts.map(\.name) == ["2", "3", "4"])
+        #expect(transport.puts.first?.data == content.subdata(in: 10 ..< 20))
+    }
+
+    @Test("A resume trusts the stored list when the server has every chunk recorded as done")
+    func resumeWithAllRecordedChunksOnServer() async {
+        let transport = FakeChunkTransport()
+        transport.serverChunks = ["1": 10, "2": 10]
+
+        let result = await upload(transport: transport, remainingChunks: [(fileName: "3", size: 30), (fileName: "4", size: 35)])
+
+        #expect(result.error == .success)
+        #expect(transport.puts.map(\.name) == ["3", "4"])
+    }
+
+    @Test("\"Chunks on server do not sum up\" from the MOVE restarts the upload with a transient error")
+    func incompleteChunksOnServerRestarts() async {
+        let transport = FakeChunkTransport()
+        transport.moveError = NKError(
+            errorCode: 400,
+            errorDescription: "Chunks on server do not sum up to 1073741824 but to 864026624 bytes"
+        )
+
+        let result = await upload(transport: transport)
+
+        #expect(result.error == .chunkUploadIncompleteOnServer)
+        #expect(result.error.mustRestartChunkedUpload)
+        #expect(result.error.transientItemError != nil)
+    }
+
+    @Test("Another 400 from the MOVE is returned unchanged")
+    func otherBadRequestFromMoveIsKept() async {
+        let transport = FakeChunkTransport()
+        transport.moveError = NKError(errorCode: 400, errorDescription: "Invalid file name")
+
+        let result = await upload(transport: transport)
+
+        #expect(result.error.errorCode == 400)
+        #expect(!result.error.mustRestartChunkedUpload)
     }
 
     // MARK: - Failures
