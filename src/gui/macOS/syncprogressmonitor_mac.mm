@@ -8,8 +8,12 @@
 #include "account.h"
 #include "accountmanager.h"
 #include "accountstate.h"
+#include "fileprovider.h"
+#include "fileproviderservice.h"
 #include "fileprovidersettingscontroller.h"
 #include "fileproviderutils.h"
+#include "materialiseditems.h"
+#include "syncprogresshold.h"
 #include "syncprogresslogthrottle.h"
 #include "syncprogresssnapshot_mac.h"
 #include "syncspeedestimator.h"
@@ -20,7 +24,9 @@
 #include <QHash>
 #include <QLoggingCategory>
 #include <QPointer>
+
 #include <QSet>
+#include <optional>
 
 #import <FileProvider/FileProvider.h>
 
@@ -42,6 +48,10 @@ using namespace std::chrono_literals;
 constexpr auto domainsCheckInterval = 10s;
 // At most one log line per domain and kind in this time.
 constexpr auto logInterval = 1s;
+// While something transfers the listeners hear this often, also without new readings (to show a stall).
+constexpr auto tickInterval = 1s;
+// The size of the downloaded files is measured again at most this often; it lists every downloaded file.
+constexpr auto downloadedSizeInterval = 1min;
 
 /// Runs @p function on the main thread if the app still exists.
 void runOnMainThread(std::function<void()> function)
@@ -63,6 +73,7 @@ public:
         SyncProgressLogThrottle throttle{logInterval};
         SyncProgressSnapshot latest;
         SyncSpeedEstimator speed;
+        SyncProgressHold hold;
 
         void record(const SyncProgressSnapshot &snapshot, const SyncSpeedEstimator::Clock::time_point now)
         {
@@ -72,12 +83,14 @@ public:
             } else {
                 speed.reset();
             }
+            hold.addReading(snapshot, now);
             latest = snapshot;
         }
 
         [[nodiscard]] SyncStatusLine::Transfer transfer(const SyncSpeedEstimator::Clock::time_point now) const
         {
-            return {latest, speed.unitsPerSecond(now)};
+            const auto shown = hold.shown(now);
+            return {shown.snapshot, speed.unitsPerSecond(now), shown.held, shown.finishing};
         }
     };
 
@@ -85,10 +98,24 @@ public:
         NSFileProviderManager *manager = nil;
         KindWatch upload;
         KindWatch download;
+        bool transferring = false;
+
+        [[nodiscard]] bool isTransferring() const
+        {
+            return upload.latest.isActive() || download.latest.isActive();
+        }
+    };
+
+    struct DownloadedSize {
+        qint64 bytes = -1;
+        std::optional<SyncSpeedEstimator::Clock::time_point> measuredAt;
+        bool measuring = false;
     };
 
     QHash<QString, std::shared_ptr<DomainWatch>> domains;
     QSet<QString> domainsBeingSetUp;
+    QHash<QString, int> failedItems;
+    QHash<QString, DownloadedSize> downloadedSizes;
 };
 
 SyncProgressMonitor::SyncProgressMonitor(QObject *parent)
@@ -97,14 +124,98 @@ SyncProgressMonitor::SyncProgressMonitor(QObject *parent)
 {
     _domainsTimer.setInterval(domainsCheckInterval);
     connect(&_domainsTimer, &QTimer::timeout, this, &SyncProgressMonitor::updateWatchedDomains);
+    _tickTimer.setInterval(tickInterval);
+    connect(&_tickTimer, &QTimer::timeout, this, [this] {
+        auto anyTransferring = false;
+        for (auto it = _impl->domains.cbegin(); it != _impl->domains.cend(); ++it) {
+            if (it.value()->transferring) {
+                anyTransferring = true;
+                Q_EMIT lineChanged(it.key());
+            }
+        }
+        if (!anyTransferring) {
+            _tickTimer.stop();
+        }
+    });
 }
 
 SyncProgressMonitor::~SyncProgressMonitor() = default;
 
 void SyncProgressMonitor::start()
 {
+    if (const auto service = FileProvider::instance()->service()) {
+        connect(service,
+                &FileProviderService::itemSyncErrorsChanged,
+                this,
+                [this](const QString &domainIdentifier, const QVariantList &, const int totalCount) {
+                    setFailedItems(domainIdentifier, totalCount);
+                });
+    }
     updateWatchedDomains();
     _domainsTimer.start();
+}
+
+void SyncProgressMonitor::setFailedItems(const QString &domainIdentifier, const int count)
+{
+    if (_impl->failedItems.value(domainIdentifier) == count) {
+        return;
+    }
+    _impl->failedItems.insert(domainIdentifier, count);
+    Q_EMIT lineChanged(domainIdentifier);
+}
+
+void SyncProgressMonitor::afterReading(const QString &domainIdentifier)
+{
+    if (const auto domain = _impl->domains.value(domainIdentifier)) {
+        const auto transferring = domain->isTransferring();
+        if (domain->transferring != transferring) {
+            domain->transferring = transferring;
+            Q_EMIT transferringChanged(domainIdentifier, transferring);
+        }
+        if (transferring && !_tickTimer.isActive()) {
+            _tickTimer.start();
+        }
+    }
+    Q_EMIT lineChanged(domainIdentifier);
+}
+
+bool SyncProgressMonitor::isTransferring(const QString &domainIdentifier) const
+{
+    const auto domain = _impl->domains.value(domainIdentifier);
+    return domain && domain->transferring;
+}
+
+void SyncProgressMonitor::refreshDownloadedSize(const QString &domainIdentifier)
+{
+    auto &size = _impl->downloadedSizes[domainIdentifier];
+    const auto now = SyncSpeedEstimator::Clock::now();
+    if (size.measuring || (size.measuredAt && now - *size.measuredAt < downloadedSizeInterval)) {
+        return;
+    }
+    size.measuring = true;
+
+    const QPointer<SyncProgressMonitor> guard(this);
+    MaterialisedItems::fetchDownloadedFiles(domainIdentifier, [guard, domainIdentifier](const MaterialisedItems::Result &result) {
+        if (!guard) {
+            return;
+        }
+        auto &size = guard->_impl->downloadedSizes[domainIdentifier];
+        size.measuring = false;
+        // Also after an error, so a failing domain isn't listed again at every reading.
+        size.measuredAt = SyncSpeedEstimator::Clock::now();
+        if (!result.error.isEmpty()) {
+            qCWarning(lcMacSyncProgress) << "Could not measure the downloaded files of domain" << domainIdentifier << result.error;
+            return;
+        }
+        qint64 bytes = 0;
+        for (const auto &file : result.files) {
+            bytes += file.size;
+        }
+        if (size.bytes != bytes) {
+            size.bytes = bytes;
+            Q_EMIT guard->lineChanged(domainIdentifier);
+        }
+    });
 }
 
 SyncStatusLine SyncProgressMonitor::statusLine(const QString &domainIdentifier) const
@@ -114,7 +225,8 @@ SyncStatusLine SyncProgressMonitor::statusLine(const QString &domainIdentifier) 
         return {};
     }
     const auto now = SyncSpeedEstimator::Clock::now();
-    return SyncStatusLine::fromTransfers(domain->upload.transfer(now), domain->download.transfer(now));
+    const SyncStatusLine::AccountInfo account{_impl->failedItems.value(domainIdentifier), _impl->downloadedSizes.value(domainIdentifier).bytes};
+    return SyncStatusLine::fromTransfers(domain->upload.transfer(now), domain->download.transfer(now), account);
 }
 
 void SyncProgressMonitor::updateWatchedDomains()
@@ -138,7 +250,13 @@ void SyncProgressMonitor::updateWatchedDomains()
             continue;
         }
         qCInfo(lcMacSyncProgress) << "Stopped watching the progress of domain" << it.key();
+        const auto wasTransferring = it.value()->transferring;
+        const auto removedDomain = it.key();
         it = _impl->domains.erase(it);
+        if (wasTransferring) {
+            Q_EMIT transferringChanged(removedDomain, false);
+        }
+        Q_EMIT lineChanged(removedDomain);
     }
 
     for (const auto &wantedDomain : std::as_const(wanted)) {
@@ -190,7 +308,7 @@ void SyncProgressMonitor::updateWatchedDomains()
                             qCDebug(lcMacSyncProgress).noquote() << domainIdentifier << snapshot.logText() << "readings"
                                                                  << kindWatch.throttle.readingsSinceLastLog() << "mainThread" << onMainThread;
                         }
-                        Q_EMIT guard->progressChanged(domainIdentifier, snapshot);
+                        guard->afterReading(domainIdentifier);
                     };
 
                     const auto observedKind = kind;
@@ -210,8 +328,8 @@ void SyncProgressMonitor::updateWatchedDomains()
                     const auto snapshot = snapshotFromProgress([manager globalProgressForKind:operationKind], kind);
                     (kind == SyncProgressSnapshot::Kind::Uploading ? watch->upload : watch->download).record(snapshot, now);
                     qCInfo(lcMacSyncProgress).noquote() << domainIdentifier << "initial" << snapshot.logText();
-                    Q_EMIT guard->progressChanged(domainIdentifier, snapshot);
                 }
+                guard->afterReading(domainIdentifier);
             });
         });
     }

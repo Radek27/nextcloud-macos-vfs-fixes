@@ -457,6 +457,8 @@ IF( APPLE )
             macOS/progressobserver.m
             macOS/syncprogresslogthrottle.h
             macOS/syncprogresslogthrottle.cpp
+            macOS/syncprogresshold.h
+            macOS/syncprogresshold.cpp
             macOS/syncprogressmonitor.h
             macOS/syncprogressmonitor_mac.mm
             macOS/syncprogresssnapshot.h

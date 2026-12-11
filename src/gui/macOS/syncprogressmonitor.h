@@ -19,9 +19,11 @@ namespace OCC::Mac
 /**
  * @brief Follows the system's upload and download progress of every File Provider account.
  *
- * Watches `NSFileProviderManager globalProgressForKind:` of each domain, keeps the latest reading of each direction with
- * its measured speed, and reports every change through progressChanged(). Readings are also written to the debug log
- * (category nextcloud.gui.macsyncprogress), throttled. Findings about these numbers: knowledge/plan-sync-progress-a.md.
+ * Watches `NSFileProviderManager globalProgressForKind:` of each domain and keeps the latest reading of each direction
+ * with its measured speed. Together with the extension's failed items and the size of the downloaded files it makes the
+ * popup's sync row (statusLine()); lineChanged() tells when that changes. Readings are also written to the debug log
+ * (category nextcloud.gui.macsyncprogress), throttled. Findings about these numbers: knowledge/plan-sync-progress-a.md
+ * and plan-sync-progress-b.md.
  */
 class SyncProgressMonitor : public QObject
 {
@@ -36,16 +38,28 @@ public:
 
     /// The popup's sync row for @p domainIdentifier; not visible for unknown domains or when nothing moves.
     [[nodiscard]] SyncStatusLine statusLine(const QString &domainIdentifier) const;
+    /// Whether the system uploads or downloads anything for @p domainIdentifier right now.
+    [[nodiscard]] bool isTransferring(const QString &domainIdentifier) const;
+    /// Measures the size of the downloaded files of @p domainIdentifier again, unless that was done a short while ago.
+    void refreshDownloadedSize(const QString &domainIdentifier);
 
 Q_SIGNALS:
-    void progressChanged(const QString &domainIdentifier, const OCC::Mac::SyncProgressSnapshot &snapshot);
+    /// statusLine() of @p domainIdentifier may have changed.
+    void lineChanged(const QString &domainIdentifier);
+    /// The domain started or stopped transferring (isTransferring()).
+    void transferringChanged(const QString &domainIdentifier, bool transferring);
 
 private:
     void updateWatchedDomains();
+    void setFailedItems(const QString &domainIdentifier, int count);
+    /// After a new reading of @p domainIdentifier: tells the listeners.
+    void afterReading(const QString &domainIdentifier);
 
     class MacImplementation;
     std::unique_ptr<MacImplementation> _impl;
     QTimer _domainsTimer;
+    //! Runs while something transfers, so time-based states (stalled, held) reach the listeners without new readings.
+    QTimer _tickTimer;
 };
 
 } // namespace OCC::Mac
