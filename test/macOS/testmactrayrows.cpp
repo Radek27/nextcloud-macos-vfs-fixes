@@ -259,7 +259,7 @@ private Q_SLOTS:
                 }];
         }
         @autoreleasepool {
-            [row updateWithTitle:@"Uploading 1 file" timeLeft:@"3 minutes left" detail:@"↑ 1 MB of 4 MB" fraction:0.25];
+            [row updateWithTitle:@"Uploading 1 file" timeLeft:@"3 minutes left" detail:@"↑ 1 MB of 4 MB" summary:@"" failed:@"" fraction:0.25];
             QCOMPARE(QString::fromNSString(row.titleText), QStringLiteral("Uploading 1 file"));
             QCOMPARE(QString::fromNSString(row.timeLeftText), QStringLiteral("3 minutes left"));
             QCOMPARE(QString::fromNSString(row.detailText), QStringLiteral("↑ 1 MB of 4 MB"));
@@ -267,18 +267,29 @@ private Q_SLOTS:
             QCOMPARE(row.progressBar.doubleValue, 0.25);
             QCOMPARE(QString::fromNSString(row.accessibilityLabel), QStringLiteral("Uploading 1 file, 3 minutes left, ↑ 1 MB of 4 MB"));
             QVERIFY(row.toolTip.length == 0);
+            QVERIFY(!row.showsSecondLine);
+
+            // The second line shows the summary and the failed count, and both are read out.
+            [row updateWithTitle:@"Uploading 3 files" timeLeft:@"" detail:@"↑ 1 of 3 files" summary:@"1 waiting" failed:@"1 failed" fraction:0.3];
+            QVERIFY(row.showsSecondLine);
+            QCOMPARE(QString::fromNSString(row.summaryText), QStringLiteral("1 waiting"));
+            QCOMPARE(QString::fromNSString(row.failedText), QStringLiteral("1 failed"));
+            QCOMPARE(QString::fromNSString(row.accessibilityLabel), QStringLiteral("Uploading 3 files, ↑ 1 of 3 files, 1 waiting, 1 failed"));
+            [row updateWithTitle:@"Uploading 3 files" timeLeft:@"" detail:@"↑ 1 of 3 files" summary:@"" failed:@"1 failed" fraction:0.3];
+            QVERIFY(row.showsSecondLine);
 
             // Unknown progress shows a moving bar, and the empty time left is not read out.
-            [row updateWithTitle:@"Downloading 2 files" timeLeft:@"" detail:@"↓ 0 of 2 files" fraction:-1.0];
+            [row updateWithTitle:@"Downloading 2 files" timeLeft:@"" detail:@"↓ 0 of 2 files" summary:nil failed:nil fraction:-1.0];
+            QVERIFY(!row.showsSecondLine);
             QVERIFY(row.progressBar.indeterminate);
             QVERIFY(row.timeLeftText.length == 0);
             QCOMPARE(QString::fromNSString(row.accessibilityLabel), QStringLiteral("Downloading 2 files, ↓ 0 of 2 files"));
 
             // A detail line too long for the popup gets a tool tip, which goes away again when it fits.
             NSString *longDetail = [@"" stringByPaddingToLength:200 withString:@"↑ 86 of 100 files " startingAtIndex:0];
-            [row updateWithTitle:@"Uploading" timeLeft:@"" detail:longDetail fraction:0.5];
+            [row updateWithTitle:@"Uploading" timeLeft:@"" detail:longDetail summary:@"" failed:@"" fraction:0.5];
             QVERIFY([row.toolTip isEqualToString:longDetail]);
-            [row updateWithTitle:@"Uploading" timeLeft:@"" detail:@"short" fraction:1.0];
+            [row updateWithTitle:@"Uploading" timeLeft:@"" detail:@"short" summary:@"" failed:@"" fraction:1.0];
             QVERIFY(row.toolTip.length == 0);
             QVERIFY(!row.progressBar.indeterminate);
 

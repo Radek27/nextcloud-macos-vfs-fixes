@@ -47,7 +47,7 @@ QString transferDetail(const SyncStatusLine::Transfer &transfer)
             : SyncStatusLine::tr("↓ %1 of %2").arg(completed, total);
     }
 
-    if (!snapshot.countsFiles() && transfer.unitsPerSecond && *transfer.unitsPerSecond > 0.0) {
+    if (!snapshot.countsFiles() && !transfer.held && !transfer.finishing && transfer.unitsPerSecond && *transfer.unitsPerSecond > 0.0) {
         //: Transfer speed after the progress in the menu-bar popup. %1 = progress, %2 = size (e.g. "1.2 MB").
         text = SyncStatusLine::tr("%1 (%2/s)").arg(text, Utility::octetsToString(static_cast<qint64>(*transfer.unitsPerSecond)));
     }
@@ -58,7 +58,8 @@ QString transferDetail(const SyncStatusLine::Transfer &transfer)
 std::optional<double> secondsLeft(const SyncStatusLine::Transfer &transfer)
 {
     const auto &snapshot = transfer.snapshot;
-    if (snapshot.countsFiles() || snapshot.indeterminate || !transfer.unitsPerSecond || *transfer.unitsPerSecond <= 0.0) {
+    if (snapshot.countsFiles() || snapshot.indeterminate || transfer.held || transfer.finishing || !transfer.unitsPerSecond
+        || *transfer.unitsPerSecond <= 0.0) {
         return std::nullopt;
     }
     const auto remainingUnits = std::max<qint64>(0, snapshot.totalUnits - snapshot.completedUnits);
@@ -78,6 +79,11 @@ std::optional<double> fractionDone(const SyncProgressSnapshot &snapshot)
 
 SyncStatusLine SyncStatusLine::fromTransfers(const Transfer &upload, const Transfer &download)
 {
+    return fromTransfers(upload, download, AccountInfo{});
+}
+
+SyncStatusLine SyncStatusLine::fromTransfers(const Transfer &upload, const Transfer &download, const AccountInfo &account)
+{
     SyncStatusLine line;
     QList<const Transfer *> active;
     for (const auto *transfer : {&upload, &download}) {
@@ -91,12 +97,22 @@ SyncStatusLine SyncStatusLine::fromTransfers(const Transfer &upload, const Trans
     line.visible = true;
 
     qint64 remainingFiles = 0;
+    qint64 waitingFiles = 0;
+    auto finishing = false;
+    // Nothing moved for a while in any direction (SyncSpeedEstimator reports 0), e.g. macOS waits to retry a file.
+    auto allStalled = true;
     QStringList details;
     std::optional<double> longestSecondsLeft;
     double fractionSum = 0.0;
     int fractionCount = 0;
     for (const auto *transfer : std::as_const(active)) {
         remainingFiles += transfer->snapshot.remainingFiles();
+        // The system tells how many files are not done, not how many are moving. One file per direction is taken
+        // as moving, so this is an estimate.
+        waitingFiles += std::max<qint64>(0, transfer->snapshot.remainingFiles() - 1);
+        finishing = finishing || transfer->finishing;
+        const auto stalled = transfer->unitsPerSecond && *transfer->unitsPerSecond <= 0.0 && !transfer->held && !transfer->finishing;
+        allStalled = allStalled && stalled;
         details.append(transferDetail(*transfer));
         if (const auto seconds = secondsLeft(*transfer)) {
             longestSecondsLeft = std::max(longestSecondsLeft.value_or(0.0), *seconds);
@@ -119,14 +135,36 @@ SyncStatusLine SyncStatusLine::fromTransfers(const Transfer &upload, const Trans
         line.title = tr("Downloading %n file(s)", nullptr, fileCount);
     }
 
-    if (longestSecondsLeft) {
+    if (finishing && !longestSecondsLeft) {
+        //: Shown instead of the time left in the menu-bar popup, while the server puts uploaded files together.
+        line.timeLeft = tr("Finishing…");
+    } else if (allStalled) {
+        //: Shown instead of the time left in the menu-bar popup, while nothing has moved for a while.
+        line.timeLeft = tr("Waiting…");
+    } else if (longestSecondsLeft) {
         const auto milliseconds = static_cast<quint64>(*longestSecondsLeft * std::milli::den);
         //: Time until the transfers in the menu-bar popup are done. %1 = a duration, e.g. "3 minutes".
         line.timeLeft = tr("%1 left").arg(Utility::durationToDescriptiveString1(milliseconds));
     }
 
-    //: Separates the upload and the download progress in the menu-bar popup.
-    line.detail = details.join(tr(" · "));
+    //: Separates the parts of a line in the menu-bar popup, e.g. the upload and the download progress.
+    const auto separator = tr(" · ");
+    line.detail = details.join(separator);
+
+    QStringList summary;
+    if (waitingFiles > 0) {
+        //: Files not started yet, in the menu-bar popup. %n = number of files.
+        summary.append(tr("%n waiting", nullptr, static_cast<int>(std::min<qint64>(waitingFiles, std::numeric_limits<int>::max()))));
+    }
+    if (account.bytesOnThisMac >= 0) {
+        //: Size of the downloaded files of the account, in the menu-bar popup. %1 = a size, e.g. "151 MB".
+        summary.append(tr("%1 on this Mac").arg(Utility::octetsToString(account.bytesOnThisMac)));
+    }
+    line.summary = summary.join(separator);
+    if (account.failedItems > 0) {
+        //: Items that could not be synchronized, in the menu-bar popup. %n = number of items.
+        line.failed = tr("%n failed", nullptr, account.failedItems);
+    }
     if (fractionCount > 0) {
         line.fraction = fractionSum / fractionCount;
     }

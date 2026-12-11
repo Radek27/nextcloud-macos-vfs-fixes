@@ -32,6 +32,7 @@ static_assert(__has_feature(objc_arc), "nctraypopup requires ARC.");
 
 using namespace OCC::Mac::TrayPopupImageUtils;
 using namespace OCC::Mac::TrayPopupViewUtils;
+using namespace Qt::StringLiterals;
 
 @implementation NCTrayPopup {
     NSStackView *_stack;
@@ -39,10 +40,14 @@ using namespace OCC::Mac::TrayPopupViewUtils;
     NCAccountRow *_activeAccountRow;
     id _mouseDownMonitor;
     OCC::TrayActivationPolicy _activationPolicy;
-    //! Account rows and their sync rows by user index, so the sync rows can be updated while the popup is open.
+    //! Account rows, their status icons, alert titles and sync rows by user index, so they can be updated while the
+    //! popup is open.
     NSMutableDictionary<NSNumber *, NCAccountRow *> *_accountRows;
+    NSMutableDictionary<NSNumber *, NSImageView *> *_statusViews;
+    NSMutableDictionary<NSNumber *, NSString *> *_alertTitles;
     NSMutableDictionary<NSNumber *, NCSyncProgressRow *> *_syncRows;
     QMetaObject::Connection _syncProgressConnection;
+    QMetaObject::Connection _userModelConnection;
 }
 
 - (instancetype)init
@@ -58,6 +63,8 @@ using namespace OCC::Mac::TrayPopupViewUtils;
     self.hidesOnDeactivate = NO;
     _stack = configurePopupPanel(self);
     _accountRows = [NSMutableDictionary dictionary];
+    _statusViews = [NSMutableDictionary dictionary];
+    _alertTitles = [NSMutableDictionary dictionary];
     _syncRows = [NSMutableDictionary dictionary];
     __unsafe_unretained NCTrayPopup *popup = self;
     // Capture visibility before AppKit changes the key window for this press.
@@ -76,6 +83,7 @@ using namespace OCC::Mac::TrayPopupViewUtils;
 {
     [NSEvent removeMonitor:_mouseDownMonitor];
     QObject::disconnect(_syncProgressConnection);
+    QObject::disconnect(_userModelConnection);
 }
 
 - (BOOL)wasVisibleAtMouseDownForEvent:(NSEvent *)event
@@ -169,6 +177,7 @@ using namespace OCC::Mac::TrayPopupViewUtils;
     NSImageView *statusView = [[NSImageView alloc] init];
     statusView.image = syncStatusImage;
     statusView.translatesAutoresizingMaskIntoConstraints = NO;
+    _statusViews[@(index)] = statusView;
 
     NSImageView *chevron = [[NSImageView alloc] init];
     chevron.image = [[NSImage imageWithSystemSymbolName:@"chevron.right" accessibilityDescription:nil]
@@ -220,11 +229,19 @@ using namespace OCC::Mac::TrayPopupViewUtils;
 
 - (void)populate
 {
+    [self populateKeepingTop:NO];
+}
+
+/** @brief Rebuilds every row; see -fitHeightKeepingTop: for @p keepTop. */
+- (void)populateKeepingTop:(BOOL)keepTop
+{
     [_accountActionsPopup orderOut:nil];
     [self clearActiveAccountRow];
 
     clearStack(_stack);
     [_accountRows removeAllObjects];
+    [_statusViews removeAllObjects];
+    [_alertTitles removeAllObjects];
     [_syncRows removeAllObjects];
     [self connectSyncProgress];
 
@@ -241,6 +258,7 @@ using namespace OCC::Mac::TrayPopupViewUtils;
         _accountRows[@(i)] = accountRow;
         [_stack addArrangedSubview:accountRow];
         const auto accountAlertTitle = accountAlert.value(QStringLiteral("title")).toString();
+        _alertTitles[@(i)] = accountAlertTitle.toNSString();
         if (!accountAlertTitle.isEmpty()) {
             addOwnedArrangedSubview(_stack, [[NCAlertBoxRow alloc] initWithTitle:accountAlertTitle.toNSString()
                                                                           action:^{
@@ -311,7 +329,7 @@ using namespace OCC::Mac::TrayPopupViewUtils;
     }]);
     addOwnedArrangedSubview(_stack, [[NCSpacerView alloc] initWithHeight:kActionVerticalPadding]);
 
-    [self fitHeightKeepingTop:NO];
+    [self fitHeightKeepingTop:keepTop];
 }
 
 /** @brief Sizes the panel to its rows; while it is shown the top edge stays under the menu bar. */
@@ -340,23 +358,48 @@ using namespace OCC::Mac::TrayPopupViewUtils;
         return;
     }
     __weak NCTrayPopup *weakSelf = self;
-    _syncProgressConnection = QObject::connect(monitor, &OCC::Mac::SyncProgressMonitor::progressChanged, monitor, [weakSelf] {
+    _syncProgressConnection = QObject::connect(monitor, &OCC::Mac::SyncProgressMonitor::lineChanged, monitor, [weakSelf] {
         NCTrayPopup *popup = weakSelf;
         if (popup.visible) {
             [popup refreshSyncRows];
         }
     });
+    // The account's status icon and alert change too, e.g. when an upload fails.
+    const auto model = OCC::UserModel::instance();
+    _userModelConnection = QObject::connect(model, &QAbstractItemModel::dataChanged, model, [weakSelf] {
+        NCTrayPopup *popup = weakSelf;
+        if (popup.visible) {
+            [popup refreshAccountStates];
+        }
+    });
 #endif
+}
+
+/** @brief Updates the accounts' status icons; rebuilds the popup when an account's alert came, went or changed. */
+- (void)refreshAccountStates
+{
+    const auto model = OCC::UserModel::instance();
+    for (NSNumber *index in _alertTitles.allKeys) {
+        const auto title = model->data(model->index(index.intValue), OCC::UserModel::AccountAlertRole).toMap().value(u"title"_s).toString();
+        if (![_alertTitles[index] isEqualToString:title.toNSString()]) {
+            [self populateKeepingTop:YES];
+            return;
+        }
+    }
+    for (NSNumber *index in _statusViews.allKeys) {
+        _statusViews[index].image = nsImageFromQImage(model->syncStatusIconForRow(index.intValue));
+    }
 }
 
 /** @brief Updates, adds or removes every account's sync row, then resizes the shown popup if rows came or went. */
 - (void)refreshSyncRows
 {
-    const auto rowsBefore = _stack.arrangedSubviews.count;
     for (NSNumber *index in _accountRows.allKeys) {
         [self updateSyncRowForIndex:index.intValue];
     }
-    if (_stack.arrangedSubviews.count != rowsBefore) {
+    // Rows come and go, and a row's second line too.
+    [self.contentView layoutSubtreeIfNeeded];
+    if (_stack.fittingSize.height != self.frame.size.height) {
         [self fitHeightKeepingTop:YES];
     }
 }
@@ -371,7 +414,13 @@ using namespace OCC::Mac::TrayPopupViewUtils;
     OCC::Mac::SyncStatusLine line;
     const auto user = OCC::UserModel::instance()->user(index);
     if (user && user->account() && _syncProgressConnection) {
-        line = OCC::Mac::FileProvider::instance()->syncProgressMonitor()->statusLine(user->account()->fileProviderDomainIdentifier());
+        const auto monitor = OCC::Mac::FileProvider::instance()->syncProgressMonitor();
+        const auto domainIdentifier = user->account()->fileProviderDomainIdentifier();
+        line = monitor->statusLine(domainIdentifier);
+        if (line.visible) {
+            // Measured at most once a minute; the row shows it once it is known.
+            monitor->refreshDownloadedSize(domainIdentifier);
+        }
     }
 
     NCSyncProgressRow *row = _syncRows[@(index)];
@@ -400,7 +449,12 @@ using namespace OCC::Mac::TrayPopupViewUtils;
         [_stack insertArrangedSubview:row atIndex:position];
         _syncRows[@(index)] = row;
     }
-    [row updateWithTitle:line.title.toNSString() timeLeft:line.timeLeft.toNSString() detail:line.detail.toNSString() fraction:line.fraction];
+    [row updateWithTitle:line.title.toNSString()
+                timeLeft:line.timeLeft.toNSString()
+                  detail:line.detail.toNSString()
+                 summary:line.summary.toNSString()
+                  failed:line.failed.toNSString()
+                fraction:line.fraction];
 #else
     Q_UNUSED(index)
 #endif
