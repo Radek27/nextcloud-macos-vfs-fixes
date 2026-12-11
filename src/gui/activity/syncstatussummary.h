@@ -28,8 +28,23 @@ class SyncStatusSummary : public QObject
     Q_PROPERTY(QString syncStatusDetailString READ syncStatusDetailString NOTIFY syncStatusDetailStringChanged)
     Q_PROPERTY(qint64 totalFiles READ totalFiles NOTIFY totalFilesChanged)
     Q_PROPERTY(bool needsSandboxReapproval READ needsSandboxReapproval NOTIFY needsSandboxReapprovalChanged)
+    Q_PROPERTY(bool transferActive READ transferActive NOTIFY transferChanged)
+    Q_PROPERTY(QString transferTimeLeft READ transferTimeLeft NOTIFY transferChanged)
+    Q_PROPERTY(QString transferSummary READ transferSummary NOTIFY transferChanged)
+    Q_PROPERTY(QString transferFailed READ transferFailed NOTIFY transferChanged)
 
 public:
+    /// What the macOS File Provider uploads or downloads right now (the menu-bar popup's sync row).
+    struct Transfer {
+        bool active = false;
+        QString title; ///< "Uploading 13 files"
+        QString timeLeft; ///< "7 seconds left", "Finishing…", or empty
+        QString detail; ///< "↑ 27 of 40 files (197 MB/s)"
+        QString summary; ///< "12 waiting · 709 MB on this Mac", or empty
+        QString failed; ///< "1 failed", or empty
+        double fraction = -1.0; ///< 0 to 1, or -1 when unknown
+    };
+
     explicit SyncStatusSummary(QObject *parent = nullptr);
 
     [[nodiscard]] double syncProgress() const;
@@ -39,6 +54,17 @@ public:
     [[nodiscard]] QString syncStatusDetailString() const;
     [[nodiscard]] qint64 totalFiles() const;
     [[nodiscard]] bool needsSandboxReapproval() const;
+    [[nodiscard]] bool transferActive() const;
+    [[nodiscard]] QString transferTimeLeft() const;
+    [[nodiscard]] QString transferSummary() const;
+    [[nodiscard]] QString transferFailed() const;
+
+    /**
+     * @brief Shows @p transfer instead of the sync state while it is active, and goes back to the sync state after it.
+     *
+     * Sync state reports that arrive during a transfer do not replace it.
+     */
+    void setTransfer(const Transfer &transfer);
 
     /**
      * @brief Loads the sync status for an account.
@@ -55,6 +81,7 @@ Q_SIGNALS:
     void syncStatusDetailStringChanged();
     void totalFilesChanged();
     void needsSandboxReapprovalChanged();
+    void transferChanged();
 
 public Q_SLOTS:
     void load();
@@ -69,9 +96,12 @@ private:
 
 #ifdef BUILD_FILE_PROVIDER_MODULE
     void onFileProviderDomainSyncStateChanged(const AccountPtr &account, const SyncResult::Status status);
+    /// Follows the File Provider's uploads and downloads of this account (Mac::SyncProgressMonitor).
+    void onFileProviderTransferChanged(const QString &domainIdentifier);
 #endif
 
     void setSyncState(const SyncResult::Status state);
+    void showTransfer();
     void setSyncStateForFolder(const Folder *folder);
     void markFolderAsError(const Folder *folder);
     void markFolderAsSuccess(const Folder *folder);
@@ -105,5 +135,6 @@ private:
     QString _syncStatusString = tr("All synced!");
     QString _syncStatusDetailString;
     bool _needsSandboxReapproval = false;
+    Transfer _transfer;
 };
 }
