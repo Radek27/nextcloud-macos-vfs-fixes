@@ -24,6 +24,11 @@ private final class FakeChunkTransport: ChunkUploadTransport, @unchecked Sendabl
     var chunkFolderExists = true
     private(set) var freshStarts: [Bool] = []
     var moveError: NKError = .success
+    /// Replies for the next MOVEs, used before `moveError`.
+    var moveErrors: [NKError] = []
+    /// What `listChunks` returns.
+    var listing: [String: Int64]?
+    private(set) var listCount = 0
     var failingChunkName: String?
     var failingChunkError = NKError(errorCode: 400, errorDescription: "Bad request")
     var moveReturnsFile = true
@@ -71,8 +76,9 @@ private final class FakeChunkTransport: ChunkUploadTransport, @unchecked Sendabl
     ) async -> (file: NKFile?, error: NKError) {
         moveHeaders = options.customHeader ?? [:]
         moveTimeout = options.timeout
-        guard moveError == .success else {
-            return (nil, moveError)
+        let error = moveErrors.isEmpty ? moveError : moveErrors.removeFirst()
+        guard error == .success else {
+            return (nil, error)
         }
         guard moveReturnsFile else {
             return (nil, .success)
@@ -84,6 +90,11 @@ private final class FakeChunkTransport: ChunkUploadTransport, @unchecked Sendabl
         readbackCount += 1
         return (readbackFile, readbackFile == nil ? NKError(errorCode: 404, errorDescription: "Not found") : .success)
     }
+
+    func listChunks(in _: String, options _: NKRequestOptions) async -> [String: Int64]? {
+        listCount += 1
+        return listing
+    }
 }
 
 @Suite("Streaming chunked upload")
@@ -93,6 +104,11 @@ struct StreamingChunkedUploadTests {
     let chunksDirectory: URL
     let content: Data
     let logger = FileProviderLogger(category: "StreamingChunkedUploadTests", log: FileProviderLogMock())
+    let registry = InterruptedChunkRegistry()
+    let chunkFolderUrl = "https://cloud.example.com/remote.php/dav/uploads/user/upload-id"
+    let notSummingUp = NKError(
+        errorCode: 400, errorDescription: "Chunks on server do not sum up to 35 but to 25 bytes"
+    )
 
     /// A 10-byte chunk size splits the 35-byte file into 4 chunks: 10, 10, 10 and 5 bytes.
     let chunkSize = 10
@@ -114,11 +130,13 @@ struct StreamingChunkedUploadTests {
         freeSpace: @escaping (URL) -> Int64? = { _ in Int64.max },
         started: @escaping ([(fileName: String, size: Int64)]) -> Void = { _ in },
         completed: @escaping ((fileName: String, size: Int64)) -> Void = { _ in },
-        progress: @escaping (Int64, Int64) -> Void = { _, _ in }
+        progress: @escaping (Int64, Int64) -> Void = { _, _ in },
+        now: @escaping () -> Date = { Date(timeIntervalSince1970: 0) },
+        wait: @escaping (TimeInterval) async -> Void = { _ in }
     ) async -> (file: NKFile?, error: NKError) {
         await streamChunkedUpload(
             localPath: sourceUrl.path,
-            chunkFolderUrl: "https://cloud.example.com/remote.php/dav/uploads/user/upload-id",
+            chunkFolderUrl: chunkFolderUrl,
             destinationUrl: "https://cloud.example.com/remote.php/dav/files/user/folder/source.bin",
             chunkSize: chunkSize,
             remainingChunks: remainingChunks,
@@ -131,7 +149,11 @@ struct StreamingChunkedUploadTests {
             freeSpace: freeSpace,
             chunkUploadStartHandler: started,
             chunkUploadCompleteHandler: completed,
-            progressHandler: progress
+            progressHandler: progress,
+            interruptedChunks: registry,
+            quietPeriod: 90,
+            now: now,
+            wait: wait
         )
     }
 
@@ -286,33 +308,164 @@ struct StreamingChunkedUploadTests {
         #expect(transport.freshStarts == [true, false])
     }
 
-    @Test("A chunk cut off by a network error restarts the upload with a transient error")
-    func networkLossDuringChunkRestarts() async {
+    @Test("A chunk cut off by a network error keeps the upload resumable and is remembered")
+    func networkLossDuringChunkIsRemembered() async {
         let transport = FakeChunkTransport()
         transport.failingChunkError = NKError(errorCode: -1005, errorDescription: "The network connection was lost.")
         transport.failingChunkName = "2"
+        var completedNames: [String] = []
 
-        let result = await upload(transport: transport)
+        let result = await upload(
+            transport: transport,
+            completed: { completedNames.append($0.fileName) },
+            now: { Date(timeIntervalSince1970: 500) }
+        )
 
-        #expect(result.error == .chunkUploadInterrupted)
-        #expect(result.error.mustRestartChunkedUpload)
-        #expect(result.error.transientItemError != nil)
+        #expect(result.error.errorCode == -1005)
+        #expect(!result.error.mustRestartChunkedUpload)
+        #expect(completedNames == ["1"])
         #expect(transport.moveHeaders == nil)
+        #expect(registry.entry(forFolder: chunkFolderUrl)?.fileName == "2")
+        #expect(registry.entry(forFolder: chunkFolderUrl)?.date == Date(timeIntervalSince1970: 500))
     }
 
-    @Test("\"Chunks on server do not sum up\" from the MOVE restarts the upload with a transient error")
-    func incompleteChunksOnServerRestarts() async {
+    @Test("A resume uploads the cut-off chunk last, after the quiet period, then forgets it")
+    func resumeUploadsCutOffChunkLastAfterWaiting() async {
         let transport = FakeChunkTransport()
-        transport.moveError = NKError(
-            errorCode: 400,
-            errorDescription: "Chunks on server do not sum up to 1073741824 but to 864026624 bytes"
+        registry.record(folder: chunkFolderUrl, fileName: "2", at: Date(timeIntervalSince1970: 1000))
+        var waits: [TimeInterval] = []
+        var putsBeforeWait = -1
+
+        let result = await upload(
+            transport: transport,
+            remainingChunks: [(fileName: "2", size: 20), (fileName: "3", size: 30), (fileName: "4", size: 35)],
+            now: { Date(timeIntervalSince1970: 1030) },
+            wait: { seconds in
+                waits.append(seconds)
+                putsBeforeWait = transport.puts.count
+            }
         )
+
+        #expect(result.error == .success)
+        #expect(transport.puts.map(\.name) == ["3", "4", "2"])
+        #expect(transport.puts.last?.data == content.subdata(in: 10 ..< 20))
+        #expect(waits == [60], "90 s quiet period, 30 s already passed")
+        #expect(putsBeforeWait == 2, "The other chunks upload before the wait")
+        #expect(registry.entry(forFolder: chunkFolderUrl) == nil)
+    }
+
+    @Test("No wait when the quiet period has already passed")
+    func noWaitAfterQuietPeriod() async {
+        let transport = FakeChunkTransport()
+        registry.record(folder: chunkFolderUrl, fileName: "3", at: Date(timeIntervalSince1970: 1000))
+        var waits: [TimeInterval] = []
+
+        let result = await upload(
+            transport: transport,
+            remainingChunks: [(fileName: "3", size: 30), (fileName: "4", size: 35)],
+            now: { Date(timeIntervalSince1970: 1200) },
+            wait: { waits.append($0) }
+        )
+
+        #expect(result.error == .success)
+        #expect(transport.puts.map(\.name) == ["4", "3"])
+        #expect(waits.isEmpty)
+    }
+
+    @Test("A new upload of the same file also protects the cut-off chunk (same folder name)")
+    func freshUploadAlsoProtectsCutOffChunk() async {
+        let transport = FakeChunkTransport()
+        registry.record(folder: chunkFolderUrl, fileName: "1", at: Date(timeIntervalSince1970: 1000))
+        var waits: [TimeInterval] = []
+
+        let result = await upload(
+            transport: transport,
+            now: { Date(timeIntervalSince1970: 1010) },
+            wait: { waits.append($0) }
+        )
+
+        #expect(result.error == .success)
+        #expect(transport.puts.map(\.name) == ["2", "3", "4", "1"])
+        #expect(waits == [80])
+    }
+
+    @Test("\"Chunks on server do not sum up\": only the missing chunks are uploaded again, then the MOVE is retried")
+    func incompleteChunksOnServerAreRepaired() async {
+        let transport = FakeChunkTransport()
+        transport.moveErrors = [notSummingUp]
+        transport.listing = ["1": 10, "2": 10, "4": 5, "3": 4]
+        var progress: [Int64] = []
+
+        let result = await upload(transport: transport, progress: { _, uploaded in progress.append(uploaded) })
+
+        #expect(result.error == .success)
+        #expect(transport.listCount == 1)
+        #expect(transport.puts.map(\.name) == ["1", "2", "3", "4", "3"])
+        #expect(transport.puts.last?.data == content.subdata(in: 20 ..< 30))
+        #expect(progress.contains(25), "Progress goes back by the chunk sent again")
+        #expect(progress.last == 35)
+    }
+
+    @Test("If the repaired MOVE still fails, the upload starts over")
+    func repairThatDoesNotHelpRestarts() async {
+        let transport = FakeChunkTransport()
+        transport.moveError = notSummingUp
+        transport.listing = ["1": 10, "2": 10, "4": 5]
 
         let result = await upload(transport: transport)
 
         #expect(result.error == .chunkUploadIncompleteOnServer)
         #expect(result.error.mustRestartChunkedUpload)
         #expect(result.error.transientItemError != nil)
+        #expect(transport.puts.map(\.name) == ["1", "2", "3", "4", "3"])
+    }
+
+    @Test("Without a usable chunk listing the upload starts over with a transient error")
+    func incompleteChunksWithoutListingRestarts() async {
+        for listing: [String: Int64]? in [nil, [:], ["1": 3, "2": 3]] {
+            let transport = FakeChunkTransport()
+            transport.moveError = notSummingUp
+            transport.listing = listing
+
+            let result = await upload(transport: transport)
+
+            #expect(result.error == .chunkUploadIncompleteOnServer)
+            #expect(transport.puts.count == 4, "Nothing is uploaded again")
+        }
+    }
+
+    @Test("If the listing shows every chunk complete, the upload starts over")
+    func completeListingButRefusedRestarts() async {
+        let transport = FakeChunkTransport()
+        transport.moveError = notSummingUp
+        transport.listing = ["1": 10, "2": 10, "3": 10, "4": 5]
+
+        let result = await upload(transport: transport)
+
+        #expect(result.error == .chunkUploadIncompleteOnServer)
+        #expect(transport.puts.count == 4)
+    }
+
+    @Test("A PROPFIND reply is read into chunk names and sizes; folders are skipped")
+    func chunkListingParser() throws {
+        let xml = """
+        <?xml version="1.0"?>
+        <d:multistatus xmlns:d="DAV:" xmlns:s="http://sabredav.org/ns">
+         <d:response><d:href>/remote.php/dav/uploads/user/abc/</d:href>
+          <d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+          <d:propstat><d:prop><d:getcontentlength/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat>
+         </d:response>
+         <d:response><d:href>/remote.php/dav/uploads/user/abc/1</d:href>
+          <d:propstat><d:prop><d:getcontentlength>209715200</d:getcontentlength><d:resourcetype/></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+         </d:response>
+         <d:response><d:href>/remote.php/dav/uploads/user/abc/2</d:href>
+          <d:propstat><d:prop><d:getcontentlength>12</d:getcontentlength><d:resourcetype/></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>
+         </d:response>
+        </d:multistatus>
+        """
+        let chunks = try #require(ChunkListingParser.parse(Data(xml.utf8)))
+        #expect(chunks == ["1": 209715200, "2": 12])
+        #expect(ChunkListingParser.parse(Data("not xml <".utf8)) == nil)
     }
 
     @Test("Another 400 from the MOVE is returned unchanged")
