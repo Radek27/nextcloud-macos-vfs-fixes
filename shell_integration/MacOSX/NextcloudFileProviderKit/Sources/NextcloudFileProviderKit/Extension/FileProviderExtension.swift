@@ -309,10 +309,15 @@ import OSLog
                 progress: progress
             )
             let (localUrl, updatedItem, error) = await item.fetchContents(domain: self.domain, progress: progress, dbManager: dbManager)
-            if let transfer {
-                transfers.end(transfer)
-            }
+            let cancelledByApp = transfer.map { transfers.end($0) } ?? false
             removeSyncAction(actionId)
+
+            if cancelledByApp, error != nil {
+                logger.info("Download cancelled from the app.", [.item: itemIdentifier])
+                completionHandler(nil, nil, cancelledTransferError())
+                return
+            }
+
             completionHandler(localUrl, updatedItem, error)
         }
 
@@ -372,11 +377,6 @@ import OSLog
                 expectedBytes: itemTemplate.documentSize??.int64Value ?? 0,
                 progress: progress
             )
-            defer {
-                if let transfer {
-                    transfers.end(transfer)
-                }
-            }
 
             let (item, error) = await Item.create(
                 basedOn: itemTemplate,
@@ -392,6 +392,14 @@ import OSLog
                 appProxy: app,
                 log: log
             )
+
+            if transfer.map({ transfers.end($0) }) == true, error != nil {
+                // Cancelled because the user paused synchronization: not a failure, the system asks again after resuming.
+                logger.info("Upload cancelled from the app.", [.item: itemTemplate.itemIdentifier])
+                removeSyncAction(actionId)
+                completionHandler(nil, [], false, cancelledTransferError())
+                return
+            }
 
             if let error {
                 if let fileProviderError = error as? NSFileProviderError, fileProviderError.code == .excludedFromSync {
@@ -506,11 +514,6 @@ import OSLog
                 expectedBytes: item.documentSize??.int64Value ?? 0,
                 progress: progress
             )
-            defer {
-                if let transfer {
-                    transfers.end(transfer)
-                }
-            }
 
             let (modifiedItem, error) = await existingItem.modify(
                 itemTarget: item,
@@ -525,6 +528,14 @@ import OSLog
                 dbManager: dbManager,
                 appProxy: app
             )
+
+            if transfer.map({ transfers.end($0) }) == true, error != nil {
+                // Cancelled because the user paused synchronization: not a failure, the system asks again after resuming.
+                logger.info("Upload cancelled from the app.", [.item: identifier])
+                removeSyncAction(actionId)
+                completionHandler(nil, [], false, cancelledTransferError())
+                return
+            }
 
             if let error {
                 insertErrorAction(actionId)
@@ -1136,7 +1147,10 @@ import OSLog
 
         var argument: String?
 
-        if oldActions.isEmpty, !syncActions.isEmpty {
+        if config.syncPaused {
+            // Transfers cancelled by the pause still end here; the app keeps showing the pause.
+            argument = "SYNC_PAUSED"
+        } else if oldActions.isEmpty, !syncActions.isEmpty {
             argument = "SYNC_STARTED"
         } else if !oldActions.isEmpty, syncActions.isEmpty {
             argument = errorActions.isEmpty ? "SYNC_FINISHED" : "SYNC_FAILED"
@@ -1169,7 +1183,9 @@ import OSLog
         let failed = !errorActions.isEmpty
         actionsLock.unlock()
 
-        let argument = if syncing {
+        let argument = if config.syncPaused {
+            "SYNC_PAUSED"
+        } else if syncing {
             "SYNC_STARTED"
         } else if failed {
             "SYNC_FAILED"

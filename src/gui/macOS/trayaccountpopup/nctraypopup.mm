@@ -514,6 +514,15 @@ using namespace Qt::StringLiterals;
 #endif
 }
 
+- (void)setSyncPaused:(BOOL)paused forIndex:(int)index
+{
+    [self closeAllPopups];
+
+    if (auto userModel = OCC::UserModel::instance()) {
+        userModel->setFileProviderSyncPaused(index, paused);
+    }
+}
+
 - (void)reconnectForIndex:(int)index
 {
     [self closeAllPopups];

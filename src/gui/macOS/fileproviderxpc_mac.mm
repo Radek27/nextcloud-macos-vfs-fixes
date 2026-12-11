@@ -337,6 +337,18 @@ bool FileProviderXPC::processFileIdsChanged(const QString &fileProviderDomainIde
     return processed;
 }
 
+void FileProviderXPC::setSyncPaused(const QString &fileProviderDomainIdentifier, const bool paused) const
+{
+    const auto clientCommConnection = _clientCommConnections.value(fileProviderDomainIdentifier);
+    const auto service = (__bridge NSObject<ClientCommunicationProtocol> *)clientCommConnection.clientCommunicationService;
+    if (service == nil) {
+        qCWarning(lcFileProviderXPC) << "Could not get service to pause or resume file provider domain" << fileProviderDomainIdentifier;
+        return;
+    }
+    qCInfo(lcFileProviderXPC) << (paused ? "Pausing" : "Resuming") << "synchronization of file provider domain" << fileProviderDomainIdentifier;
+    [service setSyncPaused:paused];
+}
+
 void FileProviderXPC::setIgnoreList() const
 {
     ExcludedFiles ignoreList;

@@ -166,6 +166,7 @@ RowLayout {
                  !root.activityListModel.hasSyncConflicts &&
                  !root.model.syncing &&
                  !root.model.needsSandboxReapproval &&
+                 root.user.fileProviderSyncPaused !== true &&
                  (root.user.hasLocalFolder ||
                   (Qt.platform.os === "osx" && root.user.hasFileProvider)) &&
                  root.user.isConnected
@@ -175,6 +176,21 @@ RowLayout {
                 root.user.forceSyncNow();
             }
         }
+    }
+
+    Button {
+        id: resumeSyncButton
+        objectName: "resumeSyncButton"
+
+        Layout.rightMargin: Style.trayHorizontalMargin
+
+        //: Button in the Activities window's status bar of a paused File Provider account.
+        text: qsTr("Resume sync")
+        padding: Style.smallSpacing
+
+        visible: root.user !== null && root.user.fileProviderSyncPaused === true
+        enabled: visible
+        onClicked: root.user.setFileProviderSyncPaused(false)
     }
 
     Button {

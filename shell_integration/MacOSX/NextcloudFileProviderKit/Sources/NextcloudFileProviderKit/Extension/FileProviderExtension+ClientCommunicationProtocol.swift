@@ -52,6 +52,11 @@ extension FileProviderExtension: ClientCommunicationProtocol {
         logger.info("Ignore list updated.")
     }
 
+    public func setSyncPaused(_ paused: Bool) {
+        logger.info(paused ? "Received request to pause synchronization." : "Received request to resume synchronization.")
+        applySyncPaused(paused)
+    }
+
     public func processFileIdsChanged(_ fileIds: [NSNumber], completionHandler: ((Bool) -> Void)?) {
         guard let completionHandler else {
             logger.error("Cannot process file ID changes, completion handler is nil.")

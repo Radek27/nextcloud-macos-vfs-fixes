@@ -117,6 +117,8 @@ public:
     QHash<QString, int> failedItems;
     QHash<QString, DownloadedSize> downloadedSizes;
     QHash<QString, QList<SyncFileTransfer>> fileTransfers;
+    //! Domains whose synchronization the user paused (the extension reported SYNC_PAUSED).
+    QSet<QString> pausedDomains;
 };
 
 SyncProgressMonitor::SyncProgressMonitor(QObject *parent)
@@ -152,6 +154,22 @@ void SyncProgressMonitor::start()
                     setFailedItems(domainIdentifier, totalCount);
                 });
         connect(service, &FileProviderService::transfersChanged, this, &SyncProgressMonitor::setFileTransfers);
+        connect(service, &FileProviderService::syncStateChanged, this, [this](const AccountPtr &account, const SyncResult::Status status) {
+            const auto domainIdentifier = account ? account->fileProviderDomainIdentifier() : QString();
+            if (domainIdentifier.isEmpty()) {
+                return;
+            }
+            const auto paused = status == SyncResult::Paused;
+            if (_impl->pausedDomains.contains(domainIdentifier) == paused) {
+                return;
+            }
+            if (paused) {
+                _impl->pausedDomains.insert(domainIdentifier);
+            } else {
+                _impl->pausedDomains.remove(domainIdentifier);
+            }
+            Q_EMIT lineChanged(domainIdentifier);
+        });
     }
     updateWatchedDomains();
     _domainsTimer.start();
@@ -254,7 +272,8 @@ void SyncProgressMonitor::refreshDownloadedSize(const QString &domainIdentifier)
 SyncStatusLine SyncProgressMonitor::statusLine(const QString &domainIdentifier) const
 {
     const auto domain = _impl->domains.value(domainIdentifier);
-    if (!domain) {
+    // While paused the system still counts the files it holds back; the account shows "Sync paused" instead.
+    if (!domain || _impl->pausedDomains.contains(domainIdentifier)) {
         return {};
     }
     const auto now = SyncSpeedEstimator::Clock::now();
