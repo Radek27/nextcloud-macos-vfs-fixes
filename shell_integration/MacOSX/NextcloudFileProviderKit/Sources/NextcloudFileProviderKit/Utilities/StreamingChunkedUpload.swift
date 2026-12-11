@@ -26,17 +26,20 @@ import NextcloudKit
 //   checked against the chunk layout computed now; if they differ (for example the server's chunk size
 //   changed), the upload starts over instead of splicing bytes at wrong offsets. If the server already removed
 //   the chunk folder of the unfinished upload, all chunks are uploaded again.
+// - A new upload (no stored chunk list) deletes any old chunk folder of the same identifier first. A chunk PUT cut
+//   off by a network error ends the upload with `chunkUploadInterrupted` (restart, not resume): the server can
+//   keep a broken copy of that chunk which later PUTs into the same folder do not replace (knowledge/problems.md P23).
 // - Disk full: before writing a chunk, enough free space for the chunk plus a reserve is required. If missing,
 //   the upload fails with a transient error so the system retries later, when other uploads may have finished.
 
 /// The server requests a streaming chunked upload needs. `NextcloudKit` provides them; tests use a fake.
 protocol ChunkUploadTransport {
     /// Makes sure the server-side chunk folder exists: reads it and creates it (MKCOL) when it is missing.
-    /// `created` tells whether it had to be created, i.e. holds no chunks. `chunks` lists the chunk files already
-    /// in an existing folder (name → size in bytes), or is `nil` when the listing is not available.
+    /// `created` tells whether it had to be created, i.e. holds no chunks. With `startFresh`, an existing folder is
+    /// deleted first, so chunks of an earlier attempt (possibly one cut off mid-transfer) cannot end up in the file.
     func ensureChunkFolder(
-        at url: String, options: NKRequestOptions
-    ) async -> (created: Bool, chunks: [String: Int64]?, error: NKError)
+        at url: String, startFresh: Bool, options: NKRequestOptions
+    ) async -> (created: Bool, error: NKError)
 
     /// Uploads one chunk file (PUT).
     func uploadChunk(
@@ -104,6 +107,15 @@ extension NKError {
         domain: streamingChunkedUploadErrorDomain,
         code: -7003,
         userInfo: [NSLocalizedDescriptionKey: "Could not read the file to upload."]
+    ))
+
+    /// A chunk upload was cut off by a network error. The server may keep a broken copy of that chunk in the
+    /// chunk folder which later uploads of the same chunk do not replace (knowledge/problems.md P23), so the
+    /// upload starts over in a new chunk folder. Transient: retried later.
+    static let chunkUploadInterrupted = NKError(error: NSError(
+        domain: streamingChunkedUploadErrorDomain,
+        code: -7005,
+        userInfo: [NSLocalizedDescriptionKey: "The connection was lost while uploading a chunk. The upload starts over."]
     ))
 
     /// The server could not join the chunks because some were missing or incomplete ("Chunks on server do not
@@ -323,8 +335,9 @@ func streamChunkedUpload(
         return (nil, .cancelled)
     }
 
-    let (folderCreated, serverChunks, folderError) = await transport.ensureChunkFolder(
-        at: chunkFolderUrl, options: chunkOptions
+    let startFresh = remainingChunks.isEmpty
+    let (folderCreated, folderError) = await transport.ensureChunkFolder(
+        at: chunkFolderUrl, startFresh: startFresh, options: chunkOptions
     )
     guard folderError == .success else {
         logger.error("Could not read or create the chunk folder on the server.", [.error: folderError])
@@ -336,19 +349,6 @@ func streamChunkedUpload(
     if folderCreated, chunksToUpload != plan {
         logger.info("The chunk folder on the server was gone. Uploading all chunks again.", [.url: localPath])
         chunksToUpload = plan
-    } else if !folderCreated, chunksToUpload != plan, let serverChunks {
-        // Resume: the stored list says which chunks are done, but the server may have lost some of them (seen
-        // after a dropped connection, knowledge/problems.md P23). Upload again every chunk that is not on the
-        // server with the right size, or the final MOVE fails with "Chunks on server do not sum up".
-        let pending = Set(chunksToUpload.map(\.fileName))
-        let missing = plan.filter { !pending.contains($0.fileName) && serverChunks[$0.fileName] != $0.length }
-        if !missing.isEmpty {
-            logger.info(
-                "Chunks recorded as uploaded are missing on the server. Uploading them again.",
-                [.name: missing.map(\.fileName).joined(separator: ","), .url: localPath]
-            )
-            chunksToUpload = (chunksToUpload + missing).sorted { $0.offset < $1.offset }
-        }
     }
 
     // Chunk files left by an earlier attempt are never needed: chunks are written again from the source.
@@ -424,6 +424,11 @@ func streamChunkedUpload(
 
         guard chunkError == .success else {
             logger.error("Chunk upload failed.", [.error: chunkError, .name: entry.fileName])
+            if chunkError.isCouldntConnectError {
+                // A chunk cut off mid-transfer can stay broken on the server (P23): resuming in the same chunk
+                // folder then always fails at the MOVE. Start over in a fresh folder instead.
+                return (nil, .chunkUploadInterrupted)
+            }
             return (nil, chunkError)
         }
 
