@@ -16,6 +16,7 @@
 #include "syncprogresshold.h"
 #include "syncprogresslogthrottle.h"
 #include "syncprogresssnapshot_mac.h"
+#include "syncprogressstall.h"
 #include "syncspeedestimator.h"
 
 #import "progressobserver.h"
@@ -74,6 +75,8 @@ public:
         SyncProgressSnapshot latest;
         SyncSpeedEstimator speed;
         SyncProgressHold hold;
+        SyncProgressStall stall;
+        bool staleLogged = false;
 
         void record(const SyncProgressSnapshot &snapshot, const SyncSpeedEstimator::Clock::time_point now)
         {
@@ -84,11 +87,21 @@ public:
                 speed.reset();
             }
             hold.addReading(snapshot, now);
+            stall.addReading(snapshot, now);
             latest = snapshot;
         }
 
-        [[nodiscard]] SyncStatusLine::Transfer transfer(const SyncSpeedEstimator::Clock::time_point now) const
+        /// Something moves; a reading stuck for good (items deleted while downloading) doesn't count.
+        [[nodiscard]] bool isActive(const SyncSpeedEstimator::Clock::time_point now, const bool extensionIdle) const
         {
+            return latest.isActive() && !stall.isStale(now, extensionIdle);
+        }
+
+        [[nodiscard]] SyncStatusLine::Transfer transfer(const SyncSpeedEstimator::Clock::time_point now, const bool extensionIdle) const
+        {
+            if (stall.isStale(now, extensionIdle)) {
+                return {};
+            }
             const auto shown = hold.shown(now);
             return {shown.snapshot, speed.unitsPerSecond(now), shown.held, shown.finishing};
         }
@@ -100,9 +113,9 @@ public:
         KindWatch download;
         bool transferring = false;
 
-        [[nodiscard]] bool isTransferring() const
+        [[nodiscard]] bool isTransferring(const SyncSpeedEstimator::Clock::time_point now, const bool extensionIdle) const
         {
-            return upload.latest.isActive() || download.latest.isActive();
+            return upload.isActive(now, extensionIdle) || download.isActive(now, extensionIdle);
         }
     };
 
@@ -119,6 +132,12 @@ public:
     QHash<QString, QList<SyncFileTransfer>> fileTransfers;
     //! Domains whose synchronization the user paused (the extension reported SYNC_PAUSED).
     QSet<QString> pausedDomains;
+
+    /// The extension moves no files of the domain and it is not paused.
+    [[nodiscard]] bool isExtensionIdle(const QString &domainIdentifier) const
+    {
+        return !fileTransfers.contains(domainIdentifier) && !pausedDomains.contains(domainIdentifier);
+    }
 };
 
 SyncProgressMonitor::SyncProgressMonitor(QObject *parent)
@@ -129,14 +148,17 @@ SyncProgressMonitor::SyncProgressMonitor(QObject *parent)
     connect(&_domainsTimer, &QTimer::timeout, this, &SyncProgressMonitor::updateWatchedDomains);
     _tickTimer.setInterval(tickInterval);
     connect(&_tickTimer, &QTimer::timeout, this, [this] {
-        auto anyTransferring = false;
+        QStringList transferring;
         for (auto it = _impl->domains.cbegin(); it != _impl->domains.cend(); ++it) {
             if (it.value()->transferring) {
-                anyTransferring = true;
-                Q_EMIT lineChanged(it.key());
+                transferring.append(it.key());
             }
         }
-        if (!anyTransferring) {
+        // Checks again, so a reading that stopped changing for good ends the transfer.
+        for (const auto &domainIdentifier : std::as_const(transferring)) {
+            afterReading(domainIdentifier);
+        }
+        if (transferring.isEmpty()) {
             _tickTimer.stop();
         }
     });
@@ -201,8 +223,8 @@ void SyncProgressMonitor::setFileTransfers(const QString &domainIdentifier, cons
         _impl->fileTransfers.insert(domainIdentifier, *transfers);
     }
     Q_EMIT fileTransfersChanged(domainIdentifier);
-    // The waiting count in the status line counts the moving files.
-    Q_EMIT lineChanged(domainIdentifier);
+    // The waiting count in the status line counts the moving files; whether the extension is idle decides a stall.
+    afterReading(domainIdentifier);
 }
 
 QList<SyncFileTransfer> SyncProgressMonitor::fileTransfers(const QString &domainIdentifier) const
@@ -213,7 +235,17 @@ QList<SyncFileTransfer> SyncProgressMonitor::fileTransfers(const QString &domain
 void SyncProgressMonitor::afterReading(const QString &domainIdentifier)
 {
     if (const auto domain = _impl->domains.value(domainIdentifier)) {
-        const auto transferring = domain->isTransferring();
+        const auto now = SyncSpeedEstimator::Clock::now();
+        const auto extensionIdle = _impl->isExtensionIdle(domainIdentifier);
+        for (auto *kindWatch : {&domain->upload, &domain->download}) {
+            const auto stale = kindWatch->latest.isActive() && !kindWatch->isActive(now, extensionIdle);
+            if (stale && !kindWatch->staleLogged) {
+                qCInfo(lcMacSyncProgress) << "Ignoring stale global" << kindWatch->latest.logText() << "of domain" << domainIdentifier
+                                          << "- unchanged for" << SyncProgressStall::staleAfter.count() << "min while the extension moves no files";
+            }
+            kindWatch->staleLogged = stale;
+        }
+        const auto transferring = domain->isTransferring(now, extensionIdle);
         if (domain->transferring != transferring) {
             domain->transferring = transferring;
             Q_EMIT transferringChanged(domainIdentifier, transferring);
@@ -281,7 +313,8 @@ SyncStatusLine SyncProgressMonitor::statusLine(const QString &domainIdentifier) 
     if (const auto moving = _impl->fileTransfers.value(domainIdentifier).size(); moving > 0) {
         account.filesMoving = moving;
     }
-    return SyncStatusLine::fromTransfers(domain->upload.transfer(now), domain->download.transfer(now), account);
+    const auto extensionIdle = _impl->isExtensionIdle(domainIdentifier);
+    return SyncStatusLine::fromTransfers(domain->upload.transfer(now, extensionIdle), domain->download.transfer(now, extensionIdle), account);
 }
 
 void SyncProgressMonitor::updateWatchedDomains()

@@ -15,6 +15,9 @@ public extension Item {
         progress: Progress
     ) async throws {
         progress.totalUnitCount = 1 // Add 1 for final procedures
+        // A throw part-way (e.g. a child deleted while the folder downloads) must not leave the system's global
+        // download progress short of its total for good.
+        defer { progress.completedUnitCount = progress.totalUnitCount }
 
         // Download *everything* within this directory. What we do:
         // 1. Enumerate the contents of the directory
@@ -222,6 +225,13 @@ public extension Item {
             )
             progress.completedUnitCount = expectedSize
             ServerReachability.shared.record(error, account: account.ncKitAccount)
+
+            if progress.isCancelled, error != .success {
+                // The system cancels a fetch e.g. when the user deletes the item while it downloads; it expects
+                // NSUserCancelledError then (NSFileProviderReplicatedExtension.h, fetchContents).
+                logger.info("Fetch of item was cancelled.", [.item: ocId, .name: updatedMetadata.fileName])
+                return (nil, nil, NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError))
+            }
 
             if error != .success {
                 logger.error("Could not acquire contents of item.", [.item: ocId, .name: updatedMetadata.fileName, .error: error])

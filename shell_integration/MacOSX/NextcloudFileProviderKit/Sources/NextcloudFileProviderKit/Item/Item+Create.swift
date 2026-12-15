@@ -172,6 +172,8 @@ public extension Item {
                 progress.completedUnitCount = uploadProgress.completedUnitCount
             }
         )
+        // Also after an error or cancellation, so the system's global upload progress doesn't stay short for good.
+        progress.completedUnitCount = progress.totalUnitCount
 
         guard error == .success, let ocId, !ocId.isEmpty else {
             logger.error(
