@@ -10,11 +10,10 @@ automated tests. I have been running this build against my own Nextcloud server
 since December 2026, tested on one Mac (Apple Silicon, macOS 27).
 
 The fixes are on branch [`vfs-fixes-35.0`](https://github.com/Radek27/nextcloud-macos-vfs-fixes/commits/vfs-fixes-35.0), one commit per fix,
-on top of the official `stable-35.0` branch (35.0.5 plus a few later upstream commits).
+on top of the official `stable-35.0` branch (35.0.6 plus a few later upstream commits).
 To build it yourself, see [HOW-TO-BUILD.md](HOW-TO-BUILD.md).
 
-**Not released yet** (on the branch since v35.0.5-vfs.3): fixes 12–16, the new Activities window,
-sync progress in the menu bar, and pause/resume.
+**Not released yet:** nothing — everything on the branch is in v35.0.6-vfs.1.
 
 ---
 
@@ -320,6 +319,61 @@ tested against a really stuck extension.)
 
 **Fix (commit):** `list items that failed to sync in the activity view` — each file that failed is
 listed with the reason and its folder, until it syncs.
+
+## 17. "Syncing" never ends
+
+**What you see:** after deleting a folder while it was still downloading, the app kept saying
+"Syncing" (stuck at e.g. 99.98 %) and never finished.
+
+**Why:** macOS drops the deleted files without counting their bytes, so its overall progress never
+reaches 100 %.
+
+**Fix (commit):** `don't show syncing forever when the system's progress gets stuck` — progress
+that hasn't moved for 2 minutes while nothing is transferring is ignored.
+
+## 18. Some folders can't be moved to the Trash
+
+**What you see:** moving an app-like "package" folder that is already on the server to the Trash
+fails again and again, with a "was not synchronized" warning.
+
+**Fix (commit):** `let packages on the server be moved to the trash`. Renaming or moving them
+elsewhere is still refused.
+
+## 19. A new folder stays "not synchronized" forever
+
+**What you see:** you create a folder and it never syncs; every retry fails.
+
+**Why:** the server created the folder, but its answer got lost, so every retry was told the
+folder already exists.
+
+**Fix (commit):** `use the existing server folder when creating a folder collides`.
+
+## 20. Files keep uploading from a folder you moved to the Trash
+
+**Fix (commit):** `stop uploads into a folder moved to the trash` — uploads stop when the folder
+goes to the Trash and continue if you put it back.
+
+## 21. The Files-on-demand part uses full CPU for hours on a big account
+
+**What you see:** the Mac's fan runs and "FileProviderExt" uses 100 % CPU for hours, and changes
+are very slow to appear.
+
+**Why:** the app's file database grows full of empty space after a big sync and never shrinks,
+and every save to it walks the whole file. Many small saves queued up behind each other.
+
+**Fix (commits):** `compact a mostly empty database on launch`, `also compact a database with
+100 MB or more free`, `make fewer database write commits`, `cheaper ancestor walk and one write per
+upload`, `resolve an item and its parent from one Realm snapshot`, `configure NextcloudKit logging
+once per process`.
+
+## New: more in the Activities window
+
+Commits: `full file menu in "On this Mac"; open deleted files in the trash bin`, `button to turn
+grouping of similar changes on or off`.
+
+- "On this Mac" has the full file menu (share, copy link, show on Nextcloud, versions, copy path).
+- For a file that was deleted since, "Show on Nextcloud" opens it in the server's deleted files.
+- A button next to search switches between grouped rows ("4 files") and one row per file.
 
 ## New: a redesigned Activities window
 
