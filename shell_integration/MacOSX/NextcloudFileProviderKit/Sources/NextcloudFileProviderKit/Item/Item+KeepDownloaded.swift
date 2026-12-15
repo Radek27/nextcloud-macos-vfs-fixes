@@ -65,17 +65,18 @@ public extension Item {
 
         // `childItems` matches on `serverUrl.starts(with:)`, so a single call
         // returns every descendant at any depth — no manual recursion needed.
-        for child in dbManager.childItems(directoryMetadata: metadata) {
-            do {
-                _ = try dbManager.set(keepDownloaded: keepDownloaded, for: child)
-            } catch {
-                // A single failed descendant must not abort the subtree.
-                logger.error(
-                    "Could not update keep-downloaded flag on descendant.",
-                    [.item: child.ocId, .name: child.fileName, .error: error]
-                )
-                continue
-            }
+        // One write for the whole subtree, skipping rows already set: a write per descendant is very slow on a
+        // large database. Every descendant is still signalled, since that also requests downloads of missing files.
+        let children = dbManager.childItems(directoryMetadata: metadata)
+        let knownOcIds: Set<String>
+        do {
+            knownOcIds = try dbManager.set(keepDownloaded: keepDownloaded, forOcIds: children.map(\.ocId))
+        } catch {
+            logger.error("Could not update keep-downloaded flag on descendants.", [.item: metadata.ocId, .name: metadata.fileName, .error: error])
+            return
+        }
+
+        for child in children where knownOcIds.contains(child.ocId) {
 
             do {
                 try await signalKeepDownloaded(

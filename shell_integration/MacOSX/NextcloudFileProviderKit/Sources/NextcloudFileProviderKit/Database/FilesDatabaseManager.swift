@@ -562,6 +562,12 @@ public final class FilesDatabaseManager: Sendable {
                 }
             }
 
+            // An unchanged folder re-read has nothing to persist. Skip the write: every commit walks the whole file,
+            // which is slow on a large database and blocks every other database call meanwhile.
+            guard !metadatasToDelete.isEmpty || !metadatasToUpdate.isEmpty || !metadatasToCreate.isEmpty || visitToRecord != nil else {
+                return ChangeSet(created: [], updated: [], deleted: [])
+            }
+
             try database.write {
                 // Evict any logical-address duplicates before persisting fresh
                 // payloads, so an ocId rotation (or rename whose target collides
@@ -651,6 +657,27 @@ public final class FilesDatabaseManager: Sendable {
             }
         } catch {
             logger.error("Failed to add item metadata.", [.item: metadata.ocId, .name: metadata.fileName, .url: metadata.serverUrl, .error: error])
+        }
+    }
+
+    /// Add or update several metadata rows in one write transaction, like ``addItemMetadata(_:)`` does for one.
+    /// Every commit walks the whole database file, so one write per item of a large folder is very slow.
+    public func addItemMetadatas(_ metadatas: [SendableItemMetadata]) {
+        let valid = metadatas.filter { !$0.ocId.isEmpty }
+        guard !valid.isEmpty else { return }
+
+        let database = ncDatabase()
+
+        do {
+            try database.write {
+                for metadata in valid {
+                    evictLogicalDuplicates(of: metadata, in: database)
+                    database.add(RealmItemMetadata(value: metadata), update: .all)
+                }
+            }
+            logger.debug("Added \(valid.count) item metadatas.")
+        } catch {
+            logger.error("Failed to add item metadatas.", [.error: error])
         }
     }
 

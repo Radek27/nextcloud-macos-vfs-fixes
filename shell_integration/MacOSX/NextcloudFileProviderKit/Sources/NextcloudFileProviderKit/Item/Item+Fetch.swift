@@ -57,69 +57,89 @@ public extension Item {
             }
             progress.totalUnitCount += Int64(metadatas.count)
 
-            for var metadata in metadatas {
-                let remotePath = metadata.remotePath()
-                let relativePath =
-                    remotePath.replacingOccurrences(of: directoryRemotePath, with: "")
-                let childLocalPath = directoryLocalPath + relativePath
+            // Persist finished children in batches rather than one write each: every commit walks the whole database
+            // file. Flush often enough that rows land well within the pending-materialization window.
+            var finished: [SendableItemMetadata] = []
+            var oldestFinished: Date?
+            func flushFinished() {
+                dbManager.addItemMetadatas(finished)
+                finished.removeAll()
+                oldestFinished = nil
+            }
 
-                if metadata.directory {
-                    remoteDirectories.append(metadata)
-                    try FileManager.default.createDirectory(
-                        at: URL(fileURLWithPath: childLocalPath),
-                        withIntermediateDirectories: true,
-                        attributes: nil
-                    )
-                } else {
-                    let identifier = NSFileProviderItemIdentifier(metadata.ocId)
+            do {
+                for var metadata in metadatas {
+                    let remotePath = metadata.remotePath()
+                    let relativePath =
+                        remotePath.replacingOccurrences(of: directoryRemotePath, with: "")
+                    let childLocalPath = directoryLocalPath + relativePath
 
-                    let (_, _, error) = await remoteInterface.downloadAsync(
-                        serverUrlFileName: remotePath,
-                        fileNameLocalPath: childLocalPath,
-                        account: account.ncKitAccount,
-                        options: .init(),
-                        requestHandler: { progress.setHandlersFromAfRequest($0) },
-                        taskHandler: { task in
-                            if let domain {
-                                NSFileProviderManager(for: domain)?.register(task, forItemWithIdentifier: identifier, completionHandler: { _ in })
-                            }
-                        },
-                        progressHandler: { _ in }
-                    )
+                    if metadata.directory {
+                        remoteDirectories.append(metadata)
+                        try FileManager.default.createDirectory(
+                            at: URL(fileURLWithPath: childLocalPath),
+                            withIntermediateDirectories: true,
+                            attributes: nil
+                        )
+                    } else {
+                        let identifier = NSFileProviderItemIdentifier(metadata.ocId)
 
-                    ServerReachability.shared.record(error, account: account.ncKitAccount)
+                        let (_, _, error) = await remoteInterface.downloadAsync(
+                            serverUrlFileName: remotePath,
+                            fileNameLocalPath: childLocalPath,
+                            account: account.ncKitAccount,
+                            options: .init(),
+                            requestHandler: { progress.setHandlersFromAfRequest($0) },
+                            taskHandler: { task in
+                                if let domain {
+                                    NSFileProviderManager(for: domain)?.register(task, forItemWithIdentifier: identifier, completionHandler: { _ in })
+                                }
+                            },
+                            progressHandler: { _ in }
+                        )
 
-                    guard error == .success else {
-                        logger.error("Could not acquire contents of item.", [.name: metadata.fileName, .url: remotePath, .error: error])
-                        metadata.status = Status.downloadError.rawValue
-                        metadata.sessionError = error.errorDescription
-                        dbManager.addItemMetadata(metadata)
-                        throw error.fileProviderError(
-                            handlingNoSuchItemErrorUsingItemIdentifier: itemIdentifier
-                        ) ?? NSFileProviderError(.cannotSynchronize)
+                        ServerReachability.shared.record(error, account: account.ncKitAccount)
+
+                        guard error == .success else {
+                            logger.error("Could not acquire contents of item.", [.name: metadata.fileName, .url: remotePath, .error: error])
+                            metadata.status = Status.downloadError.rawValue
+                            metadata.sessionError = error.errorDescription
+                            finished.append(metadata)
+                            throw error.fileProviderError(
+                                handlingNoSuchItemErrorUsingItemIdentifier: itemIdentifier
+                            ) ?? NSFileProviderError(.cannotSynchronize)
+                        }
+
+                        // The system confirms this download only later, so hold the row against
+                        // reconciliation, recording first so no pass sees `downloaded = true` without
+                        // the entry.
+                        dbManager.pendingMaterializations.recordDownloaded(identifier)
                     }
 
-                    // The system confirms this download only later, so hold the row against
-                    // reconciliation, recording first so no pass sees `downloaded = true` without
-                    // the entry.
-                    dbManager.pendingMaterializations.recordDownloaded(identifier)
+                    metadata.status = Status.normal.rawValue
+                    metadata.downloaded = true
+                    // HACK: We were previously failing to correctly set the uploaded state to true for
+                    // enumerated items. Fix it now to ensure we do not show "waiting for upload" when
+                    // having downloaded incorrectly enumerated files
+                    metadata.uploaded = true
+                    metadata.sessionError = ""
+                    finished.append(metadata)
+                    oldestFinished = oldestFinished ?? Date()
+                    if finished.count >= 50 || Date().timeIntervalSince(oldestFinished ?? Date()) > 20 {
+                        flushFinished()
+                    }
+
+                    if !metadata.directory {
+                        downloadedFileOcIds.append(metadata.ocId)
+                    }
+
+                    progress.completedUnitCount += 1
                 }
-
-                metadata.status = Status.normal.rawValue
-                metadata.downloaded = true
-                // HACK: We were previously failing to correctly set the uploaded state to true for
-                // enumerated items. Fix it now to ensure we do not show "waiting for upload" when
-                // having downloaded incorrectly enumerated files
-                metadata.uploaded = true
-                metadata.sessionError = ""
-                dbManager.addItemMetadata(metadata)
-
-                if !metadata.directory {
-                    downloadedFileOcIds.append(metadata.ocId)
-                }
-
-                progress.completedUnitCount += 1
+            } catch {
+                flushFinished()
+                throw error
             }
+            flushFinished()
         }
 
         progress.completedUnitCount += 1 // Finish off
@@ -157,8 +177,11 @@ public extension Item {
         logger.debug("Fetching item.", [.name: metadata.fileName, .url: serverUrlFileName])
 
         let localPath = FileManager.default.temporaryDirectory.appendingPathComponent(metadata.ocId)
-        guard var updatedMetadata = dbManager.setStatusForItemMetadata(metadata, status: .downloading) else {
-            logger.error("Could not acquire updated metadata, unable to update item status to downloading.", [.item: itemIdentifier])
+        // Mark the item as downloading in memory only and persist once when the fetch ends: every write commit walks
+        // the whole database file, and a cancelled fetch must not leave the row marked as downloading and not
+        // downloaded.
+        guard var updatedMetadata = dbManager.itemMetadata(ocId: metadata.ocId) else {
+            logger.error("Could not acquire metadata, unable to fetch item.", [.item: itemIdentifier])
 
             return (
                 nil,
@@ -166,6 +189,8 @@ public extension Item {
                 NSError.fileProviderErrorForNonExistentItem(withIdentifier: itemIdentifier)
             )
         }
+        updatedMetadata.status = Status.downloading.rawValue
+        updatedMetadata.downloaded = false
 
         let isDirectory = contentType.conforms(to: .directory)
         if isDirectory {
