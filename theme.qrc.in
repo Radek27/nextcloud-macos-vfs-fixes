@@ -297,6 +297,7 @@
 		<file>theme/reply.svg</file>
 		<file>theme/magnifying-glass.svg</file>
 		<file>theme/external.svg</file>
+		<file>theme/activity-group.svg</file>
 		<file>theme/globe.svg</file>
 		<file>theme/delete.svg</file>
 		<file>theme/send.svg</file>

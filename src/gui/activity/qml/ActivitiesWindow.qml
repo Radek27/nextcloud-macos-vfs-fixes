@@ -138,6 +138,34 @@ WizardStyledWindow {
                 onClicked: if (root.activityModel) root.activityModel.markAllRead()
             }
 
+            // Group similar file changes ("4 files") or list every file as its own row
+            Button {
+                id: groupingButton
+                objectName: "groupingButton"
+                readonly property color accent: root.account ? root.account.accentColor : Style.accentColor
+                visible: !root.showOnThisMac
+                flat: true
+                checkable: true
+                checked: activityList.sortedModel.grouping
+                display: Button.IconOnly
+                icon.source: "image://svgimage-custom-color/activity-group.svg/" + (checked ? accent : palette.buttonText)
+                icon.width: Style.activityListButtonIconSize
+                icon.height: Style.activityListButtonIconSize
+                Accessible.name: qsTr("Group similar changes")
+                Accessible.checkable: true
+                Accessible.checked: checked
+                ToolTip.visible: hovered
+                ToolTip.text: checked ? qsTr("Similar changes are grouped. Click to show every file.")
+                                      : qsTr("Every file is shown. Click to group similar changes.")
+                onToggled: activityList.sortedModel.grouping = checked
+
+                background: Rectangle {
+                    radius: Style.slightlyRoundedButtonRadius
+                    color: groupingButton.checked ? Qt.rgba(groupingButton.accent.r, groupingButton.accent.g, groupingButton.accent.b, 0.18)
+                                                  : Qt.rgba(palette.text.r, palette.text.g, palette.text.b, groupingButton.hovered ? 0.1 : 0)
+                }
+            }
+
             Button {
                 flat: true
                 display: Button.IconOnly

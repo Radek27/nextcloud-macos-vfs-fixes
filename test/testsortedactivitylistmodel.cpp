@@ -436,6 +436,44 @@ private Q_SLOTS:
         QCOMPARE(visibleFileNames(model), QStringList{u"b.jpg"_s});
     }
 
+    void testTimelineGroupingCanBeTurnedOff()
+    {
+        const auto model = timelineModel();
+        QVERIFY(model->grouping()); // on by default
+        const auto sourceModel = dynamic_cast<TestingALM *>(model->sourceModel());
+        const auto now = QDateTime::currentDateTime();
+
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"Trip/a.jpg"_s, u"file_created"_s, now.addSecs(-30), 9301));
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"Trip/b.jpg"_s, u"file_created"_s, now.addSecs(-20), 9302));
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"Trip/c.jpg"_s, u"file_created"_s, now.addSecs(-10), 9303));
+        model->refreshTimes();
+        QCOMPARE(model->rowCount(), 1);
+
+        // Off: every change is a row of its own, none of them is a group
+        QSignalSpy groupingSpy(model.data(), &OCC::SortedActivityListModel::groupingChanged);
+        model->setGrouping(false);
+        QCOMPARE(groupingSpy.count(), 1);
+        QCOMPARE(visibleFileNames(model), (QStringList{u"c.jpg"_s, u"b.jpg"_s, u"a.jpg"_s}));
+        for (auto row = 0; row < model->rowCount(); ++row) {
+            QCOMPARE(model->index(row, 0).data(OCC::SortedActivityListModel::GroupCountRole).toInt(), 0);
+            QVERIFY(model->index(row, 0).data(OCC::SortedActivityListModel::GroupMembersRole).toList().isEmpty());
+        }
+
+        // The choice is remembered for the next activity window
+        const auto nextModel = timelineModel();
+        QVERIFY(!nextModel->grouping());
+
+        model->setGrouping(true);
+        QCOMPARE(model->rowCount(), 1);
+        QCOMPARE(model->index(0, 0).data(OCC::SortedActivityListModel::GroupCountRole).toInt(), 3);
+        QVERIFY(timelineModel()->grouping());
+
+        // Other lists (tray, file activity) never touch the saved choice
+        const auto plainModel = testingSortedALM();
+        plainModel->setGrouping(false);
+        QVERIFY(timelineModel()->grouping());
+    }
+
     void testTimelineHidesPlaceholdersWhenFiltered()
     {
         const auto model = timelineModel();
