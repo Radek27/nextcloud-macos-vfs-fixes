@@ -502,8 +502,11 @@ public extension Item {
             """
         )
 
+        // Set the status in memory only: the single write below persists it together with the
+        // upload result (each Realm commit is costly on a large database).
         var newMetadata =
-            dbManager.setStatusForItemMetadata(updatedMetadata, status: .normal) ?? SendableItemMetadata(value: updatedMetadata)
+            dbManager.itemMetadata(ocId: updatedMetadata.ocId) ?? SendableItemMetadata(value: updatedMetadata)
+        newMetadata.status = Status.normal.rawValue
 
         // Prefer the mtime we just handed to the server (and which is on disk)
         // over the truncated, second-precision value the PUT response carries
