@@ -7,6 +7,7 @@
 #include "gui/macOS/syncprogresslogthrottle.h"
 #include "gui/macOS/syncprogresssnapshot.h"
 #include "gui/macOS/syncprogresssnapshot_mac.h"
+#include "gui/macOS/syncprogressstall.h"
 #include "gui/macOS/syncspeedestimator.h"
 #include "gui/macOS/syncstatusline.h"
 
@@ -498,6 +499,48 @@ private Q_SLOTS:
         // Failed items without transfers are shown by the account's alert row, not by the sync row.
         const auto line = SyncStatusLine::fromTransfers({upload(1, 1), std::nullopt}, {download(1, 1, 1, 1), std::nullopt}, {.failedItems = 3});
         QVERIFY(!line.visible);
+    }
+    void testStallAfterTwoMinutesWhileTheExtensionIsIdle()
+    {
+        // 2026-12-12: a folder deleted while it downloaded left the system at 883266365 of 883407871 bytes for good.
+        SyncProgressStall stall;
+        stall.addReading(download(883266365, 883407871, -1, -1), start);
+        QVERIFY(!stall.isStale(start + 119s, true));
+        QVERIFY(stall.isStale(start + 120s, true));
+    }
+
+    void testNoStallWhileTheExtensionMovesFiles()
+    {
+        SyncProgressStall stall;
+        stall.addReading(download(50, 100, -1, -1), start);
+        QVERIFY(!stall.isStale(start + 10min, false));
+    }
+
+    void testSameReadingDoesNotRestartTheWait()
+    {
+        SyncProgressStall stall;
+        stall.addReading(download(50, 100, -1, -1), start);
+        stall.addReading(download(50, 100, -1, -1), start + 90s);
+        QVERIFY(stall.isStale(start + 120s, true));
+    }
+
+    void testChangedReadingRestartsTheWait()
+    {
+        SyncProgressStall stall;
+        stall.addReading(download(50, 100, -1, -1), start);
+        stall.addReading(download(51, 100, -1, -1), start + 90s);
+        QVERIFY(!stall.isStale(start + 120s, true));
+        QVERIFY(stall.isStale(start + 210s, true));
+        // A new transfer after a stall counts again.
+        stall.addReading(download(51, 300, -1, -1), start + 300s);
+        QVERIFY(!stall.isStale(start + 301s, true));
+    }
+
+    void testFinishedReadingIsNeverStale()
+    {
+        SyncProgressStall stall;
+        stall.addReading(download(100, 100, -1, -1), start);
+        QVERIFY(!stall.isStale(start + 10min, true));
     }
 };
 
