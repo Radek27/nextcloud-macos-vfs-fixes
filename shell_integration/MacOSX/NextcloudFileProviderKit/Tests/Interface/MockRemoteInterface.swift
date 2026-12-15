@@ -815,6 +815,11 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
             return (account.ncKitAccount, nil, nil, .urlError)
         }
 
+        // Like the server: MKCOL on an existing name answers 405.
+        if parent.children.contains(where: { $0.name == itemName }) {
+            return (account.ncKitAccount, nil, nil, NKError(statusCode: 405, fallbackDescription: "Method not allowed"))
+        }
+
         parent.children.append(item)
         item.parent = parent
         return (account.ncKitAccount, item.identifier, item.creationDate as NSDate, .success)

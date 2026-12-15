@@ -43,7 +43,16 @@ public extension Item {
             }
         )
 
-        guard createError == .success else {
+        // 405: something already has this name. A folder there is used as the created one, like the classic sync
+        // client merges folders. Typical cause: an earlier attempt created it but its reply got lost, so every retry
+        // failed for good with "already exists" (2026-12-12).
+        let usesExistingFolder = createError != .success && createError.matchesCollisionError
+
+        if usesExistingFolder {
+            logger.info("Folder already exists on the server; using it if it is a folder.", [.url: remotePath])
+        }
+
+        guard createError == .success || usesExistingFolder else {
             logger.error(
                 """
                 Could not create new folder at: \(remotePath),
@@ -88,6 +97,16 @@ public extension Item {
                 """
             )
             return await (nil, readError.fileProviderError(
+                handlingCollisionAgainstItemInRemotePath: remotePath,
+                dbManager: dbManager,
+                remoteInterface: remoteInterface,
+                log: log
+            ))
+        }
+
+        guard !usesExistingFolder || files.first?.directory == true else {
+            logger.error("A file, not a folder, has the name of the new folder.", [.url: remotePath])
+            return await (nil, createError.fileProviderError(
                 handlingCollisionAgainstItemInRemotePath: remotePath,
                 dbManager: dbManager,
                 remoteInterface: remoteInterface,

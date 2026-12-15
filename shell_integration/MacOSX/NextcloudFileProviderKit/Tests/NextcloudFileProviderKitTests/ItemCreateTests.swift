@@ -1535,6 +1535,76 @@ final class ItemCreateTests: NextcloudFileProviderKitTestCase {
     /// a folder — its descendants will derive their flag from it once the user
     /// drops files inside.
     ///
+    /// A folder that already exists on the server (e.g. made by an earlier attempt whose reply got lost) is used as the
+    /// created folder instead of failing with "already exists" for good (2026-12-12).
+    func testCreateFolderUsesExistingFolderOnServer() async throws {
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
+        let existing = MockRemoteItem(
+            identifier: "existing-folder-id",
+            name: "2",
+            remotePath: Self.account.davFilesUrl + "/2",
+            directory: true,
+            account: Self.account.ncKitAccount,
+            username: Self.account.username,
+            userId: Self.account.id,
+            serverUrl: Self.account.serverUrl
+        )
+        existing.parent = rootItem
+        rootItem.children.append(existing)
+
+        let (createdItem, error) = await createFolder(named: "2", remoteInterface: remoteInterface)
+
+        XCTAssertNil(error)
+        XCTAssertEqual(createdItem?.itemIdentifier.rawValue, "existing-folder-id")
+        XCTAssertEqual(rootItem.children.filter { $0.name == "2" }.count, 1)
+        XCTAssertEqual(Self.dbManager.itemMetadata(ocId: "existing-folder-id")?.directory, true)
+    }
+
+    /// A file with the name of the new folder is still a collision.
+    func testCreateFolderOverExistingFileIsACollision() async {
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
+        let existing = MockRemoteItem(
+            identifier: "existing-file-id",
+            name: "3",
+            remotePath: Self.account.davFilesUrl + "/3",
+            account: Self.account.ncKitAccount,
+            username: Self.account.username,
+            userId: Self.account.id,
+            serverUrl: Self.account.serverUrl
+        )
+        existing.parent = rootItem
+        rootItem.children.append(existing)
+
+        let (createdItem, error) = await createFolder(named: "3", remoteInterface: remoteInterface)
+
+        XCTAssertNil(createdItem)
+        XCTAssertEqual((error as? NSFileProviderError)?.code, .filenameCollision)
+    }
+
+    private func createFolder(named name: String, remoteInterface: MockRemoteInterface) async -> (Item?, Error?) {
+        var metadata = SendableItemMetadata(ocId: "new-\(name)-id", fileName: name, account: Self.account)
+        metadata.directory = true
+        metadata.classFile = NKTypeClassFile.directory.rawValue
+        metadata.serverUrl = Self.account.davFilesUrl
+
+        let template = Item(
+            metadata: metadata,
+            parentItemIdentifier: .rootContainer,
+            account: Self.account,
+            remoteInterface: remoteInterface,
+            dbManager: Self.dbManager
+        )
+        return await Item.create(
+            basedOn: template,
+            contents: nil,
+            account: Self.account,
+            remoteInterface: remoteInterface,
+            progress: Progress(),
+            dbManager: Self.dbManager,
+            log: FileProviderLogMock()
+        )
+    }
+
     func testCreateFolderInheritsKeepDownloadedFromPinnedParentFolder() async throws {
         let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
 
