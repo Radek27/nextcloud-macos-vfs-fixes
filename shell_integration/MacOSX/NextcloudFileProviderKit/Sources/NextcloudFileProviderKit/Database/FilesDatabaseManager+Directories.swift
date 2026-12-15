@@ -133,24 +133,72 @@ public extension FilesDatabaseManager {
     /// root to `.rootContainer`, which terminates the walk cleanly.
     ///
     func ancestorContainerIdentifiers(ofFileItemsWithOcIds ocIds: Set<String>) -> Set<NSFileProviderItemIdentifier> {
+        guard !ocIds.isEmpty else { return [] }
+
+        // One Realm snapshot and two queries in total, instead of two lookups (each refreshing
+        // the Realm) per folder level per file. A file's ancestors are the prefixes of its
+        // `serverUrl`, so their locations are derived from the string and fetched in one go.
+        let database = ncDatabase()
+        let files = database.objects(RealmItemMetadata.self)
+            .where { $0.ocId.in(Array(ocIds)) && $0.directory == false }
+
+        // For every file: its ancestor URLs from the nearest folder upwards, ending at the
+        // account root (exclusive). Files at the top of the trash are skipped: not evictable.
+        var chains = [(urls: [String], reachesRoot: Bool)]()
+        var parentUrls = Set<String>()
+        var names = Set<String>()
+
+        for file in files {
+            let homeUrl = file.urlBase + Account.webDavFilesUrlSuffix + file.userId
+            let trashUrl = file.urlBase + Account.webDavTrashUrlSuffix + file.userId + "/trash"
+            guard file.serverUrl != trashUrl else { continue }
+
+            var urls = [String]()
+            var url = file.serverUrl
+            var reachesRoot = false
+
+            while true {
+                if url == homeUrl {
+                    reachesRoot = true
+                    break
+                }
+                guard let slash = url.lastIndex(of: "/"), !url[..<slash].hasSuffix("/"), slash != url.startIndex else { break }
+                let parent = String(url[..<slash])
+                urls.append(url)
+                parentUrls.insert(parent.precomposedStringWithCanonicalMapping)
+                names.insert(String(url[url.index(after: slash)...]).precomposedStringWithCanonicalMapping)
+                url = parent
+            }
+
+            chains.append((urls, reachesRoot))
+        }
+
+        var directoryOcIds = [String: String]()
+        if !parentUrls.isEmpty {
+            let directories = database.objects(RealmItemMetadata.self).where {
+                $0.directory == true
+                    && $0.normalizedFileName.in(Array(names))
+                    && $0.normalizedServerUrl.in(Array(parentUrls))
+            }
+            for directory in directories {
+                directoryOcIds[directory.normalizedServerUrl + "/" + directory.normalizedFileName] = directory.ocId
+            }
+        }
+
         var ancestors = Set<NSFileProviderItemIdentifier>()
 
-        for ocId in ocIds {
-            guard let start = itemMetadata(ocId: ocId), start.directory == false else { continue }
-
-            var current: SendableItemMetadata? = start
-            while let metadata = current, let parent = parentItemIdentifierFromMetadata(metadata) {
-                // Trashed items are not subject to on-demand eviction.
-                guard parent != .trashContainer else { break }
-                // Memoize: if this ancestor is already collected, its entire chain
-                // to the root was walked by an earlier file — stop re-walking it.
-                // Collapses O(files × depth) into ~O(distinct nodes) for a large
-                // materialized set full of siblings sharing directories.
-                let (inserted, _) = ancestors.insert(parent)
-                guard inserted else { break }
-                // The root container has no further walkable parent — stop once added.
-                guard parent != .rootContainer else { break }
-                current = directoryMetadata(ocId: parent.rawValue)
+        for chain in chains {
+            var complete = true
+            for url in chain.urls {
+                // Stop at the first unknown folder, as the per-level walk did.
+                guard let ocId = directoryOcIds[url.precomposedStringWithCanonicalMapping] else {
+                    complete = false
+                    break
+                }
+                ancestors.insert(NSFileProviderItemIdentifier(ocId))
+            }
+            if complete, chain.reachesRoot {
+                ancestors.insert(.rootContainer)
             }
         }
 
