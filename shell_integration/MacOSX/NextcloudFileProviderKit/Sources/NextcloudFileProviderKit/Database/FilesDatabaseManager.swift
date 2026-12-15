@@ -135,13 +135,17 @@ public final class FilesDatabaseManager: Sendable {
     ///
     /// Realm never gives free space back to the file system, and every write commit walks the whole file. After a big
     /// sync the file can be mostly empty space, which makes every single write slow (seen: a 337 MB file where one
-    /// metadata write blocked ~16 other operations). Compact when the file is large and at least half of it is unused.
+    /// metadata write blocked ~16 other operations). Compact when the file is large and at least half of it is unused, or when 100 MB or more is unused (a large
+    /// account, e.g. 220k items using 185 MB of a 337 MB file, stays above half used yet carries a lot of slack).
     /// Realm only calls this when the first instance in the process opens the file and no other process has it open.
     ///
     static let compactionMinimumFileSize = 50 * 1024 * 1024
 
+    static let compactionMinimumFreeBytes = 100 * 1024 * 1024
+
     static func shouldCompact(totalBytes: Int, usedBytes: Int) -> Bool {
-        totalBytes > compactionMinimumFileSize && Double(usedBytes) / Double(totalBytes) < 0.5
+        guard totalBytes > compactionMinimumFileSize else { return false }
+        return Double(usedBytes) / Double(totalBytes) < 0.5 || totalBytes - usedBytes >= compactionMinimumFreeBytes
     }
 
     func ncDatabase() -> Realm {
