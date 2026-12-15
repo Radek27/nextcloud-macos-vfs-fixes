@@ -196,6 +196,23 @@ public final class FilesDatabaseManager: Sendable {
         itemMetadata(ocId: identifier.rawValue)
     }
 
+    /// The item and its parent's identifier, read from one Realm snapshot: each `ncDatabase()` call
+    /// refreshes the Realm, which waits on a lock shared by every thread. The parent is `nil` when it
+    /// is not in the database. Trashed items report the trash container.
+    func itemMetadataWithLocalParent(
+        _ identifier: NSFileProviderItemIdentifier
+    ) -> (metadata: SendableItemMetadata, parent: NSFileProviderItemIdentifier?)? {
+        let metadatas = itemMetadatas
+        guard let row = metadatas.where({ $0.ocId == identifier.rawValue }).first else {
+            return nil
+        }
+        let metadata = SendableItemMetadata(value: row)
+        let parent: NSFileProviderItemIdentifier? = metadata.isTrashed
+            ? .trashContainer
+            : parentItemIdentifierFromMetadata(metadata, in: metadatas)
+        return (metadata, parent)
+    }
+
     /// Return whether metadata exists for any numeric WebDAV file ID received from notify-push.
     public func containsAnyItemMetadata(fileIds: Set<String>) -> Bool {
         guard !fileIds.isEmpty else {
@@ -235,6 +252,11 @@ public final class FilesDatabaseManager: Sendable {
     /// - Returns: Metadata related to the item found by the parameters.
     ///
     public func itemMetadata(account: String, locatedAtRemoteUrl rawRemoteURL: String) -> SendableItemMetadata? {
+        itemMetadata(account: account, locatedAtRemoteUrl: rawRemoteURL, in: itemMetadatas)
+    }
+
+    /// Variant reading from `metadatas`, so callers can make several lookups against one Realm snapshot.
+    func itemMetadata(account: String, locatedAtRemoteUrl rawRemoteURL: String, in metadatas: Results<RealmItemMetadata>) -> SendableItemMetadata? {
         guard var urlComponents = URLComponents(string: rawRemoteURL) else {
             logger.error("Failed to create URL components from raw remote URL.", [.account: account, .url: rawRemoteURL])
             return nil
@@ -272,7 +294,7 @@ public final class FilesDatabaseManager: Sendable {
         let parentPath = "/\(parentPathComponents.joined(separator: "/"))"
         let rawParentURL = baseURL.absoluteString + parentPath
 
-        if let metadata = itemMetadatas.where({ item in
+        if let metadata = metadatas.where({ item in
             RealmItemMetadata.hasLocation(
                 item,
                 serverUrl: rawParentURL,
@@ -1000,6 +1022,13 @@ public final class FilesDatabaseManager: Sendable {
     public func parentItemIdentifierFromMetadata(
         _ metadata: SendableItemMetadata
     ) -> NSFileProviderItemIdentifier? {
+        parentItemIdentifierFromMetadata(metadata, in: itemMetadatas)
+    }
+
+    func parentItemIdentifierFromMetadata(
+        _ metadata: SendableItemMetadata,
+        in metadatas: Results<RealmItemMetadata>
+    ) -> NSFileProviderItemIdentifier? {
         let homeServerFilesUrl = metadata.urlBase + Account.webDavFilesUrlSuffix + metadata.userId
         let trashServerFilesUrl = metadata.urlBase + Account.webDavTrashUrlSuffix + metadata.userId + "/trash"
 
@@ -1009,7 +1038,7 @@ public final class FilesDatabaseManager: Sendable {
             return .trashContainer
         }
 
-        guard let parentDirectoryMetadata = parentDirectoryMetadataForItem(metadata) else {
+        guard let parentDirectoryMetadata = itemMetadata(account: metadata.account, locatedAtRemoteUrl: metadata.serverUrl, in: metadatas) else {
             logger.error("Could not get item parent directory item metadata for metadata.", [.item: metadata.ocId])
 
             return nil
