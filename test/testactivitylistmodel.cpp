@@ -577,6 +577,27 @@ private Q_SLOTS:
         QVERIFY(model->errorsList().isEmpty());
         QVERIFY2(durationMsecs < maximumDurationMsecs, qPrintable(u"took %1 ms"_s.arg(durationMsecs)));
     }
+
+    void testDeletedItemForFile_findsFileOrContainingFolder()
+    {
+        using Entry = OCC::ActivityListModel::TrashEntry;
+        const QVector<Entry> trash{
+            {100, QStringLiteral("_pause-test"), 50},
+            {200, QStringLiteral("Docs/old"), 10},
+            {201, QStringLiteral("Docs/old"), 20}, // deleted again later
+            {300, QStringLiteral("_pause-test2"), 60},
+        };
+        // The item itself
+        QCOMPARE(OCC::ActivityListModel::deletedItemForFile(100, QStringLiteral("/_pause-test"), trash), 100);
+        // A file inside a deleted folder; "_pause-test2" must not match "_pause-test"
+        QCOMPARE(OCC::ActivityListModel::deletedItemForFile(7, QStringLiteral("/_pause-test/p3.bin"), trash), 100);
+        QCOMPARE(OCC::ActivityListModel::deletedItemForFile(8, QStringLiteral("/_pause-test2/a/b.txt"), trash), 300);
+        // The most recent deletion wins
+        QCOMPARE(OCC::ActivityListModel::deletedItemForFile(9, QStringLiteral("Docs/old/x.txt"), trash), 201);
+        // Not deleted
+        QCOMPARE(OCC::ActivityListModel::deletedItemForFile(10, QStringLiteral("/Docs/new.txt"), trash), 0);
+        QCOMPARE(OCC::ActivityListModel::deletedItemForFile(11, QStringLiteral("/_pause-test"), trash), 0);
+    }
 };
 
 QTEST_MAIN(TestActivityListModel)

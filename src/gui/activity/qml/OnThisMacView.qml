@@ -218,6 +218,7 @@ ColumnLayout {
             onMenuRequested: (anchor, x, y) => {
                 fileMenu.row = index
                 fileMenu.openWithApps = root.downloadedModel.openWithApps(index)
+                fileMenu.hasServerLink = root.downloadedModel.hasServerLink(index)
                 // Right-align with the "more" button so the menu stays inside the window
                 fileMenu.popup(anchor, anchor === fileRow.moreButton ? anchor.width - fileMenu.width : x, y)
             }

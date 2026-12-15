@@ -171,6 +171,18 @@ public:
     Q_INVOKABLE void downloadActivityFile(int activityIndex, int objectIndex = -1);
     Q_INVOKABLE void removeActivityFileDownload(int activityIndex, int objectIndex = -1);
 
+    /// @p internalLink (…/f/123) changed to open the file's details sidebar (activity, versions) in the web UI.
+    [[nodiscard]] static QUrl fileDetailsUrl(QUrl internalLink);
+
+    struct TrashEntry {
+        qint64 fileId = 0;
+        QString originalLocation; ///< e.g. "Photos/_old", relative to the user's root
+        qint64 deletionTime = 0;
+    };
+    /// The trash entry to show for the file @p fileId at @p remotePath: the file itself, else the most recently
+    /// deleted folder that contained it; 0 if none.
+    [[nodiscard]] static qint64 deletedItemForFile(qint64 fileId, const QString &remotePath, const QVector<TrashEntry> &trash);
+
 public Q_SLOTS:
     void fetchMore(const QModelIndex &) override;
 
@@ -292,6 +304,8 @@ private:
     [[nodiscard]] QString localPathForActivity(const Activity &activity) const;
     [[nodiscard]] QString localPathForRemotePath(const QString &remotePath) const;
     [[nodiscard]] QUrl deletedFilesUrl(qint64 fileId) const;
+    /// Opens the deleted files view if @p fileId, or a folder above @p remotePath, is in the trash bin; otherwise @p link.
+    void openLinkOrDeletedFile(qint64 fileId, const QString &remotePath, const QUrl &link);
     [[nodiscard]] FileTarget fileTarget(int activityIndex, int objectIndex) const;
     [[nodiscard]] QString remotePathForActivity(const Activity &activity) const;
     [[nodiscard]] QString activitySummaryText(const Activity &activity) const;

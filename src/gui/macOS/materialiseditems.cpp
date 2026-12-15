@@ -11,7 +11,7 @@
 namespace OCC::Mac::MaterialisedItems
 {
 
-QStringList relativeFilePaths(const QVector<Item> &items)
+QVector<FilePath> relativeFiles(const QVector<Item> &items)
 {
     QHash<QString, const Item *> byIdentifier;
     byIdentifier.reserve(items.size());
@@ -22,7 +22,7 @@ QStringList relativeFilePaths(const QVector<Item> &items)
     const auto root = rootContainerIdentifier();
     const auto trash = trashContainerIdentifier();
 
-    QStringList paths;
+    QVector<FilePath> paths;
     for (const auto &item : items) {
         if (item.isFolder || item.identifier == root || item.identifier == trash) {
             continue;
@@ -47,8 +47,17 @@ QStringList relativeFilePaths(const QVector<Item> &items)
         }
 
         if (reachedRoot) {
-            paths.append(path);
+            paths.append({path, item.identifier});
         }
+    }
+    return paths;
+}
+
+QStringList relativeFilePaths(const QVector<Item> &items)
+{
+    QStringList paths;
+    for (const auto &file : relativeFiles(items)) {
+        paths.append(file.relativePath);
     }
     return paths;
 }
