@@ -1389,6 +1389,53 @@ final class ItemCreateTests: NextcloudFileProviderKitTestCase {
         XCTAssertNil(Self.dbManager.itemMetadata(ocId: fileItemMetadata.ocId))
     }
 
+    /// A file deeper inside a folder moved to the trash is refused too: trashing the folder moved its subfolders' rows
+    /// to the trash as well (2026-12-12).
+    func testCreateFileInSubfolderOfTrashedFolderIsRefused() async throws {
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
+
+        var trashedFolder = SendableItemMetadata(ocId: "trashed-top-id", fileName: "Windows XP", account: Self.account)
+        trashedFolder.directory = true
+        trashedFolder.classFile = NKTypeClassFile.directory.rawValue
+        trashedFolder.serverUrl = Self.account.trashUrl
+        Self.dbManager.addItemMetadata(trashedFolder)
+
+        var subfolder = SendableItemMetadata(ocId: "trashed-sub-id", fileName: "R", account: Self.account)
+        subfolder.directory = true
+        subfolder.classFile = NKTypeClassFile.directory.rawValue
+        subfolder.serverUrl = Self.account.trashUrl + "/Windows XP"
+        Self.dbManager.addItemMetadata(subfolder)
+
+        var file = SendableItemMetadata(ocId: "file-deep-in-trash-id", fileName: "driver.sys", account: Self.account)
+        file.serverUrl = Self.account.trashUrl + "/Windows XP/R"
+
+        let template = Item(
+            metadata: file,
+            parentItemIdentifier: NSFileProviderItemIdentifier(subfolder.ocId),
+            account: Self.account,
+            remoteInterface: remoteInterface,
+            dbManager: Self.dbManager
+        )
+
+        let tempUrl = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data("driver".utf8).write(to: tempUrl)
+        defer { try? FileManager.default.removeItem(at: tempUrl) }
+
+        let (createdItem, error) = await Item.create(
+            basedOn: template,
+            contents: tempUrl,
+            account: Self.account,
+            remoteInterface: remoteInterface,
+            progress: Progress(),
+            dbManager: Self.dbManager,
+            log: FileProviderLogMock()
+        )
+
+        XCTAssertNil(createdItem)
+        XCTAssertEqual((error as? NSFileProviderError)?.code, .cannotSynchronize)
+        XCTAssertNil(Self.dbManager.itemMetadata(ocId: file.ocId))
+    }
+
     func testCreateFileInheritsKeepDownloadedFromPinnedParentFolder() async throws {
         let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
 

@@ -174,6 +174,30 @@ struct TransferReporterTests {
         #expect(reporter.cancelAll() == 0)
     }
 
+    @Test("cancel(under:) cancels only the transfers inside the folder")
+    func cancelUnderFolder() {
+        let (reporter, _) = makeReporter()
+        let begin = { (path: String) -> (UUID, Progress) in
+            let progress = Progress(totalUnitCount: 10)
+            let token = reporter.begin(identifier: NSFileProviderItemIdentifier(path), relativePath: path, fileName: path, direction: .upload, expectedBytes: 10, progress: progress)
+            return (token, progress)
+        }
+        let child = begin("Download/A/x.exe")
+        let grandchild = begin("Download/A/B/y.sys")
+        let sibling = begin("Download/AB/z.exe")
+        let folderItself = begin("Download/A")
+
+        #expect(reporter.cancel(under: "Download/A") == 2)
+        #expect(child.1.isCancelled)
+        #expect(grandchild.1.isCancelled)
+        #expect(!sibling.1.isCancelled)
+        #expect(!folderItself.1.isCancelled)
+        #expect(reporter.end(child.0))
+        #expect(reporter.end(grandchild.0))
+        #expect(!reporter.end(sibling.0))
+        #expect(!reporter.end(folderItself.0))
+    }
+
     @Test("A transfer that ends on its own was not cancelled")
     func endWithoutCancel() {
         let (reporter, _) = makeReporter()

@@ -140,6 +140,29 @@ final class TransferReporter: @unchecked Sendable {
     }
 
     ///
+    /// Cancel the running transfers of items inside the folder at `relativePath` (relative to the domain root, as
+    /// passed to ``begin(identifier:relativePath:fileName:direction:expectedBytes:progress:)``), e.g. when the folder
+    /// goes to the trash. Returns how many were cancelled; ``end(_:)`` returns `true` for them.
+    ///
+    @discardableResult
+    func cancel(under relativePath: String) -> Int {
+        let prefix = relativePath.hasSuffix("/") ? relativePath : relativePath + "/"
+
+        lock.lock()
+        let tokens = order.filter { token in entries[token]?.relativePath.hasPrefix(prefix) == true }
+        let toCancel = tokens.compactMap { token in progresses[token] }
+        cancelledTokens.formUnion(tokens)
+        lock.unlock()
+
+        // Outside the lock: the cancellation handlers can call back into this reporter.
+        for progress in toCancel {
+            progress.cancel()
+        }
+
+        return toCancel.count
+    }
+
+    ///
     /// The current list as JSON, oldest first, capped at ``maximumReportedEntries``.
     ///
     func snapshot() -> String {
