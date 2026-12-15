@@ -16,8 +16,11 @@ struct DatabaseCompactionTests {
     @Test func compactsOnlyLargeMostlyEmptyFiles() {
         let mb = 1024 * 1024
         #expect(FilesDatabaseManager.shouldCompact(totalBytes: 300 * mb, usedBytes: 40 * mb))
-        #expect(!FilesDatabaseManager.shouldCompact(totalBytes: 300 * mb, usedBytes: 200 * mb))
+        #expect(!FilesDatabaseManager.shouldCompact(totalBytes: 300 * mb, usedBytes: 220 * mb))
         #expect(!FilesDatabaseManager.shouldCompact(totalBytes: 20 * mb, usedBytes: 1 * mb))
+        // Large account: more than half used, but 152 MB of slack.
+        #expect(FilesDatabaseManager.shouldCompact(totalBytes: 337 * mb, usedBytes: 185 * mb))
+        #expect(!FilesDatabaseManager.shouldCompact(totalBytes: 250 * mb, usedBytes: 180 * mb))
     }
 
     @Test func reopeningShrinksMostlyEmptyFile() throws {
