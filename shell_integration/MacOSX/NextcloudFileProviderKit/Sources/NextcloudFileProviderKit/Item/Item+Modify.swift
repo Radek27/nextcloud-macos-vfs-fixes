@@ -384,6 +384,8 @@ public extension Item {
                 progress.completedUnitCount = uploadProgress.completedUnitCount
             }
         )
+        // Also after an error or cancellation, so the system's global upload progress doesn't stay short for good.
+        progress.completedUnitCount = progress.totalUnitCount
 
         // `metadata` is a value snapshot captured before `upload()`. A partial chunked-upload
         // failure leaves the current resumable upload identifier in Realm, but the error paths
@@ -568,7 +570,16 @@ public extension Item {
         let sourceRelativePath = account.filesRootRelativePath(for: modifiedItem.metadata.remotePath())
         let sourceIsExcluded = sourceRelativePath.map { ignoredFiles?.isExcluded($0) ?? false } ?? false
 
-        if isBundleOrPackage {
+        // Moving a package that exists on the server to the trash only trashes it there; no contents are sent (the
+        // trash path below returns for folders before any upload). Refusing it left the item on the server and the
+        // move failing for good, with a bogus "not synchronized" warning (2026-12-12, Keka `.kextraction` leftovers).
+        let isTrashingPackageOnServer = isBundleOrPackage
+            && changedFields.contains(.parentItemIdentifier)
+            && itemTarget.parentItemIdentifier == .trashContainer
+            && !changedFields.contains(.contents)
+            && (isUploaded || !metadata.etag.isEmpty)
+
+        if isBundleOrPackage, !isTrashingPackageOnServer {
             logger.info("Refusing to sync modification of bundle/package — feature not supported.", [.name: filename])
 
             let staysExcluded = sourceIsExcluded && changedFields.isDisjoint(with: [.filename, .parentItemIdentifier])
@@ -607,7 +618,7 @@ public extension Item {
             )
         }
 
-        guard !sourceIsExcluded else {
+        guard !sourceIsExcluded || isTrashingPackageOnServer else {
             logger.info("File is in the ignore list. Any follow-up provider deletion will have no remote effect.", [.item: modifiedItem.itemIdentifier, .name: modifiedItem.filename])
 
             guard let modifiedIgnored = await modifyUnuploaded(

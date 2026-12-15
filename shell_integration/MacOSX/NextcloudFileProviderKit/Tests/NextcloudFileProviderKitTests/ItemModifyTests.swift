@@ -1382,6 +1382,35 @@ final class ItemModifyTests: NextcloudFileProviderKitTestCase {
         XCTAssertEqual(proxy.captured.first?.reason, ItemExclusionReporter.reasonText(for: .bundle))
     }
 
+    /// A package on the server moved to the trash is trashed on the server, without a warning, also when it is on the
+    /// ignore list (Keka `.kextraction` leftovers uploaded before the list had them, 2026-12-12).
+    func testMoveIgnoredBundleOnServerToTrashTrashesIt() async throws {
+        let proxy = ExclusionCapturingAppProxy()
+        let filename = "MacGameFix-1.6.4.kextraction"
+        let (bundleMetadata, modifiedItem, error) = await modifyBundleWithIgnoreList(
+            named: filename, ignoreList: ["*.kextraction"], in: "Download", toTrash: true, appProxy: proxy
+        )
+
+        XCTAssertNil(error)
+        let trashedItem = try XCTUnwrap(modifiedItem)
+        XCTAssertEqual(trashedItem.parentItemIdentifier, .trashContainer)
+        XCTAssertTrue(trashedItem.metadata.isTrashed)
+        XCTAssertTrue(rootTrashItem.children.contains { $0.identifier == bundleMetadata.ocId + trashedItemIdSuffix })
+        XCTAssertFalse(Self.dbManager.isItemExcludedFromSync(ocId: bundleMetadata.ocId))
+        XCTAssertTrue(proxy.captured.isEmpty)
+    }
+
+    /// The same for a package that is not on the ignore list.
+    func testMoveBundleOnServerToTrashTrashesIt() async throws {
+        let proxy = ExclusionCapturingAppProxy()
+        let (bundleMetadata, modifiedItem, error) = await modifyBundleWithIgnoreList(named: "Presentation.pages", toTrash: true, appProxy: proxy)
+
+        XCTAssertNil(error)
+        XCTAssertEqual(modifiedItem?.parentItemIdentifier, .trashContainer)
+        XCTAssertTrue(rootTrashItem.children.contains { $0.identifier == bundleMetadata.ocId + trashedItemIdSuffix })
+        XCTAssertTrue(proxy.captured.isEmpty)
+    }
+
     /// Modifies a bundle folder that is on the server and in the database, optionally renaming it or moving it into another folder below the root.
     private func modifyBundleWithIgnoreList(
         named filename: String,
@@ -1389,6 +1418,7 @@ final class ItemModifyTests: NextcloudFileProviderKitTestCase {
         in folderName: String? = nil,
         renamingTo newFilename: String? = nil,
         movingTo newFolderName: String? = nil,
+        toTrash: Bool = false,
         appProxy: ExclusionCapturingAppProxy
     ) async -> (SendableItemMetadata, Item?, Error?) {
         let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem, rootTrashItem: rootTrashItem)
@@ -1442,7 +1472,7 @@ final class ItemModifyTests: NextcloudFileProviderKitTestCase {
             targetMetadata.fileNameView = newFilename
         }
 
-        if newFolder != nil {
+        if newFolder != nil || toTrash {
             changedFields.insert(.parentItemIdentifier)
         }
 
@@ -1452,7 +1482,7 @@ final class ItemModifyTests: NextcloudFileProviderKitTestCase {
 
         let targetItem = Item(
             metadata: targetMetadata,
-            parentItemIdentifier: parentIdentifier(newFolder ?? folder),
+            parentItemIdentifier: toTrash ? .trashContainer : parentIdentifier(newFolder ?? folder),
             account: Self.account,
             remoteInterface: remoteInterface,
             dbManager: Self.dbManager
