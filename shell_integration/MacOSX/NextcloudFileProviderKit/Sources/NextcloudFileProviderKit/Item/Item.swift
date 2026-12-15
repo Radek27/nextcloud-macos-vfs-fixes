@@ -536,12 +536,14 @@ public final class Item: NSObject, NSFileProviderItem, Sendable {
             )
         }
 
-        guard let metadata = dbManager.itemMetadata(identifier), includeDeleted || !metadata.deleted else {
+        guard let (metadata, localParent) = dbManager.itemMetadataWithLocalParent(identifier),
+              includeDeleted || !metadata.deleted
+        else {
             throw NSError.fileProviderErrorForNonExistentItem(withIdentifier: identifier)
         }
 
-        let parentItemIdentifier: NSFileProviderItemIdentifier? = if metadata.isTrashed {
-            .trashContainer
+        let parentItemIdentifier: NSFileProviderItemIdentifier? = if let localParent {
+            localParent
         } else {
             await dbManager.parentItemIdentifierWithRemoteFallback(
                 fromMetadata: metadata,

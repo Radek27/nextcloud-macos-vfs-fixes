@@ -290,6 +290,48 @@ final class FilesDatabaseManagerTests: NextcloudFileProviderKitTestCase {
         )
     }
 
+    /// `itemMetadataWithLocalParent` returns the item and its parent's identifier from one
+    /// snapshot: the parent folder's ocId, the root container for a top-level file, and `nil`
+    /// when the parent folder is not in the database.
+    func testItemMetadataWithLocalParent() throws {
+        let folder = RealmItemMetadata()
+        folder.ocId = "lp-folder"
+        folder.account = Self.account.ncKitAccount
+        folder.updateLocation(serverUrl: Self.account.davFilesUrl, fileName: "docs")
+        folder.urlBase = Self.account.serverUrl
+        folder.userId = Self.account.id
+        folder.directory = true
+
+        let child = RealmItemMetadata()
+        child.ocId = "lp-child"
+        child.account = Self.account.ncKitAccount
+        child.updateLocation(serverUrl: Self.account.davFilesUrl + "/docs", fileName: "a.txt")
+        child.urlBase = Self.account.serverUrl
+        child.userId = Self.account.id
+
+        let orphan = RealmItemMetadata()
+        orphan.ocId = "lp-orphan"
+        orphan.account = Self.account.ncKitAccount
+        orphan.updateLocation(serverUrl: Self.account.davFilesUrl + "/missing", fileName: "b.txt")
+        orphan.urlBase = Self.account.serverUrl
+        orphan.userId = Self.account.id
+
+        let realm = Self.dbManager.ncDatabase()
+        try realm.write {
+            realm.add(folder)
+            realm.add(child)
+            realm.add(orphan)
+        }
+
+        let childResult = try XCTUnwrap(Self.dbManager.itemMetadataWithLocalParent(.init("lp-child")))
+        XCTAssertEqual(childResult.metadata.ocId, "lp-child")
+        XCTAssertEqual(childResult.parent, NSFileProviderItemIdentifier("lp-folder"))
+        XCTAssertEqual(Self.dbManager.itemMetadataWithLocalParent(.init("lp-folder"))?.parent, .rootContainer)
+        XCTAssertNotNil(Self.dbManager.itemMetadataWithLocalParent(.init("lp-orphan")))
+        XCTAssertNil(Self.dbManager.itemMetadataWithLocalParent(.init("lp-orphan"))?.parent)
+        XCTAssertNil(Self.dbManager.itemMetadataWithLocalParent(.init("lp-absent")))
+    }
+
     /// A file directly under the account root resolves its parent to the root
     /// container, which must be included so "Remove download" is offered on the
     /// whole file provider — symmetric with pinning it all offline (#10085).
