@@ -122,6 +122,20 @@ import OSLog
         self.init(domain: domain, ncKit: .shared)
     }
 
+    ///
+    /// Configure NextcloudKit's shared log manager once per process. Its configuration is not synchronised, and one
+    /// process can create several extension instances at once (one per domain, or parallel tests); concurrent
+    /// reconfiguration corrupted the shared log directory URL and hung the process. A static constant is initialised
+    /// exactly once, even under concurrent access.
+    ///
+    private static let nextcloudKitLoggingConfigured: Void = {
+        #if DEBUG
+            NKLogFileManager.configure(logLevel: .verbose)
+        #else
+            NKLogFileManager.configure(logLevel: .normal)
+        #endif
+    }()
+
     init(domain: NSFileProviderDomain, ncKit: NextcloudKit) {
         self.domain = domain
         manager = NSFileProviderManager(for: domain)
@@ -134,11 +148,7 @@ import OSLog
         // Set up NextcloudKit.
         self.ncKit = ncKit
 
-        #if DEBUG
-            NKLogFileManager.configure(logLevel: .verbose)
-        #else
-            NKLogFileManager.configure(logLevel: .normal)
-        #endif
+        _ = Self.nextcloudKitLoggingConfigured
 
         logger.info("NextcloudKit logging configured.", [.url: NKLogFileManager.shared.currentLogFileURL()])
         keychain = Keychain(domain: domain, log: log)
