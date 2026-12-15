@@ -23,6 +23,7 @@ class ActivityListModel;
  * else is in time order. Timeline mode also filters by category and search text and folds
  * three or more similar file changes (same change, person, folder and day) into one row; the
  * row lists the files when expanded (GroupMembersRole), the members never become rows of their own.
+ * Folding can be turned off (`grouping`); the timeline remembers that choice in the config.
  */
 class SortedActivityListModel : public QSortFilterProxyModel
 {
@@ -30,6 +31,7 @@ class SortedActivityListModel : public QSortFilterProxyModel
     Q_PROPERTY(bool timeline READ timeline WRITE setTimeline NOTIFY timelineChanged)
     Q_PROPERTY(QString categoryFilter READ categoryFilter WRITE setCategoryFilter NOTIFY categoryFilterChanged)
     Q_PROPERTY(QString searchText READ searchText WRITE setSearchText NOTIFY searchTextChanged)
+    Q_PROPERTY(bool grouping READ grouping WRITE setGrouping NOTIFY groupingChanged)
     Q_PROPERTY(int unreadMessageCount READ unreadMessageCount NOTIFY countsChanged)
     Q_PROPERTY(int messageCount READ messageCount NOTIFY countsChanged)
     Q_PROPERTY(int issueCount READ issueCount NOTIFY countsChanged)
@@ -57,6 +59,9 @@ public:
     void setCategoryFilter(const QString &categoryFilter);
     [[nodiscard]] QString searchText() const;
     void setSearchText(const QString &searchText);
+    [[nodiscard]] bool grouping() const;
+    /// Fold similar file changes into one row. In timeline mode the choice is saved in the config.
+    void setGrouping(bool grouping);
     [[nodiscard]] int unreadMessageCount() const;
     [[nodiscard]] int messageCount() const;
     [[nodiscard]] int issueCount() const;
@@ -69,6 +74,7 @@ Q_SIGNALS:
     void timelineChanged();
     void categoryFilterChanged();
     void searchTextChanged();
+    void groupingChanged();
     void countsChanged();
 
 protected:
@@ -102,6 +108,7 @@ private:
     bool _timeline = false;
     QString _categoryFilter = QStringLiteral("all");
     QString _searchText;
+    bool _grouping = true;
 
     // Valid only while _groupsValid; source rows shift on inserts and removals
     bool _groupsValid = false;

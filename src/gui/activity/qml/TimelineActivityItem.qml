@@ -30,9 +30,10 @@ Column {
     readonly property bool isLoadMore: model.objectType === "activity_fetch_more_activities"
     readonly property bool isLocalGroup: model.groupCount > 0
     readonly property bool isServerMulti: !isLocalGroup && model.objectCount > 1
-    // Searching: an entry about several files shows only its matching files, as normal rows
+    // Searching or grouping turned off: an entry about several files shows (only its matching) files as normal rows
     readonly property string searchText: sortedModel ? sortedModel.searchText : ""
-    readonly property bool isSplit: isServerMulti && (model.objectCount === 2 || searchText !== "")
+    readonly property bool grouping: sortedModel ? sortedModel.grouping : true
+    readonly property bool isSplit: isServerMulti && (model.objectCount === 2 || searchText !== "" || !grouping)
     readonly property bool isExpandable: isLocalGroup || (isServerMulti && !isSplit)
     readonly property bool isSingleFile: model.fileName !== "" && !isMessage && !isLocalGroup && !isServerMulti
     readonly property bool isChatActivity: model.objectType === "chat" || model.objectType === "room" || model.objectType === "call"

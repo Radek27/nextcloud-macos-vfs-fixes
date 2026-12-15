@@ -4,12 +4,19 @@
  */
 
 #include "activitylistmodel.h"
+#include "configfile.h"
 #include <QFileInfo>
 #include <QVector>
 
 #include "sortedactivitylistmodel.h"
 
 using namespace Qt::StringLiterals;
+
+namespace
+{
+const auto activityWindowSettingsGroup = u"ActivityWindow"_s;
+const auto groupingSettingsKey = u"groupSimilarChanges"_s;
+}
 
 namespace
 {
@@ -325,6 +332,12 @@ void SortedActivityListModel::setTimeline(const bool timeline)
     }
     _timeline = timeline;
     if (_timeline) {
+        const auto settings = ConfigFile::settingsWithGroup(activityWindowSettingsGroup);
+        const auto grouping = settings->value(groupingSettingsKey, true).toBool();
+        if (_grouping != grouping) {
+            _grouping = grouping;
+            Q_EMIT groupingChanged();
+        }
         _relativeTimeTimer.start();
     } else {
         _relativeTimeTimer.stop();
@@ -361,6 +374,31 @@ void SortedActivityListModel::setSearchText(const QString &searchText)
     _searchText = searchText;
     Q_EMIT searchTextChanged();
     invalidate();
+}
+
+bool SortedActivityListModel::grouping() const
+{
+    return _grouping;
+}
+
+void SortedActivityListModel::setGrouping(const bool grouping)
+{
+    if (_grouping == grouping) {
+        return;
+    }
+    _grouping = grouping;
+    if (_timeline) {
+        const auto settings = ConfigFile::settingsWithGroup(activityWindowSettingsGroup);
+        settings->setValue(groupingSettingsKey, _grouping);
+    }
+    Q_EMIT groupingChanged();
+    // Members of folded groups become rows of their own (or the reverse), and the remaining rows lose or gain their group
+    invalidate();
+    if (rowCount() > 0) {
+        Q_EMIT dataChanged(index(0, 0),
+                           index(rowCount() - 1, 0),
+                           {GroupCountRole, GroupKeyRole, GroupExpandedRole, IsGroupChildRole, GroupFolderRole, GroupMembersRole});
+    }
 }
 
 int SortedActivityListModel::unreadMessageCount() const
@@ -505,7 +543,7 @@ void SortedActivityListModel::rebuild()
 
 const SortedActivityListModel::GroupInfo *SortedActivityListModel::groupForSourceRow(const int sourceRow) const
 {
-    if (!_timeline || !_groupsValid || !_searchText.isEmpty()) {
+    if (!_timeline || !_grouping || !_groupsValid || !_searchText.isEmpty()) {
         return nullptr;
     }
     const auto keyIt = _groupKeyForRow.constFind(sourceRow);
