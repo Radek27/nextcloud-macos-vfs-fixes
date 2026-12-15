@@ -27,6 +27,7 @@ struct Item {
 struct DownloadedFile {
     QString relativePath; ///< Path below the domain root, starting with "/".
     QString localPath;
+    QString identifier; ///< The system's item identifier; for Nextcloud the file's ocId, e.g. "00000123ocabcdef".
     qint64 size = 0;
     QDateTime modified;
 };
@@ -51,6 +52,14 @@ QString trashContainerIdentifier();
  * @return The relative paths, such as "/Pictures/photo.jpg".
  */
 QStringList relativeFilePaths(const QVector<Item> &items);
+
+struct FilePath {
+    QString relativePath;
+    QString identifier;
+};
+
+/// Like relativeFilePaths(), but keeps the identifier of each file.
+QVector<FilePath> relativeFiles(const QVector<Item> &items);
 
 /**
  * @brief Lists the files of a File Provider domain that have local content.

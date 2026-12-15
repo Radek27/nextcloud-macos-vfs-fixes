@@ -60,6 +60,7 @@ public:
         QString id;
         QString name;
         QString server;
+        QString domainIdentifier; ///< The File Provider domain of the account.
     };
 
     struct File {
@@ -67,6 +68,7 @@ public:
         QString localPath;
         qint64 size = 0;
         QDateTime modified;
+        QString identifier; ///< The File Provider item identifier (the file's ocId); may be empty.
     };
 
     explicit DownloadedItemsModel(QObject *parent = nullptr);
@@ -113,6 +115,14 @@ public Q_SLOTS:
     void showInFinder(int row) const;
     /// Removes the local copy of the file in @p row; the file stays on the server.
     void removeDownload(int row);
+    /// Whether the file in @p row has a known server file id, needed for "Copy link" and "Show on Nextcloud".
+    bool hasServerLink(int row) const;
+    void shareFile(int row) const;
+    void copyLink(int row) const;
+    void showOnServer(int row) const;
+    /// Opens the file's activity and versions; for File Provider files that is the server's web page.
+    void showFileHistory(int row) const;
+    void copyLocalPath(int row) const;
 
 Q_SIGNALS:
     void currentAccountIdChanged();
@@ -140,6 +150,9 @@ private:
     void fetchFinished();
     void setErrorText(const QString &errorText);
     [[nodiscard]] const File *fileAt(int row) const;
+    [[nodiscard]] const AccountInfo *accountAt(int row) const;
+    /// The server's internal link (…/f/123) of the file in @p row; empty if the file id is unknown.
+    [[nodiscard]] QUrl serverLink(int row) const;
 
     QVector<AccountFiles> _accounts;
     QVector<Row> _rows;

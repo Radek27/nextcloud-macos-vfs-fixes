@@ -7,8 +7,10 @@
 
 #include "activitylistmodel.h"
 #include "common/utility.h"
+#include "guiutility.h"
 #include "openfilemanager.h"
 #include "openwith.h"
+#include "systray.h"
 
 #ifdef BUILD_FILE_PROVIDER_MODULE
 #include "account.h"
@@ -19,8 +21,11 @@
 #include "gui/macOS/materialiseditems.h"
 #endif
 
+#include <QClipboard>
 #include <QDesktopServices>
+#include <QDir>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QLoggingCategory>
 #include <QPointer>
 #include <QUrl>
@@ -282,7 +287,7 @@ void DownloadedItemsModel::refresh()
             continue;
         }
         fileProviderAccountIds.append(account->id());
-        toFetch.append({AccountInfo{account->id(), account->prettyName(), account->url().host()}, domainIdentifier});
+        toFetch.append({AccountInfo{account->id(), account->prettyName(), account->url().host(), domainIdentifier}, domainIdentifier});
     }
 
     keepOnlyAccounts(fileProviderAccountIds);
@@ -309,7 +314,7 @@ void DownloadedItemsModel::refresh()
             QVector<File> files;
             files.reserve(result.files.size());
             for (const auto &downloaded : result.files) {
-                files.append(File{downloaded.relativePath, downloaded.localPath, downloaded.size, downloaded.modified});
+                files.append(File{downloaded.relativePath, downloaded.localPath, downloaded.size, downloaded.modified, downloaded.identifier});
             }
             self->setAccountFiles(accountInfo, files);
             self->fetchFinished();
@@ -452,6 +457,109 @@ const DownloadedItemsModel::File *DownloadedItemsModel::fileAt(const int row) co
     }
     const auto &[accountIndex, fileIndex] = _rows.at(row);
     return &_accounts.at(accountIndex).files.at(fileIndex);
+}
+
+const DownloadedItemsModel::AccountInfo *DownloadedItemsModel::accountAt(const int row) const
+{
+    if (row < 0 || row >= _rows.size()) {
+        return nullptr;
+    }
+    return &_accounts.at(_rows.at(row).accountIndex).account;
+}
+
+namespace
+{
+/// "00000123ocabcdef" → "123": the id up to the first non-digit, as SyncJournalFileRecord::numericFileId() does.
+QString numericFileId(const QString &identifier)
+{
+    qsizetype end = 0;
+    while (end < identifier.size() && identifier.at(end).isDigit()) {
+        ++end;
+    }
+    const auto id = identifier.left(end).toLongLong();
+    return id > 0 ? QString::number(id) : QString();
+}
+
+AccountPtr accountForDomain(const QString &domainIdentifier)
+{
+    if (domainIdentifier.isEmpty()) {
+        return {};
+    }
+    const auto accountState = AccountManager::instance()->accountFromFileProviderDomainIdentifier(domainIdentifier);
+    return accountState ? accountState->account() : AccountPtr();
+}
+}
+
+QUrl DownloadedItemsModel::serverLink(const int row) const
+{
+    const auto file = fileAt(row);
+    const auto accountInfo = accountAt(row);
+    if (!file || !accountInfo) {
+        return {};
+    }
+    const auto fileId = numericFileId(file->identifier);
+    const auto account = accountForDomain(accountInfo->domainIdentifier);
+    if (fileId.isEmpty() || !account) {
+        return {};
+    }
+    return account->internalLinkUrl(fileId.toUtf8());
+}
+
+bool DownloadedItemsModel::hasServerLink(const int row) const
+{
+    if (row < 0 || row >= _rows.size()) {
+        return false;
+    }
+    const auto file = fileAt(row);
+    return file && !numericFileId(file->identifier).isEmpty() && accountAt(row) && !accountAt(row)->domainIdentifier.isEmpty();
+}
+
+void DownloadedItemsModel::shareFile(const int row) const
+{
+    const auto file = fileAt(row);
+    const auto accountInfo = accountAt(row);
+    if (!file || !accountInfo) {
+        return;
+    }
+#ifdef BUILD_FILE_PROVIDER_MODULE
+    if (!accountInfo->domainIdentifier.isEmpty()) {
+        Systray::instance()->slotShowFileProviderUnifiedSharingDialog(numericFileId(file->identifier),
+                                                                      file->localPath,
+                                                                      file->relativePath,
+                                                                      accountInfo->domainIdentifier);
+        return;
+    }
+#endif
+    Systray::instance()->createShareDialog(file->localPath);
+}
+
+void DownloadedItemsModel::copyLink(const int row) const
+{
+    if (const auto link = serverLink(row); !link.isEmpty()) {
+        QGuiApplication::clipboard()->setText(link.toString(QUrl::FullyEncoded));
+    }
+}
+
+void DownloadedItemsModel::showOnServer(const int row) const
+{
+    if (const auto link = serverLink(row); link.isValid() && !link.isEmpty()) {
+        Utility::openBrowser(link);
+    }
+}
+
+void DownloadedItemsModel::showFileHistory(const int row) const
+{
+    // File Provider files have no local activity dialog; the web details sidebar has the Activity and Versions tabs
+    if (auto link = serverLink(row); link.isValid() && !link.isEmpty()) {
+        Utility::openBrowser(ActivityListModel::fileDetailsUrl(link));
+    }
+}
+
+void DownloadedItemsModel::copyLocalPath(const int row) const
+{
+    if (const auto file = fileAt(row)) {
+        QGuiApplication::clipboard()->setText(QDir::toNativeSeparators(file->localPath));
+    }
 }
 
 } // namespace OCC

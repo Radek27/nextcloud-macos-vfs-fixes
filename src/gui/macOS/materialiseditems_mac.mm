@@ -92,10 +92,11 @@ void fetchDownloadedFiles(const QString &domainIdentifier, std::function<void(co
         }
 
         const auto items = enumerateAllItems([manager enumeratorForMaterializedItems], enumerationTimeoutSeconds, &result.error);
-        for (const auto &relativePath : relativeFilePaths(items)) {
+        for (const auto &[relativePath, identifier] : relativeFiles(items)) {
             DownloadedFile file;
             file.relativePath = relativePath;
             file.localPath = rootPath + relativePath;
+            file.identifier = identifier;
             if (readLocalFile(file)) {
                 result.files.append(file);
             }
