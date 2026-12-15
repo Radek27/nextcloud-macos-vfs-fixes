@@ -2635,4 +2635,26 @@ final class FilesDatabaseManagerTests: NextcloudFileProviderKitTestCase {
 
         XCTAssertEqual(Self.dbManager.itemMetadata(ocId: ocId)?.lockTimeOut, extendedTimeout)
     }
+
+    func testAddItemMetadatasPersistsAllInOneCall() {
+        let items = (0 ..< 5).map { SendableItemMetadata(ocId: "batch-\($0)-\(name)", fileName: "f\($0).txt", account: Self.account) }
+        Self.dbManager.addItemMetadatas(items + [SendableItemMetadata(ocId: "", fileName: "empty.txt", account: Self.account)])
+        for item in items {
+            XCTAssertNotNil(Self.dbManager.itemMetadata(ocId: item.ocId))
+        }
+        XCTAssertEqual(Self.dbManager.itemMetadatas.where { $0.fileName == "empty.txt" }.count, 0)
+    }
+
+    func testSetKeepDownloadedForOcIdsUpdatesKnownRowsAndSkipsMissing() throws {
+        var pinned = SendableItemMetadata(ocId: "kd-pinned-\(name)", fileName: "a.txt", account: Self.account)
+        pinned.keepDownloaded = true
+        let unpinned = SendableItemMetadata(ocId: "kd-unpinned-\(name)", fileName: "b.txt", account: Self.account)
+        Self.dbManager.addItemMetadatas([pinned, unpinned])
+
+        let known = try Self.dbManager.set(keepDownloaded: true, forOcIds: [pinned.ocId, unpinned.ocId, "kd-missing-\(name)"])
+
+        XCTAssertEqual(known, [pinned.ocId, unpinned.ocId])
+        XCTAssertEqual(Self.dbManager.itemMetadata(ocId: pinned.ocId)?.keepDownloaded, true)
+        XCTAssertEqual(Self.dbManager.itemMetadata(ocId: unpinned.ocId)?.keepDownloaded, true)
+    }
 }
