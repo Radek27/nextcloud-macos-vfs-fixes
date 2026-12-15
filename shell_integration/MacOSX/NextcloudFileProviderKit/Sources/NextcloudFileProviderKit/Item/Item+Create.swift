@@ -367,8 +367,9 @@ public extension Item {
             parentItemRelativePath = parentItemRemotePath.replacingOccurrences(
                 of: account.davFilesUrl, with: ""
             )
-            // The parent can have left the account's files meanwhile, e.g. moved to the trash while
-            // items were still being copied into it. There is nowhere to create the item then.
+            // The parent can have left the account's files meanwhile, e.g. moved to the trash while items were still
+            // being copied into it (trashing a folder also moves its subfolders' rows to the trash). Uploading would
+            // only fill the trash; the system retries after `signalErrorResolved(.cannotSynchronize)`, sent on restore.
             guard parentItemRelativePath.starts(with: "/") else {
                 logger.error("Not creating item because its parent is no longer in the files of the account.", [.item: itemTemplate.itemIdentifier, .url: parentItemRemotePath])
                 return (nil, NSFileProviderError(.cannotSynchronize))

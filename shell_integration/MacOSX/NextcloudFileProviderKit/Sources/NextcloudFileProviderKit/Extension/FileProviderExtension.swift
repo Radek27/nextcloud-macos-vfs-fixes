@@ -515,6 +515,19 @@ import OSLog
                 progress: progress
             )
 
+            let movesToTrash = changedFields.contains(.parentItemIdentifier) && item.parentItemIdentifier == .trashContainer
+            let restoresFromTrash = changedFields.contains(.parentItemIdentifier) && item.parentItemIdentifier != .trashContainer && existingItem.metadata.isTrashed
+
+            if movesToTrash, existingItem.metadata.directory {
+                // The system goes on creating the items copied into a folder after the user moved it to the trash, so
+                // everything would upload just to be trashed. Stop the uploads running under it; they fail with the
+                // retryable cancel error, and their retries are refused by Item.create while the folder is in the trash.
+                let cancelled = transfers.cancel(under: relativePath(of: existingItem.metadata, account: ncAccount))
+                if cancelled > 0 {
+                    logger.info("Cancelled \(cancelled) upload(s) into a folder moved to the trash.", [.item: identifier, .name: existingItem.filename])
+                }
+            }
+
             let (modifiedItem, error) = await existingItem.modify(
                 itemTarget: item,
                 baseVersion: baseVersion,
@@ -553,6 +566,15 @@ import OSLog
             } else {
                 removeSyncAction(actionId)
                 clearItemSyncError(identifier: identifier)
+
+                if restoresFromTrash, existingItem.metadata.directory {
+                    // Creates refused while the folder was in the trash wait for this signal (cannotSynchronize).
+                    NSFileProviderManager(for: domain)?.signalErrorResolved(NSFileProviderError(.cannotSynchronize)) { error in
+                        if let error {
+                            self.logger.error("Could not ask for the items refused in the trash again.", [.error: error])
+                        }
+                    }
+                }
             }
 
             logger.debug("Calling item modification completion handler.", [.item: item.itemIdentifier, .name: item.filename, .error: error])
