@@ -640,6 +640,8 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
 
     /// When set, trash listings return this error without reading the mock trash tree.
     public var trashListingError: NKError?
+    /// How many times the trash was listed.
+    public private(set) var trashListingCount = 0
 
     /// Optional hook invoked after a delete path is captured and before the mock applies it.
     public var deleteCallHandler: (() -> Void)?
@@ -1408,6 +1410,8 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
         responseData: AFDataResponse<Data>?,
         error: NKError
     ) {
+        trashListingCount += 1
+
         if let trashListingError {
             return (account, nil, nil, trashListingError)
         }

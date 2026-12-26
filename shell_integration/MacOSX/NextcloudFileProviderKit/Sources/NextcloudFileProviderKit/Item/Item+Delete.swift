@@ -142,6 +142,10 @@ public extension Item {
         logger.info("Successfully deleted item.", [.item: ocId, .url: serverFileNameUrl])
         deletionCompleted = true
 
+        if isTrashbinPurge {
+            await TrashbinListingCache.shared.remove(ocId: metadata.ocId, fileId: metadata.fileId, account: account.ncKitAccount, remoteInterface: remoteInterface)
+        }
+
         guard trashing else {
             handleMetadataDeletion()
             return nil
@@ -235,32 +239,47 @@ public extension Item {
     private func resolveTrashbinItemRemotePath(
         domain: NSFileProviderDomain?
     ) async -> TrashbinItemRemotePathResolution {
-        let (_, items, _, error) = await remoteInterface.listingTrashAsync(
-            filename: nil,
-            showHiddenFiles: true,
-            account: account.ncKitAccount,
-            options: .init(),
-            taskHandler: { task in
-                if let domain {
-                    NSFileProviderManager(for: domain)?.register(
-                        task,
-                        forItemWithIdentifier: self.itemIdentifier,
-                        completionHandler: { _ in }
-                    )
+        let account = account
+        let remoteInterface = remoteInterface
+        let itemIdentifier = itemIdentifier
+        let fetch: @Sendable () async -> [NKTrash]? = {
+            let (_, items, _, error) = await remoteInterface.listingTrashAsync(
+                filename: nil,
+                showHiddenFiles: true,
+                account: account.ncKitAccount,
+                options: .init(),
+                taskHandler: { task in
+                    if let domain {
+                        NSFileProviderManager(for: domain)?.register(
+                            task,
+                            forItemWithIdentifier: itemIdentifier,
+                            completionHandler: { _ in }
+                        )
+                    }
                 }
-            }
-        )
+            )
 
-        guard error == .success else {
-            return .unresolved
+            return error == .success ? (items ?? []) : nil
         }
 
-        guard let match = items?.first(where: {
-            $0.ocId == metadata.ocId || $0.fileId == metadata.fileId
-        }) else {
+        var fresh = false
+
+        while true {
+            guard let listing = await TrashbinListingCache.shared.listing(account: account.ncKitAccount, remoteInterface: remoteInterface, fresh: fresh, fetch: fetch) else {
+                return .unresolved
+            }
+
+            if let match = listing.items.first(where: { $0.ocId == metadata.ocId || $0.fileId == metadata.fileId }) {
+                return .resolved(account.trashUrl + "/" + match.fileName)
+            }
+
+            // Only a fresh listing can tell that the item is gone: a shared one predates items trashed since.
+            guard listing.isFresh else {
+                fresh = true
+                continue
+            }
+
             return .alreadyGone
         }
-
-        return .resolved(account.trashUrl + "/" + match.fileName)
     }
 }

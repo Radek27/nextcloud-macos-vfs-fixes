@@ -18,12 +18,22 @@ final class ItemDeleteTests: NextcloudFileProviderKitTestCase {
     lazy var rootTrashItem = MockRemoteItem.rootTrashItem(account: Self.account)
     static let dbManager = FilesDatabaseManager(account: account, databaseDirectory: makeDatabaseDirectory(), fileProviderDomainIdentifier: NSFileProviderDomainIdentifier("test"), log: FileProviderLogMock())
 
+    /// Keeps the in-memory Realm open across suspension points, which would otherwise drop its data.
+    private var keepAliveRealm: Realm?
+
     override func setUp() {
         super.setUp()
         Realm.Configuration.defaultConfiguration.inMemoryIdentifier = name
+        keepAliveRealm = Self.dbManager.ncDatabase()
+    }
+
+    override func setUp() async throws {
+        try await super.setUp()
+        await TrashbinListingCache.shared.reset()
     }
 
     override func tearDown() {
+        keepAliveRealm = nil
         rootItem.children = []
         rootTrashItem.children = []
     }
@@ -251,6 +261,62 @@ final class ItemDeleteTests: NextcloudFileProviderKitTestCase {
         XCTAssertNil(error)
         XCTAssertEqual(remoteInterface.lastDeleteRemotePath, Self.account.trashUrl + "/file.d1234567890")
         XCTAssertEqual(Self.dbManager.itemMetadata(ocId: itemMetadata.ocId)?.deleted, true)
+    }
+
+    func testTrashPurgesCloseTogetherShareOneListing() async {
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem, rootTrashItem: rootTrashItem)
+        var items = [Item]()
+
+        for index in 0 ..< 5 {
+            let remoteTrashItem = MockRemoteItem(
+                identifier: "trashed-\(index)",
+                name: "file\(index).d1234567890",
+                remotePath: Self.account.trashUrl + "/file\(index).d1234567890",
+                account: Self.account.ncKitAccount,
+                username: Self.account.username,
+                userId: Self.account.id,
+                serverUrl: Self.account.serverUrl,
+                trashbinOriginalLocation: "file\(index)"
+            )
+            remoteTrashItem.parent = rootTrashItem
+            rootTrashItem.children.append(remoteTrashItem)
+
+            var itemMetadata = remoteTrashItem.toItemMetadata(account: Self.account)
+            itemMetadata.serverUrl = Self.account.trashUrl
+            Self.dbManager.addItemMetadata(itemMetadata)
+            items.append(Item(metadata: itemMetadata, parentItemIdentifier: .trashContainer, account: Self.account, remoteInterface: remoteInterface, dbManager: Self.dbManager))
+        }
+
+        for item in items {
+            let error = await item.delete(dbManager: Self.dbManager)
+            XCTAssertNil(error)
+            XCTAssertEqual(Self.dbManager.itemMetadata(ocId: item.metadata.ocId)?.deleted, true)
+        }
+
+        XCTAssertEqual(remoteInterface.trashListingCount, 1)
+
+        // An item trashed after the shared listing is found by listing again instead of being taken as already gone.
+        let lateTrashItem = MockRemoteItem(
+            identifier: "trashed-late",
+            name: "late.d1234567891",
+            remotePath: Self.account.trashUrl + "/late.d1234567891",
+            account: Self.account.ncKitAccount,
+            username: Self.account.username,
+            userId: Self.account.id,
+            serverUrl: Self.account.serverUrl,
+            trashbinOriginalLocation: "late"
+        )
+        lateTrashItem.parent = rootTrashItem
+        rootTrashItem.children.append(lateTrashItem)
+        var lateMetadata = lateTrashItem.toItemMetadata(account: Self.account)
+        lateMetadata.serverUrl = Self.account.trashUrl
+        Self.dbManager.addItemMetadata(lateMetadata)
+
+        let lateItem = Item(metadata: lateMetadata, parentItemIdentifier: .trashContainer, account: Self.account, remoteInterface: remoteInterface, dbManager: Self.dbManager)
+        let error = await lateItem.delete(dbManager: Self.dbManager)
+        XCTAssertNil(error)
+        XCTAssertEqual(remoteInterface.lastDeleteRemotePath, Self.account.trashUrl + "/late.d1234567891")
+        XCTAssertEqual(remoteInterface.trashListingCount, 2)
     }
 
     func testTrashPurgeDoesNotTreatFallback404AsSuccessAfterListingFailure() async {
