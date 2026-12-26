@@ -964,10 +964,13 @@ void User::slotFileProviderItemSyncErrorsChanged(const QString &domainIdentifier
 
         const auto message =
             folderPath.isEmpty() ? reason : tr("%1 Folder: %2", "reason why the item failed, then the folder it is in").arg(reason, folderPath);
-        current.append(makeActivity(error.value(QStringLiteral("identifier")).toString(),
-                                    tr("“%1” was not synchronized").arg(fileName),
-                                    message,
-                                    Activity::SyncFileItemType));
+        auto activity = makeActivity(error.value(QStringLiteral("identifier")).toString(),
+                                     tr("“%1” was not synchronized").arg(fileName),
+                                     message,
+                                     Activity::SyncFileItemType);
+        // The path relative to the domain root lets the file menu open, reveal and link the item.
+        activity._file = relativePath;
+        current.append(activity);
     }
 
     if (const auto unlisted = totalCount - static_cast<int>(errors.size()); unlisted > 0) {
