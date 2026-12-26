@@ -10,10 +10,10 @@ automated tests. I have been running this build against my own Nextcloud server
 since December 2026, tested on one Mac (Apple Silicon, macOS 27).
 
 The fixes are on branch [`vfs-fixes-35.0`](https://github.com/Radek27/nextcloud-macos-vfs-fixes/commits/vfs-fixes-35.0), one commit per fix,
-on top of the official `stable-35.0` branch (35.0.6 plus a few later upstream commits).
+on top of the official `stable-35.0` branch (35.0.7 plus a few later upstream commits).
 To build it yourself, see [HOW-TO-BUILD.md](HOW-TO-BUILD.md).
 
-**Not released yet:** nothing — everything on the branch is in v35.0.6-vfs.1.
+**Not released yet:** nothing — everything on the branch is in v35.0.7-vfs.1.
 
 ---
 
@@ -364,7 +364,48 @@ and every save to it walks the whole file. Many small saves queued up behind eac
 **Fix (commits):** `compact a mostly empty database on launch`, `also compact a database with
 100 MB or more free`, `make fewer database write commits`, `cheaper ancestor walk and one write per
 upload`, `resolve an item and its parent from one Realm snapshot`, `configure NextcloudKit logging
-once per process`.
+once per process`, `cheaper "Remove download" check for folders`.
+
+## 22. Files keep failing with "Its folder is not known to the server yet"
+
+**What you see:** after a folder was deleted on the server, the activity list fills up with
+errors for files that used to be inside it, and they come back on every retry.
+
+**Why:** when the Mac accepted the folder's deletion, the app forgot only the folder itself and
+kept its records of everything inside it, now without a parent.
+
+**Fix (commit):** `drop rows below a folder whose deletion was acknowledged`.
+
+## 23. More items that can't be moved to the Trash (the error keeps coming back)
+
+**What you see:** moving a folder or a package (for example a leftover from an unpacker, or an
+Icon Composer `.icon` file) to the Trash shows a sync error that never goes away.
+
+**Why:** two cases. An item the server never had was treated as a new upload into the server's
+trash, which can't work. And when the Trash gave the item a new name ("untitled folder 2"), the
+app first renamed it on the server, which fails if another item there already has that name.
+
+**Fix (commits):** `keep items created in the trash local`, `trash an item even when its trash
+name is taken on the server`.
+
+## 24. "Could not upload the file" stays for files that are uploaded, and failed items can't be found
+
+**What you see:** the Activities window lists upload errors for files that are on the server;
+for a failed item, Open and Show in Finder are greyed out, and the reason isn't shown.
+
+**Why:** when an upload reached the server although the call reported a failure, the error entry
+was never cleared. Failed entries also carried no file path, so the file menu had nothing to act on.
+
+**Fix (commits):** `forget failed uploads the server has by now`, `let the file menu act on items
+that failed to sync`, `show why an item failed to sync under its name`.
+
+## 25. Emptying a big Trash takes very long and holds back uploads
+
+**What you see:** after emptying the Trash, uploads wait for minutes.
+
+**Why:** every permanently deleted item listed the whole server trash again, about 2 seconds each.
+
+**Fix (commit):** `share one trash listing between purges close together`.
 
 ## New: more in the Activities window
 
