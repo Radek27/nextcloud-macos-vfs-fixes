@@ -1199,6 +1199,10 @@ import OSLog
         logger.debug("Reporting synchronization state.", [.name: argument])
 
         app?.reportSyncStatus(argument, forDomainIdentifier: domain.identifier.rawValue)
+
+        if argument == "SYNC_FINISHED" || argument == "SYNC_FAILED", pruneResolvedItemSyncErrors() {
+            reportItemSyncErrors()
+        }
     }
 
     /// Reports the extension's current synchronization state to the app unconditionally.
@@ -1240,6 +1244,7 @@ import OSLog
     /// Send the current list of failed items to the app.
     ///
     func reportItemSyncErrors() {
+        _ = pruneResolvedItemSyncErrors()
         itemSyncErrors.publish { json, totalCount in
             app?.reportItemSyncErrors?(json, totalCount: totalCount, forDomainIdentifier: domain.identifier.rawValue)
         }
@@ -1255,6 +1260,37 @@ import OSLog
 
         logger.info("Reporting failed item to the app.", [.item: identifier, .name: fileName, .error: error])
         reportItemSyncErrors()
+    }
+
+    ///
+    /// Forget failed creations whose item the server has by now.
+    ///
+    /// A failed creation is listed under the identifier the system gave the new item. When the upload reached the server although the call failed (for example
+    /// when the extension did not answer in time), the system takes the item from the next listing under its server identifier and never asks to create it again,
+    /// so ``clearItemSyncError(identifier:)`` is never called for it.
+    ///
+    /// - Returns: `true` when an entry was removed.
+    ///
+    func pruneResolvedItemSyncErrors() -> Bool {
+        guard let dbManager, let ncAccount else {
+            return false
+        }
+
+        let removed = itemSyncErrors.prune { entry in
+            guard dbManager.itemMetadata(ocId: entry.identifier) == nil,
+                  let metadata = dbManager.itemMetadata(account: ncAccount.ncKitAccount, locatedAtRemoteUrl: ncAccount.davFilesUrl + "/" + entry.relativePath)
+            else {
+                return false
+            }
+
+            return !metadata.deleted && !metadata.etag.isEmpty
+        }
+
+        if removed > 0 {
+            logger.info("Removed failed creations the server has by now from the app's list.", [.name: String(removed)])
+        }
+
+        return removed > 0
     }
 
     ///

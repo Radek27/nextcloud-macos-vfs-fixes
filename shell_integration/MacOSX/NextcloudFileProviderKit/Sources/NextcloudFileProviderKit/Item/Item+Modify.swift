@@ -82,12 +82,20 @@ public extension Item {
                 )
             }
         }
+        // A document we hold a token lock on (e.g. open in Excel/Word, which made a "~$" lock
+        // file) can only be moved with that token; without it the server answers 423 Locked and
+        // renaming from the app's title bar fails. Directories never carry our token lock.
+        var moveHeaders = [String: String]()
+        if !contentType.conforms(to: .directory), let token = metadata.lockToken {
+            let lockToken = token.hasPrefix("opaquelocktoken:") ? token : "opaquelocktoken:\(token)"
+            moveHeaders["If"] = "<\(oldRemotePath.urlEncoded ?? oldRemotePath)> (<\(lockToken)>)"
+        }
         let (_, _, moveError) = await remoteInterface.move(
             remotePathSource: oldRemotePath,
             remotePathDestination: newRemotePath,
             overwrite: false,
             account: account,
-            options: .init(),
+            options: NKRequestOptions(customHeader: moveHeaders),
             taskHandler: registerTask
         )
 

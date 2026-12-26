@@ -638,6 +638,52 @@ final class ItemModifyTests: NextcloudFileProviderKitTestCase {
         XCTAssertNotEqual(modifiedItem?.itemVersion.contentVersion, Data("etag-before-lock".utf8))
     }
 
+    /// Excel/Word lock an open document with a token (via its "~$" lock file). Renaming it
+    /// from the app's title bar is a MOVE, which the server rejects with 423 unless the
+    /// request carries our lock token.
+    func testRenameOfTokenLockedFileSendsLockToken() async throws {
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
+
+        var itemMetadata = remoteItem.toItemMetadata(account: Self.account)
+        itemMetadata.lockToken = "files_lock/test-token"
+        Self.dbManager.addItemMetadata(itemMetadata)
+        let oldRemotePath = itemMetadata.serverUrl + "/" + itemMetadata.fileName
+
+        var targetMetadata = itemMetadata
+        targetMetadata.fileName = "renamed-while-open.xlsx"
+        targetMetadata.fileNameView = "renamed-while-open.xlsx"
+
+        let item = Item(
+            metadata: itemMetadata,
+            parentItemIdentifier: .rootContainer,
+            account: Self.account,
+            remoteInterface: remoteInterface,
+            dbManager: Self.dbManager
+        )
+        let targetItem = Item(
+            metadata: targetMetadata,
+            parentItemIdentifier: .rootContainer,
+            account: Self.account,
+            remoteInterface: remoteInterface,
+            dbManager: Self.dbManager
+        )
+
+        let (modifiedItem, error) = await item.modify(
+            itemTarget: targetItem,
+            changedFields: [.filename],
+            contents: nil,
+            dbManager: Self.dbManager
+        )
+
+        XCTAssertNil(error)
+        XCTAssertEqual(modifiedItem?.filename, "renamed-while-open.xlsx")
+        XCTAssertEqual(remoteItem.name, "renamed-while-open.xlsx")
+        XCTAssertEqual(
+            remoteInterface.lastMoveIfHeader,
+            "<\(oldRemotePath.urlEncoded!)> (<opaquelocktoken:files_lock/test-token>)"
+        )
+    }
+
     /// macOS 26+: a 412 from the server while `If-Match` was sent means the
     /// server copy changed under us. With `.failOnConflict` the extension must
     /// return `.localVersionConflictingWithServer` so the system creates a conflict

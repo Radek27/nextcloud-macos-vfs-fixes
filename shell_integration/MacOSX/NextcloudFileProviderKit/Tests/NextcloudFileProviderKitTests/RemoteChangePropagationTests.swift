@@ -1198,4 +1198,32 @@ final class RemoteChangePropagationTests: NextcloudFileProviderKitTestCase {
         // Searching every materialised item per subfolder took 12.6 s here; the lookups take about 1 s.
         XCTAssertLessThan(elapsed, .seconds(5))
     }
+
+    func testFailedCreationIsForgottenOnceTheServerHasTheItem() {
+        let provider = FileProviderExtension(domain: NSFileProviderDomain(identifier: NSFileProviderDomainIdentifier(UUID().uuidString), displayName: "Test"))
+        defer { provider.invalidate() }
+        provider.dbManager = Self.dbManager
+        provider.ncAccount = Self.account
+
+        // The system's identifier of a new file whose upload failed, and a failed change of a file the server already had.
+        provider.recordItemSyncError(identifier: .init("template-id"), relativePath: "photos/new.jpg", fileName: "new.jpg", operation: .createFile, error: NSFileProviderError(.cannotSynchronize))
+        var stillFailing = SendableItemMetadata(ocId: "existing-id", fileName: "old.jpg", account: Self.account)
+        stillFailing.serverUrl = Self.account.davFilesUrl + "/photos"
+        stillFailing.etag = "e1"
+        Self.dbManager.addItemMetadata(stillFailing)
+        provider.recordItemSyncError(identifier: .init("existing-id"), relativePath: "photos/old.jpg", fileName: "old.jpg", operation: .modifyContents, error: NSFileProviderError(.cannotSynchronize))
+
+        XCTAssertFalse(provider.pruneResolvedItemSyncErrors(), "Nothing is on the server under the new file's path yet")
+
+        // A listing brings the uploaded file under its server identifier.
+        var uploaded = SendableItemMetadata(ocId: "server-id", fileName: "new.jpg", account: Self.account)
+        uploaded.serverUrl = Self.account.davFilesUrl + "/photos"
+        uploaded.etag = "e2"
+        Self.dbManager.addItemMetadata(uploaded)
+
+        XCTAssertTrue(provider.pruneResolvedItemSyncErrors())
+        XCTAssertEqual(provider.itemSyncErrors.snapshot().totalCount, 1)
+        XCTAssertTrue(provider.itemSyncErrors.snapshot().json.contains("existing-id"), "A failed change of an existing file stays listed")
+    }
+
 }

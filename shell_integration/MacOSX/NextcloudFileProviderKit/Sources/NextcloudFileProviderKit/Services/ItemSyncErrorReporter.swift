@@ -78,6 +78,27 @@ final class ItemSyncErrorReporter: @unchecked Sendable {
     }
 
     ///
+    /// Forget every entry for which `isResolved` returns `true`. Returns how many were removed.
+    ///
+    func prune(where isResolved: (Entry) -> Bool) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+
+        let resolved = Set(entries.values.filter(isResolved).map(\.identifier))
+
+        guard !resolved.isEmpty else {
+            return 0
+        }
+
+        for identifier in resolved {
+            entries.removeValue(forKey: identifier)
+        }
+
+        order.removeAll { resolved.contains($0) }
+        return resolved.count
+    }
+
+    ///
     /// The current list as JSON, newest last, capped at ``maximumReportedEntries``, together with the total count.
     ///
     func snapshot() -> (json: String, totalCount: Int) {

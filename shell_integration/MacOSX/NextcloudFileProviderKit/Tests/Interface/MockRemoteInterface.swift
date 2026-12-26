@@ -652,6 +652,9 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
     /// Records the WebDAV `If` header the most recent upload call carried (nil if none).
     public var lastUploadIfHeader: String?
 
+    /// Records the WebDAV `If` header the most recent move call carried (nil if none).
+    public var lastMoveIfHeader: String?
+
     /// Lock information returned by lock and unlock requests.
     public var lockUnlockResult: NKLock?
 
@@ -1069,10 +1072,11 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
         remotePathDestination: String,
         overwrite: Bool = false,
         account: Account,
-        options _: NKRequestOptions = .init(),
+        options: NKRequestOptions = .init(),
         taskHandler _: @escaping (URLSessionTask) -> Void = { _ in }
     ) async -> (account: String, data: Data?, error: NKError) {
         print("Moving \(remotePathSource) to \(remotePathDestination)")
+        lastMoveIfHeader = options.customHeader?["If"]
 
         let isTrashed = remotePathSource.hasPrefix(account.trashUrl)
         let isTrashing = remotePathDestination.hasPrefix(account.trashUrl)
