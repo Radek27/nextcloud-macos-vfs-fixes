@@ -958,16 +958,13 @@ void User::slotFileProviderItemSyncErrorsChanged(const QString &domainIdentifier
     for (const auto &value : errors) {
         const auto error = value.toMap();
         const auto relativePath = error.value(QStringLiteral("relativePath")).toString();
-        const auto fileName = error.value(QStringLiteral("fileName")).toString();
         const auto reason = error.value(QStringLiteral("reason")).toString();
         const auto folderPath = relativePath.section(QLatin1Char('/'), 0, -2);
 
         const auto message =
             folderPath.isEmpty() ? reason : tr("%1 Folder: %2", "reason why the item failed, then the folder it is in").arg(reason, folderPath);
-        auto activity = makeActivity(error.value(QStringLiteral("identifier")).toString(),
-                                     tr("“%1” was not synchronized").arg(fileName),
-                                     message,
-                                     Activity::SyncFileItemType);
+        // The entry shows the item's name from its path, so the subject line carries the reason.
+        auto activity = makeActivity(error.value(QStringLiteral("identifier")).toString(), message, message, Activity::SyncFileItemType);
         // The path relative to the domain root lets the file menu open, reveal and link the item.
         activity._file = relativePath;
         current.append(activity);
