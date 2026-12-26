@@ -631,6 +631,8 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
 
     /// When set, every delete call returns this error immediately without touching the mock tree.
     /// Use this to simulate an already-missing remote item.
+    /// Answers a move onto an existing name with 412 when not overwriting, as the server does.
+    public var rejectsMoveOntoExistingName = false
     public var deleteError: NKError?
 
     /// The remote path supplied to the most recent delete call.
@@ -1094,6 +1096,13 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
         guard !isRestoreFromTrash || sourceItem.trashbinOriginalLocation != nil else {
             print("Cannot restore item from trash, sourceItem has no trashbin original location")
             return (account.ncKitAccount, nil, .urlError)
+        }
+
+        if rejectsMoveOntoExistingName, !overwrite, !isTrashing, !isRestoreFromTrash,
+           let destinationName = try? name(from: remotePathDestination),
+           parentItem(path: remotePathDestination, account: account)?.children.contains(where: { $0.name == destinationName && $0 !== sourceItem }) == true
+        {
+            return (account.ncKitAccount, nil, NKError(statusCode: 412, fallbackDescription: "Precondition failed"))
         }
 
         if isTrashing {

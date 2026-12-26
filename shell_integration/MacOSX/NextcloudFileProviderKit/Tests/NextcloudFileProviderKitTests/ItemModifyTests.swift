@@ -2195,6 +2195,71 @@ final class ItemModifyTests: NextcloudFileProviderKitTestCase {
         )
     }
 
+    func testMoveFolderToTrashWithRenameOntoExistingNameStillTrashes() async throws {
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem, rootTrashItem: rootTrashItem)
+        remoteInterface.rejectsMoveOntoExistingName = true
+        let remoteFolder = MockRemoteItem(
+            identifier: "folder",
+            name: "untitled folder",
+            remotePath: Self.account.davFilesUrl + "/untitled folder",
+            directory: true,
+            account: Self.account.ncKitAccount,
+            username: Self.account.username,
+            userId: Self.account.id,
+            serverUrl: Self.account.serverUrl
+        )
+        let otherFolder = MockRemoteItem(
+            identifier: "other",
+            name: "untitled folder 2",
+            remotePath: Self.account.davFilesUrl + "/untitled folder 2",
+            directory: true,
+            account: Self.account.ncKitAccount,
+            username: Self.account.username,
+            userId: Self.account.id,
+            serverUrl: Self.account.serverUrl
+        )
+        rootItem.children = [remoteFolder, otherFolder]
+        remoteFolder.parent = rootItem
+        otherFolder.parent = rootItem
+
+        let folderMetadata = remoteFolder.toItemMetadata(account: Self.account)
+        Self.dbManager.addItemMetadata(folderMetadata)
+        Self.dbManager.addItemMetadata(otherFolder.toItemMetadata(account: Self.account))
+
+        var renamedFolderMetadata = SendableItemMetadata(value: folderMetadata)
+        renamedFolderMetadata.fileName = "untitled folder 2"
+
+        let folderItem = Item(
+            metadata: folderMetadata,
+            parentItemIdentifier: .rootContainer,
+            account: Self.account,
+            remoteInterface: remoteInterface,
+            dbManager: Self.dbManager
+        )
+        let trashFolderItem = Item(
+            metadata: renamedFolderMetadata,
+            parentItemIdentifier: .trashContainer,
+            account: Self.account,
+            remoteInterface: remoteInterface,
+            dbManager: Self.dbManager
+        )
+
+        let (trashedFolderItemMaybe, error) = await folderItem.modify(
+            itemTarget: trashFolderItem,
+            changedFields: [.parentItemIdentifier, .filename],
+            contents: nil,
+            dbManager: Self.dbManager
+        )
+        XCTAssertNil(error)
+
+        let trashedFolderItem = try XCTUnwrap(trashedFolderItemMaybe)
+        XCTAssertEqual(trashedFolderItem.parentItemIdentifier, .trashContainer)
+        XCTAssertEqual(trashedFolderItem.metadata.isTrashed, true)
+        XCTAssertNotNil(rootTrashItem.children.first { $0.identifier == folderMetadata.ocId + trashedItemIdSuffix })
+        // The other folder keeps its name and stays where it was.
+        XCTAssertEqual(rootItem.children.map(\.name), ["untitled folder 2"])
+    }
+
     func testMoveFolderToTrashWithRename() async throws {
         let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem, rootTrashItem: rootTrashItem)
         let remoteFolder = MockRemoteItem(

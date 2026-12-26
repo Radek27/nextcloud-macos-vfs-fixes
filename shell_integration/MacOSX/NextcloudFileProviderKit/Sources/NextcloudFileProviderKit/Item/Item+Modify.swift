@@ -828,12 +828,15 @@ public extension Item {
                     dbManager: dbManager
                 )
 
-                guard renameError == nil, let renameModifiedItem else {
-                    logger.error("Could not rename pre-trash item.", [.item: modifiedItem.itemIdentifier, .error: error])
+                if let renameModifiedItem, renameError == nil {
+                    modifiedItem = renameModifiedItem
+                } else if (renameError as? NSFileProviderError)?.code == .filenameCollision {
+                    // The name only matters inside the local trash. The server trash keeps its own names and the trashed item is matched by its identifier, so trash it under its current name.
+                    logger.info("Trashing the item under its current name because another item already has its new name.", [.item: modifiedItem.itemIdentifier, .name: itemTarget.filename])
+                } else {
+                    logger.error("Could not rename pre-trash item.", [.item: modifiedItem.itemIdentifier, .error: renameError])
                     return (nil, renameError)
                 }
-
-                modifiedItem = renameModifiedItem
             }
 
             let (trashedItem, trashingError) = await Self.trash(modifiedItem, account: account, dbManager: dbManager, domain: domain, log: logger.log)
