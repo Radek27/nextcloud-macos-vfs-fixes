@@ -100,7 +100,7 @@ class RealmItemMetadata: Object, ItemMetadata {
         }
     }
 
-    @Persisted var downloaded = false
+    @Persisted(indexed: true) var downloaded = false
     @Persisted var uploaded = false
     @Persisted var keepDownloaded = false
     @Persisted var visitedDirectory = false

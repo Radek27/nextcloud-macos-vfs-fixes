@@ -3,6 +3,7 @@
 
 @preconcurrency import FileProvider
 import NextcloudKit
+import os
 import UniformTypeIdentifiers
 
 ///
@@ -22,6 +23,20 @@ public final class Item: NSObject, NSFileProviderItem, Sendable {
 
     private let displayFileActions: Bool
     private let remoteSupportsTrash: Bool
+
+    /// Memo for ``hasEvictableDescendantFile``. The system reads both `itemVersion` and `userInfo`
+    /// of every folder item; the database answer is the same for both reads of one item snapshot.
+    private let evictableDescendantMemo = OSAllocatedUnfairLock<Bool?>(initialState: nil)
+
+    /// Whether this folder holds a downloaded, unpinned file at any depth. Queried once per item.
+    private var hasEvictableDescendantFile: Bool {
+        if let memo = evictableDescendantMemo.withLock({ $0 }) {
+            return memo
+        }
+        let value = dbManager.hasEvictableDescendantFile(directoryMetadata: metadata)
+        evictableDescendantMemo.withLock { $0 = value }
+        return value
+    }
 
     var lockStateAllowsModifications: Bool {
         metadata.lock == false || (
@@ -130,7 +145,7 @@ public final class Item: NSObject, NSFileProviderItem, Sendable {
         // the folder action itself flips, so it does not over-invalidate on every
         // descendant change.
         if metadata.directory {
-            metadataVersionString += "|\(dbManager.hasEvictableDescendantFile(directoryMetadata: metadata))"
+            metadataVersionString += "|\(hasEvictableDescendantFile)"
         }
 
         let contentVersion = metadata.fileProviderContentVersion ?? metadata.etag
@@ -304,7 +319,7 @@ public final class Item: NSObject, NSFileProviderItem, Sendable {
         let notPinned = !metadata.keepDownloaded
         if metadata.directory {
             userInfoDict["displayEvict"] = false
-            userInfoDict["displayEvictDescendants"] = dbManager.hasEvictableDescendantFile(directoryMetadata: metadata) && notPinned
+            userInfoDict["displayEvictDescendants"] = hasEvictableDescendantFile && notPinned
         } else {
             userInfoDict["displayEvict"] = metadata.downloaded && notPinned
             userInfoDict["displayEvictDescendants"] = false

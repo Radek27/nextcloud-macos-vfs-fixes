@@ -35,7 +35,7 @@ public final class FilesDatabaseManager: Sendable {
         )
     }
 
-    private static let schemaVersion = SchemaVersion.addedChangeDeliveryAcknowledgementState
+    private static let schemaVersion = SchemaVersion.addedDownloadedIndexToRealmItemMetadata
     let logger: FileProviderLogger
     let account: Account
 

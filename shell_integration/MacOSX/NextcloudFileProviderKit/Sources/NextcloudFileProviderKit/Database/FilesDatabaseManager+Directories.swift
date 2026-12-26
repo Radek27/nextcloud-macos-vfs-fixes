@@ -82,8 +82,8 @@ public extension FilesDatabaseManager {
         let directoryServerUrl = fullServerPathUrl(for: directoryMetadata)
         return itemMetadatas
             .where {
-                $0.directory == false &&
-                    $0.downloaded == true &&
+                $0.downloaded == true &&
+                    $0.directory == false &&
                     $0.deleted == false &&
                     $0.keepDownloaded == false &&
                     RealmItemMetadata.hasServerUrl($0, equalTo: directoryServerUrl, includingDescendants: true)
