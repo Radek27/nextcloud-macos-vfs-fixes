@@ -219,7 +219,14 @@ extension FilesDatabaseManager {
             let deletedItems = database.objects(RealmItemMetadata.self).filter("ocId IN %@", deletedOcIds)
 
             if session.hardRemoveDeleted {
-                database.delete(deletedItems)
+                // A row listed again or moved since the report is live again and keeps its row and its contents.
+                let stillDeleted = deletedItems.filter("deleted == true")
+                // Outer directories first, so a directory below another one in the same batch is gone with it and not scanned again.
+                let directories = Array(stillDeleted.filter("directory == true")).sorted { $0.serverUrl.count < $1.serverUrl.count }
+                for directory in directories where !directory.isInvalidated {
+                    removeRowsBelow(deletedDirectory: directory, in: database)
+                }
+                database.delete(stillDeleted)
             } else {
                 deletedItems.forEach { $0.deleted = true }
             }
@@ -242,6 +249,29 @@ extension FilesDatabaseManager {
         }
 
         return true
+    }
+
+    ///
+    /// Remove the rows below a deleted directory whose deletion the system accepted, as the system removes the contents of a deleted container itself.
+    /// Must be called inside a write transaction.
+    ///
+    /// The rows the recursive tombstone keeps live are kept: uploads in transit and lock files of local origin. Nothing is removed below a location a live directory took since, as what is there belongs to that directory.
+    ///
+    private func removeRowsBelow(deletedDirectory directory: RealmItemMetadata, in database: Realm) {
+        guard !isRecreated(directory, in: database) else {
+            return
+        }
+
+        let directoryAccount = directory.account
+        let directoryPath = directory.serverUrl + "/" + directory.fileName
+        let removable = database.objects(RealmItemMetadata.self).where { item in
+            item.account == directoryAccount
+                && RealmItemMetadata.hasServerUrl(item, equalTo: directoryPath, includingDescendants: true)
+                && item.status < Status.inUpload.rawValue
+                && item.isLockFileOfLocalOrigin == false
+        }
+
+        database.delete(removable)
     }
 
     private func state(of session: RealmChangeDeliverySession) -> ChangeDeliverySessionState {

@@ -353,3 +353,18 @@ public extension FilesDatabaseManager {
         }
     }
 }
+
+extension FilesDatabaseManager {
+    /// Whether a live directory other than the deleted directory took its location, so what is below that location belongs to that directory. A file cannot hold anything, so one at the location leaves what is below to the deleted directory.
+    func isRecreated(_ deletedDirectory: RealmItemMetadata, in database: Realm) -> Bool {
+        let serverUrl = deletedDirectory.serverUrl
+        let fileName = deletedDirectory.fileName
+        let ocId = deletedDirectory.ocId
+        return !database.objects(RealmItemMetadata.self).where { item in
+            RealmItemMetadata.hasLocation(item, serverUrl: serverUrl, fileName: fileName)
+                && item.directory
+                && !item.deleted
+                && item.ocId != ocId
+        }.isEmpty
+    }
+}

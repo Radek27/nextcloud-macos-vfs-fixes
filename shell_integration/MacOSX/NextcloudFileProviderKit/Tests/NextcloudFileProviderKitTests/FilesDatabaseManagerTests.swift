@@ -165,6 +165,117 @@ final class FilesDatabaseManagerTests: NextcloudFileProviderKitTestCase {
         XCTAssertEqual(replayed.items.map(\.metadataData), first.items.map(\.metadataData))
     }
 
+    ///
+    /// Store a row named after its identifier in the directory at `relativeDirectory` below the account's files.
+    ///
+    @discardableResult
+    private func storeRow(
+        _ ocId: String,
+        in relativeDirectory: String,
+        directory: Bool = false,
+        deleted: Bool = false,
+        status: Status = .normal,
+        isLockFileOfLocalOrigin: Bool = false
+    ) throws -> SendableItemMetadata {
+        var metadata = SendableItemMetadata(ocId: ocId, fileName: ocId, account: Self.account)
+        metadata.serverUrl = Self.account.davFilesUrl + relativeDirectory
+        metadata.directory = directory
+        metadata.deleted = deleted
+        metadata.status = status.rawValue
+        metadata.isLockFileOfLocalOrigin = isLockFileOfLocalOrigin
+        metadata.syncTime = Date(timeIntervalSince1970: 0)
+        try Self.dbManager.insertForTesting(metadata)
+        return metadata
+    }
+
+    ///
+    /// Report and acknowledge the deletions as one working-set delivery.
+    ///
+    private func acknowledgeDeletions(_ deleted: [SendableItemMetadata], beforeAcknowledgement: () throws -> Void = {}) throws {
+        let sessionId = "deletions-\(name)"
+        XCTAssertTrue(
+            Self.dbManager.createChangeDeliverySession(
+                sessionId: sessionId,
+                containerKey: Self.changeDeliveryContainerKey,
+                anchorKey: "initial-anchor-\(sessionId)",
+                finalAnchorRawValue: Data("final-anchor-\(sessionId)".utf8),
+                updated: [],
+                deleted: deleted,
+                incomplete: false,
+                hardRemoveDeleted: true
+            )
+        )
+        let batch = try XCTUnwrap(Self.dbManager.prepareChangeDeliveryBatch(sessionId: sessionId, maxItems: 10) { "continuation|\($0)" })
+        try beforeAcknowledgement()
+        XCTAssertTrue(Self.dbManager.acknowledgeChangeDeliveryBatch(sessionId: sessionId, endSequence: batch.endSequence))
+    }
+
+    func testAcknowledgedFolderDeletionRemovesItsContents() throws {
+        let folder = try storeRow("Gone", in: "", directory: true, deleted: true)
+        try storeRow("conf-1", in: "/Gone", directory: true)
+        try storeRow("deep.md", in: "/Gone/conf-1")
+        try storeRow("sibling.md", in: "/Gone2")
+
+        try acknowledgeDeletions([folder])
+
+        for ocId in ["Gone", "conf-1", "deep.md"] {
+            XCTAssertNil(Self.dbManager.itemMetadata(ocId: ocId), "The system removed \(ocId) with the folder.")
+        }
+        XCTAssertNotNil(Self.dbManager.itemMetadata(ocId: "sibling.md"), "A folder sharing the name as a prefix keeps its contents.")
+    }
+
+    func testAcknowledgedFolderDeletionKeepsAnUploadAndALocalLockFileBelowIt() throws {
+        let folder = try storeRow("Gone", in: "", directory: true, deleted: true)
+        try storeRow("deep.md", in: "/Gone")
+        try storeRow("uploading.md", in: "/Gone", status: .uploading)
+        try storeRow(".~lock.deep.md#", in: "/Gone", isLockFileOfLocalOrigin: true)
+
+        try acknowledgeDeletions([folder])
+
+        XCTAssertNil(Self.dbManager.itemMetadata(ocId: "deep.md"))
+        XCTAssertEqual(Self.dbManager.itemMetadata(ocId: "uploading.md")?.deleted, false, "An upload in transit outlives the folder, as the recursive tombstone keeps it.")
+        XCTAssertEqual(Self.dbManager.itemMetadata(ocId: ".~lock.deep.md#")?.deleted, false)
+    }
+
+    func testFolderListedAgainBeforeTheAcknowledgementKeepsItsContents() throws {
+        let folder = try storeRow("Gone", in: "", directory: true, deleted: true)
+        try storeRow("deep.md", in: "/Gone")
+
+        try acknowledgeDeletions([folder]) {
+            try storeRow("Gone", in: "", directory: true)
+        }
+
+        XCTAssertEqual(Self.dbManager.itemMetadata(ocId: "Gone")?.deleted, false, "A folder which came back keeps its row.")
+        XCTAssertEqual(Self.dbManager.itemMetadata(ocId: "deep.md")?.deleted, false, "The contents of a folder which came back stay with it.")
+    }
+
+    func testAcknowledgedFolderDeletionKeepsTheContentsOfAFolderRecreatedAtItsPath() throws {
+        let folder = try storeRow("Gone", in: "", directory: true, deleted: true)
+        try storeRow("deep.md", in: "/Gone")
+        var recreated = SendableItemMetadata(ocId: "recreated", fileName: "Gone", account: Self.account)
+        recreated.directory = true
+        try Self.dbManager.insertForTesting(recreated)
+
+        try acknowledgeDeletions([folder])
+
+        XCTAssertNil(Self.dbManager.itemMetadata(ocId: "Gone"))
+        XCTAssertEqual(Self.dbManager.itemMetadata(ocId: "deep.md")?.deleted, false, "What is below the path belongs to the recreated folder.")
+    }
+
+    func testAcknowledgedDeletionOfAFolderAndAFolderBelowItRemovesBoth() throws {
+        let nested = try storeRow("conf-1", in: "/Gone", directory: true, deleted: true)
+        let folder = try storeRow("Gone", in: "", directory: true, deleted: true)
+        try storeRow("deep.md", in: "/Gone/conf-1")
+        try storeRow("note.md", in: "/Gone")
+
+        // The nested folder comes first in the batch.
+        try acknowledgeDeletions([nested, folder])
+
+        for ocId in ["Gone", "conf-1", "deep.md", "note.md"] {
+            XCTAssertNil(Self.dbManager.itemMetadata(ocId: ocId), "The system removed \(ocId) with the folder.")
+        }
+    }
+
     func testSchema203MigrationBackfillsCanonicalPathKeys() throws {
         let databaseDirectory = makeDatabaseDirectory()
         let domainIdentifier = NSFileProviderDomainIdentifier("migration-test")
