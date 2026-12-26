@@ -615,6 +615,40 @@ final class ItemCreateTests: NextcloudFileProviderKitTestCase {
         XCTAssertTrue(proxy.captured.isEmpty)
     }
 
+    /// A package the server never had, moved to the trash in Finder, reaches the extension as a creation in the trash. It stays local
+    /// and excluded instead of failing for good with "The server returned an error", and nothing is sent to the server.
+    func testCreateInTrashIsExcludedWithoutServerRequest() async {
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
+        let filename = "icon 4.icon"
+
+        var metadata = SendableItemMetadata(ocId: "\(filename)-id", fileName: filename, account: Self.account)
+        metadata.serverUrl = Self.account.trashUrl
+        metadata.directory = true
+        metadata.classFile = NKTypeClassFile.directory.rawValue
+        metadata.contentType = UTType.package.identifier
+
+        let template = Item(metadata: metadata, parentItemIdentifier: .trashContainer, account: Self.account, remoteInterface: remoteInterface, dbManager: Self.dbManager)
+        let proxy = ExclusionCapturingAppProxy()
+
+        let (item, error) = await Item.create(
+            basedOn: template,
+            contents: nil,
+            domain: NSFileProviderDomain(identifier: NSFileProviderDomainIdentifier("test-domain-trash"), displayName: "test"),
+            account: Self.account,
+            remoteInterface: remoteInterface,
+            progress: Progress(),
+            dbManager: Self.dbManager,
+            appProxy: proxy,
+            log: FileProviderLogMock()
+        )
+
+        XCTAssertNotNil(item)
+        XCTAssertEqual((error as? NSFileProviderError)?.code, .excludedFromSync)
+        XCTAssertEqual(item?.parentItemIdentifier, .trashContainer)
+        XCTAssertNil(rootItem.children.first { $0.name == filename })
+        XCTAssertTrue(proxy.captured.isEmpty, "An item in the trash is not reported as an excluded bundle.")
+    }
+
     /// A package that is not on the ignore list still produces the bundle warning.
     func testCreateBundleNotOnIgnoreListReportsExclusion() async {
         let proxy = ExclusionCapturingAppProxy()

@@ -318,6 +318,13 @@ public extension Item {
             return (nil, NSError(domain: NSCocoaErrorDomain, code: NSFeatureUnsupportedError))
         }
 
+        // The system creates an item in the trash when one the server never had, such as an excluded package, is
+        // moved there. Nothing can be uploaded into the server's trash, so it stays local instead of failing for good.
+        if itemTemplate.parentItemIdentifier == .trashContainer {
+            logger.info("Keeping an item created in the trash local because the server never had it.", [.item: itemTemplate.itemIdentifier, .name: itemTemplate.filename])
+            return await Item.createIgnored(basedOn: itemTemplate, parentItemRemotePath: account.trashUrl, contents: url, account: account, remoteInterface: remoteInterface, progress: progress, dbManager: dbManager, log: log)
+        }
+
         if options.contains(.mayAlreadyExist) {
             // TODO: This needs to be properly handled with a check in the db
             logger.info(
