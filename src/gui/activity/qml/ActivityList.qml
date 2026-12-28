@@ -15,6 +15,18 @@ ScrollView {
     property alias model: sortedActivityList.sourceModel
     property alias count: activityList.count
     property alias atYBeginning : activityList.atYBeginning
+    readonly property alias atYEnd: activityList.atYEnd
+    readonly property bool loadingActivities: model !== null && (model.loadingActivities || sortedActivityList.loadingOlderActivities)
+    // "Loading activities …", with how many arrived and how far back: they may only make a group bigger
+    readonly property string loadingText: {
+        const read = sortedActivityList.activitiesReadWhileLoading
+        const oldest = model ? model.oldestLoadedActivityTime : undefined
+        if (read <= 0 || !oldest || isNaN(oldest.getTime())) {
+            return qsTr("Loading activities …")
+        }
+        //: %n is how many activities arrived so far, %1 the date of the oldest one
+        return qsTr("Loading activities … %n read, back to %1", "", read).arg(Qt.formatDate(oldest, "d MMM yyyy"))
+    }
     property bool isFileActivityList: false
     // Activity window: time sections, filters, search and folded groups
     property bool timeline: false
@@ -181,7 +193,7 @@ ScrollView {
             Item {
                 id: pagingFooter
                 readonly property var source: controlRoot.model
-                readonly property bool loading: source !== null && (source.loadingActivities || sortedActivityList.loadingOlderActivities)
+                readonly property bool loading: controlRoot.loadingActivities
                 readonly property bool failed: source !== null && !loading && source.activityLoadFailed
                 readonly property bool canLoadOlder: source !== null && !loading && !failed && source.olderActivitiesAvailable
                 readonly property bool allLoaded: source !== null && !loading && !failed && source.allActivitiesLoaded
@@ -215,7 +227,7 @@ ScrollView {
 
                         EnforcedPlainTextLabel {
                             anchors.verticalCenter: parent.verticalCenter
-                            text: qsTr("Loading activities …")
+                            text: controlRoot.loadingText
                             font.pixelSize: Style.subLinePixelSize
                             color: palette.placeholderText
                         }

@@ -9,6 +9,8 @@
 #include <QLoggingCategory>
 #include <QVector>
 
+#include <algorithm>
+
 #include "sortedactivitylistmodel.h"
 
 using namespace Qt::StringLiterals;
@@ -273,12 +275,44 @@ void SortedActivityListModel::setSourceModel(QAbstractItemModel *newSourceModel)
     // The window fills its first page with rows too, also when the activities were fetched before it opened
     _initialPagePending = newSourceModel != nullptr;
     _checkOlderAfterRebuild = _initialPagePending;
+    _serverActivitiesAtLoadStart = 0;
+    updateActivitiesReadWhileLoading();
     markGroupsStale();
 }
 
 bool SortedActivityListModel::loadingOlderActivities() const
 {
     return _serverRowTarget >= 0;
+}
+
+int SortedActivityListModel::activitiesReadWhileLoading() const
+{
+    return _activitiesReadWhileLoading;
+}
+
+int SortedActivityListModel::serverActivitiesInSource() const
+{
+    const auto model = sourceModel();
+    if (!model) {
+        return 0;
+    }
+    auto activities = 0;
+    for (auto row = 0; row < model->rowCount(); ++row) {
+        if (model->index(row, 0).data(ActivityListModel::ActivityRole).value<Activity>()._type == Activity::ActivityType) {
+            ++activities;
+        }
+    }
+    return activities;
+}
+
+void SortedActivityListModel::updateActivitiesReadWhileLoading()
+{
+    const auto read = loadingOlderActivities() || _initialPagePending ? std::max(0, serverActivitiesInSource() - _serverActivitiesAtLoadStart) : 0;
+    if (read == _activitiesReadWhileLoading) {
+        return;
+    }
+    _activitiesReadWhileLoading = read;
+    Q_EMIT activitiesReadWhileLoadingChanged();
 }
 
 int SortedActivityListModel::serverActivityRows() const
@@ -307,6 +341,8 @@ void SortedActivityListModel::startFillingPage()
 {
     _serverRowTarget = serverActivityRows() + serverRowsPerPage;
     _olderPagesLoaded = 0;
+    _serverActivitiesAtLoadStart = serverActivitiesInSource();
+    updateActivitiesReadWhileLoading();
     Q_EMIT loadingOlderActivitiesChanged();
 }
 
@@ -336,6 +372,7 @@ void SortedActivityListModel::stopLoadingOlder()
     }
     _serverRowTarget = -1;
     _olderPagesLoaded = 0;
+    updateActivitiesReadWhileLoading();
     Q_EMIT loadingOlderActivitiesChanged();
 }
 
@@ -840,6 +877,7 @@ void SortedActivityListModel::rebuild()
                                                                 .arg(largest->oldestTime.toString(Qt::ISODate), largest->headTime.toString(Qt::ISODate)));
     }
 
+    updateActivitiesReadWhileLoading();
     if (_checkOlderAfterRebuild && _timeline) {
         checkPageAfterRebuild();
     }

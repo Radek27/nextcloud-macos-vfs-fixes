@@ -824,6 +824,9 @@ private Q_SLOTS:
         QCOMPARE(model.rowCount(), 1);
         QVERIFY(model.loadingOlderActivities());
         QCOMPARE(sourceModel->fetchJobsStarted, 1);
+        // The row count does not move, so the window shows how many activities arrived
+        QCOMPARE(model.activitiesReadWhileLoading(), pageSize);
+        QSignalSpy readSpy(&model, &OCC::SortedActivityListModel::activitiesReadWhileLoadingChanged);
 
         // More of the same upload: still one row
         sourceModel->receiveActivitiesForTest(uploadPage(1), 200);
@@ -831,6 +834,8 @@ private Q_SLOTS:
         QCOMPARE(model.rowCount(), 1);
         QVERIFY(model.loadingOlderActivities());
         QCOMPARE(sourceModel->fetchJobsStarted, 2);
+        QCOMPARE(model.activitiesReadWhileLoading(), 2 * pageSize);
+        QCOMPARE(readSpy.count(), 1);
 
         // A hundred separate changes: the page has its rows
         sourceModel->receiveActivitiesForTest(activitiesReply(29700, pageSize, now.addDays(-3), u"file_deleted"_s, separateSecondsApart), 200);
@@ -838,12 +843,14 @@ private Q_SLOTS:
         QCOMPARE(model.rowCount(), 1 + pageSize);
         QVERIFY(!model.loadingOlderActivities());
         QCOMPARE(sourceModel->fetchJobsStarted, 2);
+        QCOMPARE(model.activitiesReadWhileLoading(), 0);
         QCOMPARE(model.index(1, 0).data(OCC::ActivityListModel::TimeSectionRole).toString(), u"week"_s);
 
         // "Load older": the next hundred rows, until nothing older is left
         model.loadOlderActivities();
         QVERIFY(model.loadingOlderActivities());
         QCOMPARE(sourceModel->fetchJobsStarted, 3);
+        QCOMPARE(model.activitiesReadWhileLoading(), 0);
         sourceModel->receiveActivitiesForTest(QJsonDocument(), 304);
         QCoreApplication::processEvents();
         QVERIFY(!model.loadingOlderActivities());

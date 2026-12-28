@@ -38,6 +38,7 @@ class SortedActivityListModel : public QSortFilterProxyModel
     Q_PROPERTY(int messageCount READ messageCount NOTIFY countsChanged)
     Q_PROPERTY(int issueCount READ issueCount NOTIFY countsChanged)
     Q_PROPERTY(bool loadingOlderActivities READ loadingOlderActivities NOTIFY loadingOlderActivitiesChanged)
+    Q_PROPERTY(int activitiesReadWhileLoading READ activitiesReadWhileLoading NOTIFY activitiesReadWhileLoadingChanged)
 
 public:
     enum DataRole {
@@ -70,6 +71,9 @@ public:
     [[nodiscard]] int issueCount() const;
     /// True while a page of rows is being filled: the first one, or after loadOlderActivities()
     [[nodiscard]] bool loadingOlderActivities() const;
+    /// Activities fetched since the current page of rows started filling. They may only make a group bigger
+    /// (all the files of an app), so the window shows this count to tell that loading goes on.
+    [[nodiscard]] int activitiesReadWhileLoading() const;
 
     Q_INVOKABLE void toggleGroup(const QString &groupKey);
     /// Recompute day sections and relative times, e.g. when the window is shown again
@@ -86,6 +90,7 @@ Q_SIGNALS:
     void groupingChanged();
     void countsChanged();
     void loadingOlderActivitiesChanged();
+    void activitiesReadWhileLoadingChanged();
 
 protected:
     [[nodiscard]] bool lessThan(const QModelIndex &sourceLeft, const QModelIndex &sourceRight) const override;
@@ -130,6 +135,8 @@ private:
     void stopLoadingOlder();
     void startFillingPage();
     void checkPageAfterRebuild();
+    void updateActivitiesReadWhileLoading();
+    [[nodiscard]] int serverActivitiesInSource() const;
     [[nodiscard]] int serverActivityRows() const;
 
     bool _timeline = false;
@@ -156,6 +163,8 @@ private:
     int _olderPagesLoaded = 0;
     bool _checkOlderAfterRebuild = false;
     bool _requestingOlder = false;
+    int _serverActivitiesAtLoadStart = 0;
+    int _activitiesReadWhileLoading = 0;
 
     QTimer _rebuildTimer;
     QTimer _relativeTimeTimer;

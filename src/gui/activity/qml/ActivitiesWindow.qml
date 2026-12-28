@@ -368,6 +368,44 @@ WizardStyledWindow {
                 }
             }
 
+            // The footer says the same, but only at the end of the list: older activities often only make a
+            // group above bigger (all the files of an app), and nothing else would tell that loading goes on
+            Rectangle {
+                objectName: "activitiesLoadingBar"
+                anchors.bottom: activityList.bottom
+                anchors.bottomMargin: Style.smallSpacing
+                anchors.horizontalCenter: activityList.horizontalCenter
+                width: Math.min(loadingBarRow.implicitWidth + 2 * Style.standardSpacing, activityList.width - 2 * Style.smallSpacing)
+                height: Style.newActivitiesButtonHeight
+                z: 1
+                radius: height / 2
+                color: palette.window
+                border.width: Style.normalBorderWidth
+                border.color: Style.wizardRowBorder
+                visible: activityList.visible && activityList.loadingActivities && activityList.count > 0 && !activityList.atYEnd
+
+                Row {
+                    id: loadingBarRow
+                    anchors.centerIn: parent
+                    spacing: Style.smallSpacing
+
+                    BusyIndicator {
+                        width: Style.activityListButtonIconSize
+                        height: Style.activityListButtonIconSize
+                        running: parent.parent.visible
+                    }
+
+                    Label {
+                        anchors.verticalCenter: parent.verticalCenter
+                        textFormat: Text.PlainText
+                        text: activityList.loadingText
+                        font.pixelSize: Style.subLinePixelSize
+                        color: palette.placeholderText
+                        Accessible.role: Accessible.StaticText
+                    }
+                }
+            }
+
             OnThisMacView {
                 objectName: "onThisMacView"
                 anchors.fill: parent

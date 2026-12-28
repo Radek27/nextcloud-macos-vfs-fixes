@@ -17,12 +17,19 @@ ListModel {
     readonly property int unreadMessageCount: 0
     readonly property int messageCount: 0
     readonly property int issueCount: 0
+    // Paging state, set by the tests
+    property bool loadingOlderActivities: false
+    property int activitiesReadWhileLoading: 0
 
     function refreshTimes()
     {
     }
 
     function toggleGroup(row)
+    {
+    }
+
+    function loadOlderActivities()
     {
     }
 

@@ -30,6 +30,8 @@ Item {
         readonly property int maxActionButtons: 3
         readonly property bool hasSyncConflicts: false
         readonly property var allConflicts: []
+        property bool loadingActivities: false
+        property date oldestLoadedActivityTime: new Date(2026, 10, 3)
 
         signal interactiveActivityReceived()
     }
@@ -122,6 +124,7 @@ Item {
         function cleanup()
         {
             focusStealingWindow.hide();
+            fakeActivityModel.loadingActivities = false;
         }
 
         function positionAtEnd()
@@ -179,6 +182,39 @@ Item {
 
             compare(activityListView.currentItem, null);
             tryVerify(() => activityListView.highlightItem === null || !activityListView.highlightItem.visible);
+        }
+
+        // Older activities may only make a group above bigger: the list then does not change, and the footer
+        // that says "Loading" is out of sight, so a bar over the list tells that loading goes on
+        function test_loadingIsShownAwayFromTheFooter()
+        {
+            const bar = findChild(activitiesWindow, "activitiesLoadingBar");
+            verify(bar);
+            const sortedModel = activityList.sortedModel;
+            compare(bar.visible, false);
+
+            sortedModel.loadingOlderActivities = true;
+            tryCompare(bar, "visible", true);
+            compare(activityList.loadingText, "Loading activities …");
+
+            sortedModel.activitiesReadWhileLoading = 250;
+            verify(activityList.loadingText.indexOf("250") >= 0);
+            verify(activityList.loadingText.indexOf("2026") >= 0);
+
+            // At the end of the list the footer says it
+            positionAtEnd();
+            tryCompare(activityListView, "atYEnd", true);
+            tryCompare(bar, "visible", false);
+
+            activityListView.positionViewAtBeginning();
+            tryCompare(bar, "visible", true);
+            sortedModel.loadingOlderActivities = false;
+            sortedModel.activitiesReadWhileLoading = 0;
+            tryCompare(bar, "visible", false);
+
+            // The first page loading counts too
+            fakeActivityModel.loadingActivities = true;
+            tryCompare(bar, "visible", true);
         }
 
         function test_liveActivityDoesNotResetViewport()
