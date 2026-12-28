@@ -540,6 +540,43 @@ private Q_SLOTS:
         QCOMPARE(layoutChangesWithoutHint(), 0);
     }
 
+    void testTimelineDoesNotFlashArrivingGroupMembers()
+    {
+        const auto model = timelineModel();
+        const auto sourceModel = dynamic_cast<TestingALM *>(model->sourceModel());
+        const auto now = QDateTime::currentDateTime();
+
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"Trip/a.jpg"_s, u"file_created"_s, now.addSecs(-30), 9601));
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"Trip/b.jpg"_s, u"file_created"_s, now.addSecs(-25), 9602));
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"Trip/c.jpg"_s, u"file_created"_s, now.addSecs(-20), 9603));
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"Other/x.jpg"_s, u"file_changed"_s, now.addSecs(-3600), 9604));
+        model->refreshTimes();
+        QCOMPARE(model->rowCount(), 2);
+        const auto headKey = model->index(0, 0).data(OCC::SortedActivityListModel::GroupKeyRole).toString();
+
+        // A view shows every row the model inserts; a member shown alone and then folded into its group flashes
+        QSignalSpy insertedSpy(model.get(), &QAbstractItemModel::rowsInserted);
+        QSignalSpy removedSpy(model.get(), &QAbstractItemModel::rowsRemoved);
+
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"Trip/d.jpg"_s, u"file_created"_s, now.addSecs(-35), 9605));
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"Trip/e.jpg"_s, u"file_created"_s, now.addSecs(-40), 9606));
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"Else/y.pdf"_s, u"file_changed"_s, now.addSecs(-7200), 9607));
+
+        // Before the regrouping, the members stay hidden and the group keeps its head
+        QCOMPARE(model->rowCount(), 2);
+        QCOMPARE(insertedSpy.count(), 0);
+        QCOMPARE(model->index(0, 0).data(OCC::SortedActivityListModel::GroupKeyRole).toString(), headKey);
+
+        QTRY_COMPARE(model->rowCount(), 3);
+        QCOMPARE(removedSpy.count(), 0);
+        auto insertedRows = 0;
+        for (const auto &arguments : std::as_const(insertedSpy)) {
+            insertedRows += arguments.at(2).toInt() - arguments.at(1).toInt() + 1;
+        }
+        QCOMPARE(insertedRows, 1);
+        QCOMPARE(model->index(0, 0).data(OCC::SortedActivityListModel::GroupCountRole).toInt(), 5);
+    }
+
     void testRemoveAllServerNotifications()
     {
         const auto model = timelineModel();

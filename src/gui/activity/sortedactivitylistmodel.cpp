@@ -254,9 +254,11 @@ void SortedActivityListModel::setSourceModel(QAbstractItemModel *newSourceModel)
     }
 
     if (newSourceModel) {
-        // Group rows are stored by source row, so they are stale as soon as rows move
-        connect(newSourceModel, &QAbstractItemModel::rowsAboutToBeInserted, this, &SortedActivityListModel::markGroupsStale);
-        connect(newSourceModel, &QAbstractItemModel::rowsAboutToBeRemoved, this, &SortedActivityListModel::markGroupsStale);
+        // Group rows are stored by source row: they move along with inserted and removed rows, so the groups on
+        // screen stay as they are until the next rebuild. Connected before the base class sets the source, so these
+        // run before it filters the new rows.
+        connect(newSourceModel, &QAbstractItemModel::rowsInserted, this, &SortedActivityListModel::slotSourceRowsInserted);
+        connect(newSourceModel, &QAbstractItemModel::rowsRemoved, this, &SortedActivityListModel::slotSourceRowsRemoved);
         connect(newSourceModel, &QAbstractItemModel::modelAboutToBeReset, this, &SortedActivityListModel::markGroupsStale);
         connect(newSourceModel, &QAbstractItemModel::layoutAboutToBeChanged, this, &SortedActivityListModel::markGroupsStale);
         connect(newSourceModel, &QAbstractItemModel::dataChanged, this, &SortedActivityListModel::scheduleRebuild);
@@ -605,6 +607,69 @@ void SortedActivityListModel::refreshTimes()
 void SortedActivityListModel::markGroupsStale()
 {
     _groupsValid = false;
+    _newSourceRows.clear();
+    scheduleRebuild();
+}
+
+void SortedActivityListModel::moveGroupRows(const std::function<int(int)> &newRow)
+{
+    // newRow() gives -1 for a removed row
+    QHash<int, QString> keyForRow;
+    for (auto it = _groupKeyForRow.cbegin(); it != _groupKeyForRow.cend(); ++it) {
+        if (const auto row = newRow(it.key()); row >= 0) {
+            keyForRow.insert(row, it.value());
+        }
+    }
+    _groupKeyForRow = keyForRow;
+    for (auto &group : _groups) {
+        QList<int> rows;
+        for (const auto row : std::as_const(group.rows)) {
+            if (const auto moved = newRow(row); moved >= 0) {
+                rows.append(moved);
+            }
+        }
+        group.rows = rows;
+        // Members are kept newest first, so the next one takes over from a removed head
+        const auto head = newRow(group.headRow);
+        group.headRow = head >= 0 ? head : rows.value(0, -1);
+    }
+    QSet<int> newRows;
+    for (const auto row : std::as_const(_newSourceRows)) {
+        if (const auto moved = newRow(row); moved >= 0) {
+            newRows.insert(moved);
+        }
+    }
+    _newSourceRows = newRows;
+}
+
+void SortedActivityListModel::slotSourceRowsInserted(const QModelIndex &parent, const int first, const int last)
+{
+    if (parent.isValid()) {
+        return;
+    }
+    const auto count = last - first + 1;
+    moveGroupRows([first, count](const int row) {
+        return row >= first ? row + count : row;
+    });
+    // Hidden until the rebuild has put them into their groups: shown on their own first, a page of older activities
+    // would flash up row by row and then fold away
+    if (_timeline && _groupsValid) {
+        for (auto row = first; row <= last; ++row) {
+            _newSourceRows.insert(row);
+        }
+    }
+    scheduleRebuild();
+}
+
+void SortedActivityListModel::slotSourceRowsRemoved(const QModelIndex &parent, const int first, const int last)
+{
+    if (parent.isValid()) {
+        return;
+    }
+    const auto count = last - first + 1;
+    moveGroupRows([first, last, count](const int row) {
+        return row < first ? row : row > last ? row - count : -1;
+    });
     scheduleRebuild();
 }
 
@@ -745,6 +810,7 @@ void SortedActivityListModel::rebuild()
         finishGroup();
     }
     _groupsValid = true;
+    _newSourceRows.clear();
 
     if (unread != _unreadMessageCount || messages != _messageCount || issues != _issueCount) {
         _unreadMessageCount = unread;
@@ -800,6 +866,10 @@ bool SortedActivityListModel::filterAcceptsRow(const int sourceRow, const QModel
 {
     if (!_timeline) {
         return true;
+    }
+
+    if (_newSourceRows.contains(sourceRow)) {
+        return false;
     }
 
     const auto sourceIndex = sourceModel()->index(sourceRow, 0, sourceParent);

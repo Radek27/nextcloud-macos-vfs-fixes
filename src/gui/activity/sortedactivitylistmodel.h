@@ -11,6 +11,8 @@
 #include <QSortFilterProxyModel>
 #include <QTimer>
 
+#include <functional>
+
 namespace OCC {
 
 class ActivityListModel;
@@ -119,6 +121,9 @@ private:
     [[nodiscard]] const GroupInfo *groupForSourceRow(int sourceRow) const;
     void scheduleRebuild();
     void markGroupsStale();
+    void slotSourceRowsInserted(const QModelIndex &parent, int first, int last);
+    void slotSourceRowsRemoved(const QModelIndex &parent, int first, int last);
+    void moveGroupRows(const std::function<int(int)> &newRow);
     void rebuild();
     void slotPagingStateChanged();
     void continueLoadingOlder();
@@ -137,6 +142,8 @@ private:
     QHash<int, QString> _groupKeyForRow;
     QHash<QString, GroupInfo> _groups;
     QSet<QString> _expandedGroups;
+    // Source rows inserted since the last rebuild, hidden until it has grouped them
+    QSet<int> _newSourceRows;
 
     int _unreadMessageCount = 0;
     int _messageCount = 0;
