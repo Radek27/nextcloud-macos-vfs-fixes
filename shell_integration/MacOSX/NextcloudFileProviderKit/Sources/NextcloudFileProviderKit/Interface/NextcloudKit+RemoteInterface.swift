@@ -199,11 +199,7 @@ extension NextcloudKit: RemoteInterface {
         let chunksDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent(remoteChunkStoreFolderName, isDirectory: true)
 
-        do {
-            try FileManager.default.removeItem(at: chunksDirectory)
-        } catch CocoaError.fileNoSuchFile {
-            // Nothing remains to clean up.
-        }
+        try removeChunksDirectory(at: chunksDirectory)
     }
 
     public func move(

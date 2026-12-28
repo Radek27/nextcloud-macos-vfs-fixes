@@ -61,6 +61,18 @@ func discardChunkUploads(
     )
 }
 
+/// Removes a folder of local upload chunks. A folder that does not exist, or whose name is too long to ever have
+/// existed (uploads of files deep inside bundles once had such names), leaves nothing to clean up.
+func removeChunksDirectory(at chunksDirectory: URL) throws {
+    do {
+        try FileManager.default.removeItem(at: chunksDirectory)
+    } catch CocoaError.fileNoSuchFile {
+        // Nothing remains to clean up.
+    } catch CocoaError.fileWriteInvalidFileName {
+        // The name is longer than a file system allows, so no such folder was ever made.
+    }
+}
+
 /// Removes one local chunk upload and its existing bookkeeping.
 func removeLocalChunkUpload(
     uploadIdentifier: String,
@@ -77,11 +89,7 @@ func removeLocalChunkUpload(
 
     do {
         if let chunksDirectory {
-            do {
-                try FileManager.default.removeItem(at: chunksDirectory)
-            } catch CocoaError.fileNoSuchFile {
-                // Nothing remains to clean up.
-            }
+            try removeChunksDirectory(at: chunksDirectory)
         } else {
             try remoteInterface.removeLocalChunks(remoteChunkStoreFolderName: uploadIdentifier)
         }

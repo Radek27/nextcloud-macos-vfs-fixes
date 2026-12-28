@@ -351,4 +351,15 @@ final class ChunkUploadCleanupTests: NextcloudFileProviderKitTestCase {
         )
         assertChunkCount(for: seeded.uploadIdentifier, equals: 0, file: file, line: line)
     }
+
+    func testChunksFolderWithTooLongNameCountsAsAlreadyRemoved() throws {
+        let tooLong = FileManager.default.temporaryDirectory.appendingPathComponent(String(repeating: "a", count: 300), isDirectory: true)
+        XCTAssertNoThrow(try removeChunksDirectory(at: tooLong))
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("missing-\(UUID().uuidString)", isDirectory: true)
+        XCTAssertNoThrow(try removeChunksDirectory(at: missing))
+        let existing = FileManager.default.temporaryDirectory.appendingPathComponent("chunks-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: existing, withIntermediateDirectories: true)
+        try removeChunksDirectory(at: existing)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: existing.path))
+    }
 }
