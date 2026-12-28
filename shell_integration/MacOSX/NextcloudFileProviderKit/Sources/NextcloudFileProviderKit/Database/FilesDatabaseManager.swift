@@ -795,9 +795,9 @@ public final class FilesDatabaseManager: Sendable {
     }
 
     ///
-    /// Note that this device is creating a bundle at `remotePath`, see ``RealmPendingBundleCreate``.
+    /// Note that this device creates a bundle at `remotePath`, see ``RealmPendingBundleCreate``.
     ///
-    func recordPendingBundleCreate(itemIdentifier: String, remotePath: String) {
+    func recordBundleCreate(itemIdentifier: String, remotePath: String) {
         let database = ncDatabase()
 
         do {
@@ -810,29 +810,10 @@ public final class FilesDatabaseManager: Sendable {
     }
 
     ///
-    /// Whether this device is creating the bundle with this identifier at `remotePath`, see ``RealmPendingBundleCreate``.
+    /// Whether this device creates, or created, the bundle with this identifier at `remotePath`, see ``RealmPendingBundleCreate``.
     ///
-    func isPendingBundleCreate(itemIdentifier: String, remotePath: String) -> Bool {
+    func isOwnBundleCreate(itemIdentifier: String, remotePath: String) -> Bool {
         ncDatabase().object(ofType: RealmPendingBundleCreate.self, forPrimaryKey: itemIdentifier)?.remotePath == remotePath.precomposedStringWithCanonicalMapping
-    }
-
-    ///
-    /// Forget a bundle creation once it completed, see ``RealmPendingBundleCreate``.
-    ///
-    func removePendingBundleCreate(itemIdentifier: String) {
-        let database = ncDatabase()
-
-        guard let record = database.object(ofType: RealmPendingBundleCreate.self, forPrimaryKey: itemIdentifier) else {
-            return
-        }
-
-        do {
-            try database.write {
-                database.delete(record)
-            }
-        } catch {
-            logger.error("Could not forget a bundle creation.", [.item: itemIdentifier, .error: error])
-        }
     }
 
     /**

@@ -327,13 +327,13 @@ public extension Item {
         // A server folder the system already knows is another item: this bundle is usually a copy the system made of
         // it ("Library 2") and still names after it. Merging the copy in would mix two bundles, and an app presented
         // as a plain folder can't become a package anyway. Report the name as taken, so the system keeps the local
-        // copy under another name. Only a retry of this very creation may find a folder it made itself.
+        // copy under another name. Only a retry or repeat of this very creation may find a folder it made itself.
         let itemIdentifier = itemTemplate.itemIdentifier.rawValue
         if existsAsFolder,
            let known = dbManager.itemMetadata(account: account.ncKitAccount, locatedAtRemoteUrl: remotePath),
            !known.deleted,
            known.ocId != itemIdentifier,
-           !dbManager.isPendingBundleCreate(itemIdentifier: itemIdentifier, remotePath: remotePath)
+           !dbManager.isOwnBundleCreate(itemIdentifier: itemIdentifier, remotePath: remotePath)
         {
             logger.error("The bundle's name is taken by an item already known on the server.", [.name: itemTemplate.filename, .item: known.ocId])
             return await (nil, NKError(errorCode: 405, errorDescription: "").fileProviderError(
@@ -347,7 +347,7 @@ public extension Item {
             logger.info("Adopting the existing server folder as the bundle.", [.name: itemTemplate.filename])
         }
 
-        dbManager.recordPendingBundleCreate(itemIdentifier: itemIdentifier, remotePath: remotePath)
+        dbManager.recordBundleCreate(itemIdentifier: itemIdentifier, remotePath: remotePath)
 
         let outcome = if existsAsFolder {
             await BundleSync.adopt(bundleAt: url, to: remotePath, itemIdentifier: itemIdentifier, account: account, remoteInterface: remoteInterface, dbManager: dbManager, progress: progress, log: log)
@@ -365,13 +365,8 @@ public extension Item {
             ))
         }
 
-        let created = await bundleItem(at: remotePath, parentItemIdentifier: parentItemIdentifier, keepDownloaded: parentKeepDownloaded, serverHasMore: outcome.serverHasMore, account: account, remoteInterface: remoteInterface, dbManager: dbManager, log: log)
-
-        if created.0 != nil {
-            dbManager.removePendingBundleCreate(itemIdentifier: itemIdentifier)
-        }
-
-        return created
+        // The record stays: the system may ask again to create a bundle whose creation already completed.
+        return await bundleItem(at: remotePath, parentItemIdentifier: parentItemIdentifier, keepDownloaded: parentKeepDownloaded, serverHasMore: outcome.serverHasMore, account: account, remoteInterface: remoteInterface, dbManager: dbManager, log: log)
     }
 
     ///

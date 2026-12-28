@@ -4,11 +4,12 @@
 import RealmSwift
 
 ///
-/// A bundle this device is creating on the server, until the creation completes.
+/// A bundle this device is creating, or created, on the server.
 ///
 /// A folder already known at a new bundle's server path is another item, so the creation is refused as a name
-/// collision. A retry of a creation that got partway, though, may find the folder it made itself: this record tells
-/// the two apart. See ``Item`` `createBundle`.
+/// collision. A retry of a creation that got partway, though, may find the folder it made itself, and the system may
+/// also ask again to create a bundle whose creation already completed: this record tells these apart from a copy. It
+/// is kept after the creation completes for that reason. See ``Item`` `createBundle`.
 ///
 final class RealmPendingBundleCreate: Object {
     /// The identifier the system gave the new bundle.

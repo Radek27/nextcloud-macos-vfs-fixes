@@ -36,6 +36,19 @@ public extension BundleSync {
     }
 
     ///
+    /// Whether the system holds a folder of this name as a package although its type is only a bundle, as for a
+    /// `.framework`. While bundles sync it is presented as a package: presented as a folder, every reply about it is
+    /// refused ("itemKindMismatch") and it is listed file by file, without its links.
+    ///
+    static func isPackageOfBundleTypeOnly(folderNamed name: String) -> Bool {
+        let fileExtension = (name as NSString).pathExtension
+        guard !fileExtension.isEmpty, let type = UTType(filenameExtension: fileExtension, conformingTo: .directory) else {
+            return false
+        }
+        return type.conforms(to: .bundle) && !type.conforms(to: .package)
+    }
+
+    ///
     /// Whether the system holds a server folder of this name as a package, as ``Item/contentType`` presents it. The
     /// system never lists what is inside a package, so nothing in there is part of its working set.
     ///
@@ -46,7 +59,7 @@ public extension BundleSync {
         let fileExtension = (name as NSString).pathExtension
         guard !fileExtension.isEmpty,
               let type = UTType(filenameExtension: fileExtension, conformingTo: .directory),
-              type.conforms(to: .package)
+              type.conforms(to: .package) || (isEnabled && isPackageOfBundleTypeOnly(folderNamed: name))
         else {
             return false
         }

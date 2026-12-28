@@ -225,14 +225,41 @@ final class FolderModeAppTests: NextcloudFileProviderKitTestCase {
 
         // An earlier attempt of this creation made the server folder, which a listing then stored, and failed after.
         let retry = Template("Note.rtfd", parent: .rootContainer, type: .rtfd)
-        Self.dbManager.recordPendingBundleCreate(itemIdentifier: retry.itemIdentifier.rawValue, remotePath: Self.account.davFilesUrl + "/Note.rtfd")
+        Self.dbManager.recordBundleCreate(itemIdentifier: retry.itemIdentifier.rawValue, remotePath: Self.account.davFilesUrl + "/Note.rtfd")
 
         let (item, error) = try await create(retry, contents: makeNote("Retry.rtfd", extra: true))
 
         XCTAssertNil(error)
         XCTAssertNotNil(item)
         XCTAssertNotNil(child("Note.rtfd/Extra"))
-        XCTAssertFalse(Self.dbManager.isPendingBundleCreate(itemIdentifier: retry.itemIdentifier.rawValue, remotePath: Self.account.davFilesUrl + "/Note.rtfd"))
+    }
+
+    func testRepeatOfACompletedBundleCreationUpdatesTheSameItem() async throws {
+        // The system may ask again to create a bundle whose creation already completed, with the same identifier.
+        let template = Template("Sparkle.framework", parent: .rootContainer, type: .package)
+        let (first, firstError) = try await create(template, contents: makeNote("Sparkle.framework"))
+        XCTAssertNil(firstError)
+        let firstItem = try XCTUnwrap(first)
+
+        let (again, error) = try await create(template, contents: makeNote("Sparkle again.framework", extra: true))
+
+        XCTAssertNil(error, "A repeat of a completed creation is not a copy")
+        XCTAssertEqual(again?.itemIdentifier, firstItem.itemIdentifier)
+        XCTAssertNotNil(child("Sparkle.framework/Extra"))
+    }
+
+    func testFrameworkIsPresentedAsPackage() async throws {
+        // The system holds a framework as a package, although its type is only a bundle. Presented as anything else,
+        // every reply about it is refused ("itemKindMismatch") and it is listed file by file, without its links.
+        let (created, error) = try await create(Template("Sparkle.framework", parent: .rootContainer, type: .package), contents: makeNote("Sparkle.framework"))
+        XCTAssertNil(error)
+        let item = try XCTUnwrap(created)
+        XCTAssertTrue(item.contentType.conforms(to: .package), "Got \(item.contentType)")
+
+        let listed = try XCTUnwrap(child("Sparkle.framework")).toItemMetadata(account: Self.account)
+        let relisted = Item(metadata: listed, parentItemIdentifier: .rootContainer, account: Self.account, remoteInterface: remoteInterface, dbManager: Self.dbManager, displayFileActions: false, remoteSupportsTrash: true, log: FileProviderLogMock())
+        XCTAssertTrue(relisted.contentType.conforms(to: .package), "Got \(relisted.contentType)")
+        XCTAssertTrue(BundleSync.isPresentedAsPackage(folderNamed: "Sparkle.framework", isAppHeldAsPackage: { false }))
     }
 
     func testServerAppIsPresentedAsFolderOnlyWhileAppsSync() {

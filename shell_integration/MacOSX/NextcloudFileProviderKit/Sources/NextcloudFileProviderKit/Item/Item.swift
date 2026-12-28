@@ -173,6 +173,10 @@ public final class Item: NSObject, NSFileProviderItem, Sendable {
             return UTType(filenameExtension: (filename as NSString).pathExtension, conformingTo: .directory) ?? .applicationBundle
         }
 
+        if metadata.directory, BundleSync.isEnabled, BundleSync.isPackageOfBundleTypeOnly(folderNamed: filename) {
+            return .package
+        }
+
         if itemIdentifier == .rootContainer || (metadata.contentType.isEmpty && metadata.directory) {
             return .folder
         } else if metadata.contentType == "httpd/unix-directory", metadata.directory {
