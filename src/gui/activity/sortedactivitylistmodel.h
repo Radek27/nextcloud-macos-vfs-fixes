@@ -98,6 +98,8 @@ private:
     /// A chain, so one long operation (a big upload, deleting a large folder) stays one group. Generous because
     /// the server splits a bulk change into several activities and reports only one time for each of them.
     static constexpr auto groupingGapSeconds = 5 * 60;
+    /// The server merges at most five files into one activity, and only changes within this time
+    static constexpr auto serverMergeWindowSeconds = 3 * 60 * 60;
 
     [[nodiscard]] bool timelineLessThan(const QModelIndex &sourceLeft, const QModelIndex &sourceRight) const;
     [[nodiscard]] const GroupInfo *groupForSourceRow(int sourceRow) const;

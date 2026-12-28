@@ -630,6 +630,46 @@ private Q_SLOTS:
         QVERIFY(model->index(0, 0).data(OCC::SortedActivityListModel::GroupExpandedRole).toBool());
     }
 
+    void testTimelineJoinsActivitiesTheServerSplit()
+    {
+        const auto model = timelineModel();
+        const auto sourceModel = dynamic_cast<TestingALM *>(model->sourceModel());
+        const auto now = QDateTime::currentDateTime();
+        const auto files = [](const QString &folder, const QString &prefix, const int count) {
+            QStringList paths;
+            for (auto i = 1; i <= count; ++i) {
+                paths.append(u"/%1/%2%3.jpg"_s.arg(folder, prefix).arg(i));
+            }
+            return paths;
+        };
+
+        // Too long before the next change for the server to have merged them
+        sourceModel->addSyncFileItemToActivityList(serverFileActivity(9950, u"file_created"_s, now.addSecs(-20000), files(u"Photos"_s, u"z"_s, 2)));
+        // The server merges at most five files: one upload spread over an hour, in several folders
+        sourceModel->addSyncFileItemToActivityList(serverFileActivity(9951, u"file_created"_s, now.addSecs(-7200), files(u"Photos/2026"_s, u"a"_s, 5)));
+        sourceModel->addSyncFileItemToActivityList(serverFileActivity(9952, u"file_created"_s, now.addSecs(-5400), files(u"Photos/2025"_s, u"b"_s, 5)));
+        sourceModel->addSyncFileItemToActivityList(serverFileActivity(9953, u"file_created"_s, now.addSecs(-3600), files(u"Photos"_s, u"c"_s, 3)));
+        // Something else happened on the server in between: the next upload is another operation
+        sourceModel->addSyncFileItemToActivityList(serverFileActivity(9954, u"shared"_s, now.addSecs(-3000), {u"/Photos"_s}));
+        sourceModel->addSyncFileItemToActivityList(serverFileActivity(9955, u"file_created"_s, now.addSecs(-2000), files(u"Photos"_s, u"d"_s, 3)));
+        model->refreshTimes();
+
+        QCOMPARE(model->rowCount(), 4);
+        const auto row = [&model](const int position) {
+            return model->index(position, 0);
+        };
+        QCOMPARE(row(0).data(OCC::ActivityListModel::ActivityRole).value<OCC::Activity>()._id, 9955);
+        QCOMPARE(row(0).data(OCC::SortedActivityListModel::GroupCountRole).toInt(), 3);
+        QCOMPARE(row(1).data(OCC::ActivityListModel::ActivityRole).value<OCC::Activity>()._id, 9954);
+        QCOMPARE(row(2).data(OCC::ActivityListModel::ActivityRole).value<OCC::Activity>()._id, 9953);
+        QCOMPARE(row(2).data(OCC::SortedActivityListModel::GroupCountRole).toInt(), 13);
+        QCOMPARE(row(2).data(OCC::SortedActivityListModel::GroupMembersRole).toList().size(), 13);
+        // Named after the folder holding all its files
+        QCOMPARE(row(2).data(OCC::SortedActivityListModel::GroupFolderRole).toString(), u"Photos"_s);
+        QCOMPARE(row(3).data(OCC::ActivityListModel::ActivityRole).value<OCC::Activity>()._id, 9950);
+        QCOMPARE(row(3).data(OCC::SortedActivityListModel::GroupCountRole).toInt(), 0);
+    }
+
     void testSearchMatchesFileNamesOnly()
     {
         const auto model = timelineModel();

@@ -210,9 +210,40 @@ QString groupKeyForActivity(const Activity &activity, QString *folder)
     const auto own = activity._type == Activity::SyncFileItemType || activity._isCurrentUserFileActivity;
     const auto actor = own ? QString() : richParameterName(activity, u"user"_s);
     *folder = ActivityListModel::parentFolderForActivity(activity);
-    return QStringList{kind, own ? u"1"_s : u"0"_s, actor, *folder, QString::number(activity._type)}.join(QChar(0x1f));
+    // The server merges changes across folders and names only one file's path, so its activities group by folder
+    // only through the group's common folder
+    const auto keyFolder = activity._type == Activity::ActivityType ? QString() : *folder;
+    return QStringList{kind, own ? u"1"_s : u"0"_s, actor, keyFolder, QString::number(activity._type)}.join(QChar(0x1f));
 }
 
+/// Folders of the files an activity is about
+QStringList foldersOfActivity(const Activity &activity, const QString &folder)
+{
+    if (activity._objects.size() < 2) {
+        return {folder};
+    }
+    QStringList folders;
+    for (const auto &object : activity._objects) {
+        auto parent = QFileInfo(object.second).path();
+        while (parent.startsWith(QLatin1Char('/'))) {
+            parent.remove(0, 1);
+        }
+        folders.append(parent == u"."_s ? QString() : parent);
+    }
+    return folders;
+}
+
+/// Deepest folder holding both folders, empty when only the root does
+QString commonFolder(const QString &left, const QString &right)
+{
+    const auto leftParts = left.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    const auto rightParts = right.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    QStringList common;
+    for (auto i = 0; i < std::min(leftParts.size(), rightParts.size()) && leftParts.at(i) == rightParts.at(i); ++i) {
+        common.append(leftParts.at(i));
+    }
+    return common.join(QLatin1Char('/'));
+}
 }
 
 void SortedActivityListModel::setSourceModel(QAbstractItemModel *newSourceModel)
@@ -470,12 +501,12 @@ void SortedActivityListModel::rebuild()
         int row = -1;
         QDateTime time;
         int files = 1;
+        qint64 serverId = 0; // Only for server activities
+        QStringList folders;
     };
-    struct SimilarChanges {
-        QString folder;
-        QList<SimilarChange> changes;
-    };
-    QHash<QString, SimilarChanges> similarChanges;
+    QHash<QString, QList<SimilarChange>> similarChanges;
+    // Ids of all listed server activities, to tell whether two of them followed each other on the server
+    QList<qint64> serverIds;
 
     const auto model = sourceModel();
     if (_timeline && model) {
@@ -492,20 +523,37 @@ void SortedActivityListModel::rebuild()
                 ++issues;
             }
 
+            if (activity._type == Activity::ActivityType) {
+                serverIds.append(activity._id);
+            }
+
             QString folder;
             const auto key = groupKeyForActivity(activity, &folder);
             if (key.isEmpty()) {
                 continue;
             }
-            auto &candidates = similarChanges[key];
-            candidates.folder = folder;
-            candidates.changes.append({row, activity._dateTime, std::max(1, static_cast<int>(activity._objects.size()))});
+            similarChanges[key].append({row,
+                                        activity._dateTime,
+                                        std::max(1, static_cast<int>(activity._objects.size())),
+                                        activity._type == Activity::ActivityType ? activity._id : 0,
+                                        foldersOfActivity(activity, folder)});
         }
     }
 
+    std::sort(serverIds.begin(), serverIds.end());
+    // The server stops merging after five files: a server activity continues the newer one when nothing else
+    // happened on the server in between, as the server itself would have merged them
+    const auto followEachOtherOnServer = [&serverIds](const SimilarChange &older, const SimilarChange &newer) {
+        if (older.serverId <= 0 || newer.serverId <= older.serverId || older.time.secsTo(newer.time) > serverMergeWindowSeconds) {
+            return false;
+        }
+        const auto next = std::upper_bound(serverIds.cbegin(), serverIds.cend(), older.serverId);
+        return next != serverIds.cend() && *next == newer.serverId;
+    };
+
     // Split similar changes into operations: a pause longer than groupingGapSeconds starts a new one
     for (auto it = similarChanges.begin(); it != similarChanges.end(); ++it) {
-        auto &changes = it->changes;
+        auto &changes = it.value();
         std::sort(changes.begin(), changes.end(), [](const SimilarChange &left, const SimilarChange &right) {
             return left.time > right.time;
         });
@@ -522,18 +570,23 @@ void SortedActivityListModel::rebuild()
             _groups.insert(group.key, group);
             group = GroupInfo{};
         };
+        const SimilarChange *previous = nullptr;
         for (const auto &change : std::as_const(changes)) {
-            if (!group.rows.isEmpty() && group.oldestTime.secsTo(change.time) < -groupingGapSeconds) {
+            if (previous && group.oldestTime.secsTo(change.time) < -groupingGapSeconds && !followEachOtherOnServer(change, *previous)) {
                 finishGroup();
             }
             if (group.rows.isEmpty()) {
-                group.folder = it->folder;
+                group.folder = change.folders.value(0);
                 group.headRow = change.row;
                 group.headTime = change.time;
+            }
+            for (const auto &folder : change.folders) {
+                group.folder = commonFolder(group.folder, folder);
             }
             group.rows.append(change.row);
             group.count += change.files;
             group.oldestTime = change.time;
+            previous = &change;
         }
         finishGroup();
     }
