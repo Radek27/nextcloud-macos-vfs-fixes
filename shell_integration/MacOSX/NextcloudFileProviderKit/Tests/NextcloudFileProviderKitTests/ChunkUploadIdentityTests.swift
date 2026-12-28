@@ -58,4 +58,23 @@ struct ChunkUploadIdentityTests {
         #expect(first.hasPrefix(chunkUploadIdentifierPrefix(forItemWithIdentifier: "item")))
         #expect(first == chunkUploadIdentifier(forItemWithIdentifier: "item", fileSize: 35, modificationDate: date, contentFingerprint: "aa"))
     }
+
+    @Test("A file deep inside a bundle gets an identifier short enough to be a folder name")
+    func longItemIdentifierFitsInAFolderName() throws {
+        let identifier = "__fp/fs/docID(4778077)/Journey to Bo\u{0308}hmerwald/Original Media/"
+            + "Buster Keaton - Our Hospitality 1923 (Full Movie).mp4"
+        let id = chunkUploadIdentifier(
+            forItemWithIdentifier: identifier, fileSize: 746_980_984, modificationDate: Date(),
+            contentFingerprint: String(repeating: "f", count: 32)
+        )
+        #expect(id.utf8.count <= 200)
+        let prefix = chunkUploadIdentifierPrefix(forItemWithIdentifier: identifier)
+        #expect(id.hasPrefix(prefix))
+        #expect(prefix == chunkUploadIdentifierPrefix(forItemWithIdentifier: identifier), "Stable, so a stopped upload resumes")
+        #expect(prefix != chunkUploadIdentifierPrefix(forItemWithIdentifier: identifier + "x"))
+        #expect(!chunkUploadIdentifierPrefix(forItemWithIdentifier: identifier + "/more").hasPrefix(prefix))
+
+        let ordinary = "00819837ocxsqlzozdwk"
+        #expect(chunkUploadIdentifierPrefix(forItemWithIdentifier: ordinary) == Data(ordinary.utf8).map { String(format: "%02x", $0) }.joined() + "_", "Ordinary ids keep their old form")
+    }
 }

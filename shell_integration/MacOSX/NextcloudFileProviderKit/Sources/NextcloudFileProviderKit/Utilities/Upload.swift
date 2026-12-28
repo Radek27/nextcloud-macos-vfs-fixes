@@ -12,12 +12,20 @@ let defaultFileChunkSize = 104_857_600 // 100 MiB
 
 /// The per-item prefix shared by every chunked-upload identifier for a given item, so stale chunk
 /// bookkeeping from earlier versions of the same item can be swept without matching another item.
+///
+/// The identifier names a folder on the server and on disk, where a name may have at most 255 bytes. A long item
+/// identifier (a file deep inside a bundle is identified by the bundle and its whole path) is therefore replaced
+/// by its SHA-256, marked with a leading "s", which a hex encoding never contains.
 func chunkUploadIdentifierPrefix(forItemWithIdentifier itemIdentifier: String) -> String {
-    let encodedIdentifier = Data(itemIdentifier.utf8)
-        .map { String(format: "%02x", $0) }
-        .joined()
-    return encodedIdentifier + "_"
+    let bytes = Data(itemIdentifier.utf8)
+    guard bytes.count <= maxHexEncodedItemIdentifierBytes else {
+        return "s" + SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined() + "_"
+    }
+    return bytes.map { String(format: "%02x", $0) }.joined() + "_"
 }
+
+/// Longest item identifier, in bytes, kept readable in a chunk upload identifier.
+let maxHexEncodedItemIdentifierBytes = 64
 
 /// Derives a stable, *content-scoped* identifier for a chunked upload's server folder and its local
 /// `RemoteFileChunk` bookkeeping.
