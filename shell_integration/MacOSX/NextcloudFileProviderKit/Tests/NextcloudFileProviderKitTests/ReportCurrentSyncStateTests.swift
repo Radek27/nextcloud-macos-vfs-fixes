@@ -3,7 +3,9 @@
 
 import FileProvider
 @testable import NextcloudFileProviderKit
+import NextcloudFileProviderKitMocks
 import NextcloudFileProviderXPC
+import UniformTypeIdentifiers
 import XCTest
 
 /// Regression coverage for https://github.com/nextcloud/desktop/issues/10053.
@@ -54,6 +56,72 @@ final class ReportCurrentSyncStateTests: NextcloudFileProviderKitTestCase {
         ext.reportCurrentSyncState()
 
         XCTAssertEqual(proxy.reportedSyncStatuses, ["SYNC_FAILED"])
+    }
+
+    private final class StubItem: NSObject, NSFileProviderItem {
+        var itemIdentifier: NSFileProviderItemIdentifier {
+            NSFileProviderItemIdentifier("stub")
+        }
+
+        var parentItemIdentifier: NSFileProviderItemIdentifier {
+            .rootContainer
+        }
+
+        var filename: String {
+            "stub.txt"
+        }
+
+        var contentType: UTType {
+            .plainText
+        }
+    }
+
+    /// Right after launch the system replays pending creates, edits and deletes before setup has
+    /// finished. They are answered `.notAuthenticated` and retried after setup, so they must not
+    /// leave the app showing a sync error while it is only connecting.
+    private func assertRequestsBeforeSetupAreNotFailures(
+        _ ext: FileProviderExtension,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async {
+        let proxy = SyncStatusCapturingAppProxy()
+        ext.app = proxy
+        defer { ext.invalidate() }
+
+        let createError = await withCheckedContinuation { continuation in
+            _ = ext.createItem(basedOn: StubItem(), fields: [], contents: nil, request: NSFileProviderRequest()) { _, _, _, error in
+                continuation.resume(returning: error)
+            }
+        }
+        let modifyError = await withCheckedContinuation { continuation in
+            _ = ext.modifyItem(StubItem(), baseVersion: NSFileProviderItemVersion(), changedFields: [], contents: nil, request: NSFileProviderRequest()) { _, _, _, error in
+                continuation.resume(returning: error)
+            }
+        }
+        let deleteError = await withCheckedContinuation { continuation in
+            _ = ext.deleteItem(identifier: NSFileProviderItemIdentifier("stub"), baseVersion: NSFileProviderItemVersion(), request: NSFileProviderRequest()) { error in
+                continuation.resume(returning: error)
+            }
+        }
+
+        for error in [createError, modifyError, deleteError] {
+            XCTAssertEqual((error as? NSFileProviderError)?.code, .notAuthenticated, file: file, line: line)
+        }
+        XCTAssertTrue(ext.errorActions.isEmpty, file: file, line: line)
+        XCTAssertFalse(proxy.reportedSyncStatuses.contains("SYNC_FAILED"), file: file, line: line)
+        XCTAssertEqual(proxy.reportedSyncStatuses.last, "SYNC_FINISHED", file: file, line: line)
+    }
+
+    func testRequestsBeforeAccountSetupAreNotReportedAsFailures() async {
+        await assertRequestsBeforeSetupAreNotFailures(makeExtension())
+    }
+
+    /// The account is published before the database is open; opening a large one takes seconds.
+    func testRequestsBeforeDatabaseOpensAreNotReportedAsFailures() async {
+        let ext = makeExtension()
+        ext.ncAccount = Account(user: "user", id: "user", serverUrl: "https://example.invalid", password: "test")
+        ext.ignoredFiles = IgnoredFilesMatcher(ignoreList: [], log: FileProviderLogMock())
+        await assertRequestsBeforeSetupAreNotFailures(ext)
     }
 
     /// A missing app proxy (main app not running) must be a silent no-op, never a crash.

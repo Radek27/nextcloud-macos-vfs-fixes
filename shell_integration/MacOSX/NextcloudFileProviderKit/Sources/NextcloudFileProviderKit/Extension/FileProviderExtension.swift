@@ -187,6 +187,16 @@ import OSLog
         updatedSyncStateReporting(oldActions: oldActions)
     }
 
+    ///
+    /// End an action that was turned away only because setup has not finished yet (no account, ignore list or
+    /// database). The caller answers `.notAuthenticated`, and the system retries it once setup calls
+    /// `signalErrorResolved(.notAuthenticated)`, so this is not a failure. Counting it in ``errorActions`` would
+    /// report `SYNC_FAILED` and show an error while the app is still connecting after launch.
+    ///
+    func endActionWaitingForSetup(_ actionId: UUID) {
+        removeSyncAction(actionId)
+    }
+
     func removeSyncAction(_ actionId: UUID) {
         logger.debug("Removing synchronization action.", [.item: actionId])
 
@@ -287,14 +297,14 @@ import OSLog
                 ncAccount = try await awaitAccount()
             } catch {
                 logger.error("Not fetching contents for item because account was never set up.", [.item: itemIdentifier])
-                insertErrorAction(actionId)
+                endActionWaitingForSetup(actionId)
                 completionHandler(nil, nil, NSFileProviderError(.notAuthenticated))
                 return
             }
 
             guard let dbManager else {
                 logger.debug("Not fetching contents for item because database is unavailable.", [.item: itemIdentifier])
-                insertErrorAction(actionId)
+                endActionWaitingForSetup(actionId)
                 // Retried once the setup signals that `.notAuthenticated` is resolved, unlike `.cannotSynchronize`.
                 completionHandler(nil, nil, NSFileProviderError(.notAuthenticated))
                 return
@@ -363,21 +373,21 @@ import OSLog
 
         guard let ncAccount else {
             logger.debug("Not creating item because account is not set up yet.", [.item: itemTemplate.itemIdentifier])
-            insertErrorAction(actionId)
+            endActionWaitingForSetup(actionId)
             completionHandler(itemTemplate, [], false, NSFileProviderError(.notAuthenticated))
             return Progress()
         }
 
         guard let ignoredFiles else {
             logger.debug("Not creating item because ignore list not set up yet.", [.item: itemTemplate.itemIdentifier])
-            insertErrorAction(actionId)
+            endActionWaitingForSetup(actionId)
             completionHandler(itemTemplate, [], false, NSFileProviderError(.notAuthenticated))
             return Progress()
         }
 
         guard let dbManager else {
             logger.debug("Not creating item because database is unavailable.", [.item: itemTemplate.itemIdentifier])
-            insertErrorAction(actionId)
+            endActionWaitingForSetup(actionId)
             // Retried once the setup signals that `.notAuthenticated` is resolved, unlike `.cannotSynchronize`.
             completionHandler(itemTemplate, [], false, NSFileProviderError(.notAuthenticated))
             return Progress()
@@ -475,21 +485,21 @@ import OSLog
 
         guard let ncAccount else {
             logger.debug("Not modifying item because account not set up yet.", [.item: identifier])
-            insertErrorAction(actionId)
+            endActionWaitingForSetup(actionId)
             completionHandler(item, [], false, NSFileProviderError(.notAuthenticated))
             return Progress()
         }
 
         guard let ignoredFiles else {
             logger.debug("Not modifying item because ignore list not set up yet.", [.item: identifier])
-            insertErrorAction(actionId)
+            endActionWaitingForSetup(actionId)
             completionHandler(item, [], false, NSFileProviderError(.notAuthenticated))
             return Progress()
         }
 
         guard let dbManager else {
             logger.debug("Not modifying item because the database is unavailable.")
-            insertErrorAction(actionId)
+            endActionWaitingForSetup(actionId)
             // Retried once the setup signals that `.notAuthenticated` is resolved, unlike `.cannotSynchronize`.
             completionHandler(item, [], false, NSFileProviderError(.notAuthenticated))
             return Progress()
@@ -626,21 +636,21 @@ import OSLog
 
         guard let ncAccount else {
             logger.debug("Not deleting item because account is not set up yet.", [.item: identifier])
-            insertErrorAction(actionId)
+            endActionWaitingForSetup(actionId)
             completionHandler(NSFileProviderError(.notAuthenticated))
             return Progress()
         }
 
         guard let ignoredFiles else {
             logger.debug("Not deleting item because ignore list not received.", [.item: identifier])
-            insertErrorAction(actionId)
+            endActionWaitingForSetup(actionId)
             completionHandler(NSFileProviderError(.notAuthenticated))
             return Progress()
         }
 
         guard let dbManager else {
             logger.debug("Not deleting item because database unavailable.", [.item: identifier])
-            insertErrorAction(actionId)
+            endActionWaitingForSetup(actionId)
             // Retried once the setup signals that `.notAuthenticated` is resolved, unlike `.cannotSynchronize`.
             completionHandler(NSFileProviderError(.notAuthenticated))
             return Progress()
