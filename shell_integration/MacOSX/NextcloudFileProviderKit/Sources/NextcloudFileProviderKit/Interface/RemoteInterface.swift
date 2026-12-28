@@ -91,6 +91,11 @@ public protocol RemoteInterface: Sendable {
         taskHandler: @Sendable @escaping (_ task: URLSessionTask) -> Void
     ) async -> (account: String, data: Data?, error: NKError)
 
+    ///
+    /// Set the ``BundleMark`` on the server folder at `remotePath`.
+    ///
+    func markAsBundle(remotePath: String, account: Account, options: NKRequestOptions) async -> NKError
+
     func downloadAsync(
         serverUrlFileName: Any,
         fileNameLocalPath: String,

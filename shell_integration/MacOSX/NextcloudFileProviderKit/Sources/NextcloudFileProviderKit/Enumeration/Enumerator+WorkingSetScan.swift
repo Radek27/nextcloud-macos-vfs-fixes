@@ -482,9 +482,11 @@ extension Enumerator {
                 inFlight += 1
 
                 // A package is read alone: the system never lists what is inside it.
-                let readsChildren = item.directory && !BundleSync.isPresentedAsPackage(folderNamed: item.fileName) {
-                    self.dbManager.isAppHeldAsPackage(ocId: item.ocId)
-                }
+                let readsChildren = item.directory && !BundleSync.isPresentedAsPackage(
+                    folderNamed: item.fileName,
+                    isAppHeldAsPackage: { self.dbManager.isAppHeldAsPackage(ocId: item.ocId) },
+                    isServerBundle: { self.dbManager.isServerBundle(ocId: item.ocId) }
+                )
 
                 group.addTask {
                     let result = await Enumerator.readServerUrl(

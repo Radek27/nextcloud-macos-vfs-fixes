@@ -392,7 +392,7 @@ public extension Item {
     ) async -> (Item?, Error?) {
         let logger = FileProviderLogger(category: "Item", log: log)
 
-        let (_, files, _, readError) = await remoteInterface.enumerate(remotePath: remotePath, depth: .target, showHiddenFiles: true, includeHiddenFiles: [], requestBody: nil, account: account, options: .init(), taskHandler: { _ in })
+        let (_, files, data, readError) = await remoteInterface.enumerate(remotePath: remotePath, depth: .target, showHiddenFiles: true, includeHiddenFiles: [], requestBody: BundleMark.propfindBody, account: account, options: .init(), taskHandler: { _ in })
 
         guard readError == .success else {
             logger.error("Could not read uploaded bundle.", [.url: remotePath, .error: readError])
@@ -411,6 +411,11 @@ public extension Item {
         bundle.keepDownloaded = keepDownloaded
         bundle.fileProviderContentVersion = bundle.etag
         dbManager.addItemMetadata(bundle)
+
+        // The upload marked the folder as a bundle, see `BundleMark`, and the system holds it as a package.
+        if BundleMark.marks(in: data?.data ?? Data())[bundle.ocId] == true {
+            dbManager.recordServerBundleHeldAsPackage(ocId: bundle.ocId)
+        }
 
         // The system sent this app whole, so it holds it as a package and must keep seeing one.
         if BundleSync.isFolderModeAppName(bundle.fileName) {

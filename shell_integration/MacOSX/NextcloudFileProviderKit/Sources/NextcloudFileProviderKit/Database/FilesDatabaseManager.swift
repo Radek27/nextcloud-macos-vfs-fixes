@@ -35,7 +35,7 @@ public final class FilesDatabaseManager: Sendable {
         )
     }
 
-    private static let schemaVersion = SchemaVersion.addedPendingBundleCreates
+    private static let schemaVersion = SchemaVersion.addedServerBundles
     let logger: FileProviderLogger
     let account: Account
 
@@ -126,6 +126,7 @@ public final class FilesDatabaseManager: Sendable {
                 RealmExcludedFromSyncItem.self,
                 RealmPackageModeApp.self,
                 RealmPendingBundleCreate.self,
+                RealmServerBundle.self,
                 RemoteFileChunk.self,
                 RealmPendingChunkUploadCleanup.self,
                 RealmChangeDeliverySession.self,
@@ -792,6 +793,56 @@ public final class FilesDatabaseManager: Sendable {
     ///
     func isAppHeldAsPackage(ocId: String) -> Bool {
         ncDatabase().object(ofType: RealmPackageModeApp.self, forPrimaryKey: ocId) != nil
+    }
+
+    ///
+    /// Whether the folder with this identifier is presented as a package because of its ``BundleMark``, see
+    /// ``RealmServerBundle``.
+    func isServerBundle(ocId: String) -> Bool {
+        ncDatabase().object(ofType: RealmServerBundle.self, forPrimaryKey: ocId) != nil
+    }
+
+    ///
+    /// Note which marked server folders are presented as packages, as a listing reported them.
+    ///
+    /// Only a folder this device has not listed before is presented by its mark. The system holds a folder it already
+    /// knows with its first type, and refuses every update that would turn it into a package, so a mark set later, or
+    /// lifted later, changes nothing here.
+    ///
+    func recordServerBundles(markedOcIds: some Sequence<String>) {
+        let database = ncDatabase()
+        let new = markedOcIds.filter {
+            database.object(ofType: RealmServerBundle.self, forPrimaryKey: $0) == nil &&
+                database.object(ofType: RealmItemMetadata.self, forPrimaryKey: $0) == nil
+        }
+        guard !new.isEmpty else {
+            return
+        }
+        write(serverBundles: new)
+    }
+
+    ///
+    /// Note that the system holds the bundle with this identifier as a package, as it sent it whole, see ``RealmServerBundle``.
+    ///
+    func recordServerBundleHeldAsPackage(ocId: String) {
+        guard ncDatabase().object(ofType: RealmServerBundle.self, forPrimaryKey: ocId) == nil else {
+            return
+        }
+        write(serverBundles: [ocId])
+    }
+
+    private func write(serverBundles ocIds: [String]) {
+        let database = ncDatabase()
+
+        do {
+            try database.write {
+                for ocId in ocIds {
+                    database.add(RealmServerBundle(ocId: ocId), update: .all)
+                }
+            }
+        } catch {
+            logger.error("Could not record which folders are bundles.", [.error: error])
+        }
     }
 
     ///

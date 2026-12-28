@@ -254,7 +254,8 @@ extension Enumerator {
             depth: depth,
             showHiddenFiles: true,
             includeHiddenFiles: [],
-            requestBody: nil,
+            // While bundles sync, also ask which folders are bundles, see `BundleMark`.
+            requestBody: BundleSync.isEnabled ? BundleMark.propfindBody : nil,
             account: account,
             options: options,
             taskHandler: { task in
@@ -294,6 +295,9 @@ extension Enumerator {
             return RemoteReadResult(error: readError)
         }
         let files = folderMode?.filter(receivedFiles) ?? receivedFiles
+        await recordBundleMarks(
+            serverUrl: serverUrl, files: receivedFiles, data: data, account: account, remoteInterface: remoteInterface, dbManager: dbManager, log: log
+        )
 
         // This will be nil if the page settings were also nil, as the server will not give us the
         // pagination-related headers.

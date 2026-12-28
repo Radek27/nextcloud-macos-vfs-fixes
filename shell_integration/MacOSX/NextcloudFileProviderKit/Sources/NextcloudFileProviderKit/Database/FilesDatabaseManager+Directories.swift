@@ -214,7 +214,7 @@ public extension FilesDatabaseManager {
 
     ///
     /// Whether the folder at `folderUrl`, or one of its ancestors below the account root `homeUrl`, is held by the
-    /// system as a package (see ``BundleSync/isPresentedAsPackage(folderNamed:isAppHeldAsPackage:)``). Rows below such
+    /// system as a package (see ``BundleSync/isPresentedAsPackage(folderNamed:isAppHeldAsPackage:isServerBundle:)``). Rows below such
     /// a folder are left over from when it was a plain folder: the system knows none of them.
     ///
     func isPresentedPackageOrInsideOne(folderUrl: String, homeUrl: String) -> Bool {
@@ -224,12 +224,12 @@ public extension FilesDatabaseManager {
             let name = String(url[url.index(after: slash)...])
             let folderAtUrl = url
 
-            if BundleSync.isPresentedAsPackage(folderNamed: name, isAppHeldAsPackage: {
-                guard let folder = itemMetadata(account: "", locatedAtRemoteUrl: folderAtUrl) else {
-                    return false
-                }
-                return isAppHeldAsPackage(ocId: folder.ocId)
-            }) {
+            let folderId = { self.itemMetadata(account: "", locatedAtRemoteUrl: folderAtUrl)?.ocId }
+            if BundleSync.isPresentedAsPackage(
+                folderNamed: name,
+                isAppHeldAsPackage: { folderId().map { isAppHeldAsPackage(ocId: $0) } ?? false },
+                isServerBundle: { folderId().map { isServerBundle(ocId: $0) } ?? false }
+            ) {
                 return true
             }
 

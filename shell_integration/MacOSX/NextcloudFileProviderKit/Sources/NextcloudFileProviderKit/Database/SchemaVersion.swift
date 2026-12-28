@@ -20,4 +20,5 @@ enum SchemaVersion: UInt64 {
     case addedBundleFolderModeFieldsToRealmItemMetadata = 211
     case addedPackageModeApps = 212
     case addedPendingBundleCreates = 213
+    case addedServerBundles = 214
 }

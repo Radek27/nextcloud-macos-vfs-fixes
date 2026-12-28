@@ -484,6 +484,13 @@ public enum BundleSync {
         let (_, _, _, _, _, _, manifestError) = await remoteInterface.upload(remotePath: remoteRoot + "/" + BundleManifest.fileName, localPath: manifestURL.path, creationDate: nil, modificationDate: nil, account: account, options: .init(), requestHandler: { _ in }, taskHandler: { _ in }, progressHandler: { _ in })
         if manifestError != .success {
             logger.error("Could not upload the bundle's manifest.", [.url: remoteRoot, .error: manifestError])
+        } else {
+            // Listings of the parent then present the folder as a package, see `BundleMark`. Without the mark the
+            // bundle is still complete; the next listing of the bundle itself sets it.
+            let markError = await remoteInterface.markAsBundle(remotePath: remoteRoot, account: account, options: .init())
+            if markError != .success {
+                logger.error("Could not mark the bundle folder on the server.", [.url: remoteRoot, .error: markError])
+            }
         }
         progress.completedUnitCount = progress.totalUnitCount
         return manifestError

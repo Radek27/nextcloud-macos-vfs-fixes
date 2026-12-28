@@ -663,6 +663,13 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
     /// When set, every lock or unlock call throws this error without changing the mock item.
     public var lockUnlockError: NKError?
 
+    /// Identifiers of the server folders carrying the bundle mark, see `markAsBundle`. Like the server's property, the
+    /// mark stays with the folder when it moves.
+    public var bundleMarkedIds: Set<String> = []
+
+    /// The remote paths `markAsBundle` was called with, in order.
+    public var markAsBundleCalls: [String] = []
+
     /// Handler to track enumerate calls
     public var enumerateCallHandler: ((String, EnumerateDepth, Bool, [String], Data?, Account, NKRequestOptions, @escaping (URLSessionTask) -> Void) -> Void)?
 
@@ -1229,6 +1236,15 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
         return (account.ncKitAccount, nil, .success)
     }
 
+    public func markAsBundle(remotePath: String, account: Account, options _: NKRequestOptions) async -> NKError {
+        markAsBundleCalls.append(remotePath)
+        guard let item = item(remotePath: remotePath, account: account.ncKitAccount), item.directory else {
+            return .urlError
+        }
+        bundleMarkedIds.insert(item.identifier)
+        return .success
+    }
+
     public func enumerate(
         remotePath: String,
         depth: EnumerateDepth,
@@ -1272,7 +1288,19 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
             )
         }
 
-        func generateResponse(itemCount: Int, finalPage: Bool) -> AFDataResponse<Data>? {
+        // A listing that asks for the bundle mark gets each item's `oc:id` and mark, as the server replies.
+        func replyData(files: [NKFile]) -> Data {
+            guard let requestBody, String(decoding: requestBody, as: UTF8.self).contains("desktop-bundle") else {
+                return Data()
+            }
+            let responses = files.map { file in
+                let mark = bundleMarkedIds.contains(file.ocId) ? "1" : ""
+                return "<d:response><d:propstat><d:prop><oc:id>\(file.ocId)</oc:id><b:bundle>\(mark)</b:bundle></d:prop></d:propstat></d:response>"
+            }
+            return Data(("<d:multistatus xmlns:d=\"DAV:\" xmlns:oc=\"http://owncloud.org/ns\" xmlns:b=\"http://nextcloud.org/ns/desktop-bundle\">" + responses.joined() + "</d:multistatus>").utf8)
+        }
+
+        func generateResponse(itemCount: Int, finalPage: Bool, files: [NKFile] = []) -> AFDataResponse<Data>? {
             var responseHeaders: [String: String] = [:]
             if pagination, options.paginate {
                 responseHeaders["X-NC-PAGINATE"] = "true"
@@ -1296,10 +1324,10 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
                     httpVersion: "HTTP/1.1",
                     headerFields: responseHeaders
                 ),
-                data: Data(),
+                data: replyData(files: files),
                 metrics: nil,
                 serializationDuration: 0,
-                result: .success(Data())
+                result: .success(replyData(files: files))
             )
         }
 
@@ -1323,13 +1351,13 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
             let lastItem = min(firstItem + itemCount, files.count) - 1
             assert(firstItem <= lastItem)
             let itemsPage = Array(files[firstItem ... lastItem])
-            let responseData = generateResponse(itemCount: files.count, finalPage: reachedEnd)
+            let responseData = generateResponse(itemCount: files.count, finalPage: reachedEnd, files: itemsPage)
             return (account.ncKitAccount, itemsPage, responseData, .success)
         }
 
         switch depth {
             case .target:
-                let responseData = generateResponse(itemCount: 1, finalPage: true)
+                let responseData = generateResponse(itemCount: 1, finalPage: true, files: [item.toNKFile()])
                 return (account.ncKitAccount, [item.toNKFile()], responseData, .success)
             case .targetAndDirectChildren:
                 let files = [item.toNKFile()] + item.children.map { $0.toNKFile() }

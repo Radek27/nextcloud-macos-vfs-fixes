@@ -259,7 +259,7 @@ final class FolderModeAppTests: NextcloudFileProviderKitTestCase {
         let listed = try XCTUnwrap(child("Sparkle.framework")).toItemMetadata(account: Self.account)
         let relisted = Item(metadata: listed, parentItemIdentifier: .rootContainer, account: Self.account, remoteInterface: remoteInterface, dbManager: Self.dbManager, displayFileActions: false, remoteSupportsTrash: true, log: FileProviderLogMock())
         XCTAssertTrue(relisted.contentType.conforms(to: .package), "Got \(relisted.contentType)")
-        XCTAssertTrue(BundleSync.isPresentedAsPackage(folderNamed: "Sparkle.framework", isAppHeldAsPackage: { false }))
+        XCTAssertTrue(BundleSync.isPresentedAsPackage(folderNamed: "Sparkle.framework", isAppHeldAsPackage: { false }, isServerBundle: { false }))
     }
 
     func testServerAppIsPresentedAsFolderOnlyWhileAppsSync() {

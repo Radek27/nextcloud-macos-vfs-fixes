@@ -52,16 +52,19 @@ public extension BundleSync {
     /// Whether the system holds a server folder of this name as a package, as ``Item/contentType`` presents it. The
     /// system never lists what is inside a package, so nothing in there is part of its working set.
     ///
-    /// - Parameter isAppHeldAsPackage: Asked only for an app while apps sync folder by folder, see
-    ///   ``FilesDatabaseManager/isAppHeldAsPackage(ocId:)``.
+    /// - Parameters:
+    ///   - isAppHeldAsPackage: Asked only for an app while apps sync folder by folder, see
+    ///     ``FilesDatabaseManager/isAppHeldAsPackage(ocId:)``.
+    ///   - isServerBundle: Asked only for a folder whose type is not a package while bundles sync: whether the server
+    ///     folder carries the ``BundleMark``, see ``FilesDatabaseManager/isServerBundle(ocId:)``.
     ///
-    static func isPresentedAsPackage(folderNamed name: String, isAppHeldAsPackage: () -> Bool) -> Bool {
+    static func isPresentedAsPackage(folderNamed name: String, isAppHeldAsPackage: () -> Bool, isServerBundle: () -> Bool) -> Bool {
         let fileExtension = (name as NSString).pathExtension
         guard !fileExtension.isEmpty,
               let type = UTType(filenameExtension: fileExtension, conformingTo: .directory),
               type.conforms(to: .package) || (isEnabled && isPackageOfBundleTypeOnly(folderNamed: name))
         else {
-            return false
+            return isEnabled && !isFolderModeAppName(name) && isServerBundle()
         }
 
         if isEnabled, type.conforms(to: .applicationBundle) {

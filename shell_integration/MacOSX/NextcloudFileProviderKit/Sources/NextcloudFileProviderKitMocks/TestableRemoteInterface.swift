@@ -100,6 +100,10 @@ public struct TestableRemoteInterface: RemoteInterface, @unchecked Sendable {
         ("", nil, .invalidResponseError)
     }
 
+    public func markAsBundle(remotePath _: String, account _: Account, options _: NKRequestOptions) async -> NKError {
+        .invalidResponseError
+    }
+
     public func downloadAsync(
         serverUrlFileName _: Any,
         fileNameLocalPath _: String,

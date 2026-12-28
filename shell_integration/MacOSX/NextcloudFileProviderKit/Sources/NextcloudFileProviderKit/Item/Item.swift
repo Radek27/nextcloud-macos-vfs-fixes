@@ -177,6 +177,15 @@ public final class Item: NSObject, NSFileProviderItem, Sendable {
             return .package
         }
 
+        // A server folder marked as a bundle is a package even when no installed app declares its extension, so the
+        // system gives it the bundle bit, see `BundleMark`.
+        if metadata.directory, BundleSync.isEnabled, itemIdentifier != .rootContainer, dbManager.isServerBundle(ocId: metadata.ocId) {
+            if let type = UTType(filenameExtension: (filename as NSString).pathExtension, conformingTo: .directory), type.conforms(to: .package) {
+                return type
+            }
+            return .package
+        }
+
         if itemIdentifier == .rootContainer || (metadata.contentType.isEmpty && metadata.directory) {
             return .folder
         } else if metadata.contentType == "httpd/unix-directory", metadata.directory {
