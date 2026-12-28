@@ -34,6 +34,7 @@
         <file>src/gui/activity/qml/ActivityItemContent.qml</file>
         <file>src/gui/activity/qml/TimelineActivityItem.qml</file>
         <file>src/gui/activity/qml/TimelineFileRow.qml</file>
+        <file>src/gui/activity/qml/FolderPathLabel.qml</file>
         <file>src/gui/activity/qml/ActivityFileTile.qml</file>
         <file>src/gui/activity/qml/TimelineFileMenu.qml</file>
         <file>src/gui/activity/qml/OnThisMacView.qml</file>

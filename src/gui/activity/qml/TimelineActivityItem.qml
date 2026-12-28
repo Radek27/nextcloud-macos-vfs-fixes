@@ -81,21 +81,20 @@ Column {
         return model.subject !== "" ? model.subject : model.message
     }
 
-    function joinParts(parts) {
-        return parts.filter(part => part !== undefined && part !== "").join(" · ")
-    }
-
     readonly property string headerSubtitle: {
         if (isLoadMore) {
             return qsTr("Only the newest activities are loaded at first")
         }
-        let summary = model.activitySummary !== headerTitle ? model.activitySummary : ""
-        if (isExpandable && headerFolder !== "") {
-            //: %1 is what happened, e.g. "Created by you"; %2 is a folder, e.g. "Photos/2026"
-            summary = summary !== "" ? qsTr("%1 in %2").arg(summary).arg(headerFolder) : headerFolder
-            return joinParts([summary, model.relativeTime])
-        }
-        return joinParts([summary, model.parentFolder, model.relativeTime])
+        return model.activitySummary !== headerTitle ? model.activitySummary : ""
+    }
+
+    // Full path for the tooltip, "Documents/Photos/" for a folder of files or "Documents/Photos/a.jpg"
+    function pathForTooltip(folder, fileName) {
+        return folder === "" ? "" : folder + "/" + fileName
+    }
+
+    function tooltipLines(lines) {
+        return lines.filter(line => line !== undefined && line !== "").join("\n")
     }
 
     function openFileMenu(anchor, x, y, activityIndex, objectIndex, row) {
@@ -118,14 +117,19 @@ Column {
 
     TimelineFileRow {
         id: headerRow
+        objectName: "timelineHeaderRow"
 
         width: root.width
         visible: !root.isSplit
         accentColor: root.accentColor
         title: root.headerTitle
         subtitle: root.headerSubtitle
-        // The server sentence of multi-file entries and the exact time behind "4 hours ago"
-        tooltipText: [root.isServerMulti ? model.fullSubject : "", model.exactTime].filter(line => line !== "").join("\n")
+        folder: root.isLoadMore ? "" : root.headerFolder
+        time: root.isLoadMore ? "" : model.relativeTime
+        // The full path, the server sentence of multi-file entries and the exact time behind "4 hours ago"
+        tooltipText: root.tooltipLines([root.pathForTooltip(root.headerFolder, root.isSingleFile ? model.fileName : ""),
+                                        root.isServerMulti ? model.fullSubject : "",
+                                        model.exactTime])
         unread: model.isUnread
         needsAttention: model.needsAttention
         tileFileName: root.isServerMulti ? model.objectName : model.fileName
@@ -234,12 +238,12 @@ Column {
             accentColor: root.accentColor
             compact: !root.isSplit
             title: modelData.fileName
-            subtitle: root.isSplit ? root.joinParts([root.summaryText, modelData.folder, modelData.relativeTime])
-                                   : root.joinParts([modelData.folder !== root.headerFolder ? modelData.folder : "",
-                                                     root.isLocalGroup ? modelData.relativeTime : ""])
+            subtitle: root.isSplit ? root.summaryText : ""
+            folder: root.isSplit || modelData.folder !== root.headerFolder ? modelData.folder : ""
+            time: root.isSplit || root.isLocalGroup ? modelData.relativeTime : ""
             unread: root.isSplit && root.unread
             tileFileName: modelData.fileName
-            tooltipText: modelData.exactTime
+            tooltipText: root.tooltipLines([root.pathForTooltip(modelData.folder, modelData.fileName), modelData.exactTime])
             category: root.categoryName
             changeKind: root.isSplit ? root.kind : ""
             showMoreButton: true

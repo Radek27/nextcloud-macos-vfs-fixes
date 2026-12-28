@@ -17,6 +17,10 @@ ItemDelegate {
 
     property string title: ""
     property string subtitle: ""
+    // Folder of the file ("Documents/Photos") and time, shown after the subtitle. The time always stays
+    // visible; a long folder is shortened by leaving out folders in the middle (FolderPathLabel).
+    property string folder: ""
+    property string time: ""
     property string tooltipText: ""
     property bool compact: false          // file listed under a folded row
     property bool unread: false
@@ -41,6 +45,10 @@ ItemDelegate {
     readonly property alias moreButton: moreButton
     /// True when the title doesn't fit and is shown shortened with "…"
     readonly property bool titleTruncated: titleLabel.truncated
+    /// The folder as shown, e.g. "Documents › … › December"
+    readonly property string folderText: folderLabel.visible ? folderLabel.text : ""
+    readonly property bool folderShortened: folderLabel.visible && folderLabel.shortened
+    readonly property bool timeVisible: timeLabel.visible && timeLabel.width > 0
     // Extra content below the subtitle, e.g. Accept/Decline buttons
     default property alias extraContent: textColumn.data
 
@@ -73,7 +81,7 @@ ItemDelegate {
     rightPadding: Style.smallSpacing
 
     Accessible.role: Accessible.ListItem
-    Accessible.name: subtitle !== "" ? title + ", " + subtitle : title
+    Accessible.name: [title, subtitle, folder, time].filter(part => part !== "").join(", ")
     // Files open on double-click (like Finder); the press action and Return do both, so they still open a file
     Accessible.onPressAction: {
         root.clicked()
@@ -181,42 +189,110 @@ ItemDelegate {
                 color: palette.text
             }
 
-            RowLayout {
+            Item {
+                id: subtitleLine
+
+                // "subtitle · folder · time": the folder shortens first, down to "… › December", then the
+                // subtitle is cut, and left out when not even its first word fits; the time keeps its full
+                // width. Without a folder the time is part of the subtitle, as before. The widths are set by
+                // hand in a Row: they depend on the line width, and in a RowLayout that made the layout
+                // arrange itself again while arranging.
+                readonly property bool hasFolder: root.folder !== ""
+                // Width left for the subtitle and the folder after the time and the toggle
+                readonly property real textWidth: width
+                    - (timeLabel.visible ? timeSeparator.implicitWidth + timeLabel.implicitWidth + 2 * subtitleRow.spacing : 0)
+                    - (toggleLabel.visible ? toggleLabel.implicitWidth + subtitleRow.spacing : 0)
+                readonly property real folderSeparatorWidth: folderSeparator.implicitWidth + 2 * subtitleRow.spacing
+                readonly property real folderMinimumWidth: Math.min(folderLabel.compactWidth, textWidth)
+                // At least the first word, as in "Changed…"
+                readonly property real subtitleMinimumWidth:
+                    Math.min(subtitleLabel.implicitWidth, Math.ceil(subtitleMetrics.advanceWidth(root.subtitle.split(" ")[0] + "…")))
+                readonly property bool showSubtitle: root.subtitle !== ""
+                    && (!hasFolder || textWidth - folderSeparatorWidth - folderMinimumWidth >= subtitleMinimumWidth)
+
                 Layout.fillWidth: true
-                spacing: Style.smallSpacing
-                visible: subtitleLabel.text !== "" || toggleLabel.visible
+                implicitHeight: subtitleRow.implicitHeight
+                visible: subtitleLabel.visible || hasFolder || toggleLabel.visible
 
-                EnforcedPlainTextLabel {
-                    id: subtitleLabel
-                    Layout.fillWidth: !toggleLabel.visible
-                    Layout.maximumWidth: parent.width - (toggleLabel.visible ? toggleLabel.implicitWidth + Style.smallSpacing : 0)
-                    text: root.subtitle
-                    elide: Text.ElideRight
-                    wrapMode: root.category === "message" ? Text.Wrap : Text.NoWrap
-                    maximumLineCount: root.category === "message" ? 2 : 1
-                    font.pixelSize: Style.subLinePixelSize
-                    color: palette.placeholderText
-                    visible: text !== ""
+                FontMetrics {
+                    id: subtitleMetrics
+                    font: subtitleLabel.font
                 }
 
-                EnforcedPlainTextLabel {
-                    id: toggleLabel
-                    visible: root.toggleText !== ""
-                    text: root.toggleText
-                    font.pixelSize: Style.subLinePixelSize
-                    color: root.accentColor
+                Row {
+                    id: subtitleRow
+                    spacing: Style.smallSpacing
 
-                    // MouseArea (not TapHandler) so the row's own click does not toggle a second time
-                    MouseArea {
-                        anchors.fill: parent
-                        anchors.margins: -Style.extraSmallSpacing
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.toggleRequested()
+                    EnforcedPlainTextLabel {
+                        id: subtitleLabel
+                        objectName: "subtitleLabel"
+                        width: subtitleLine.hasFolder ? Math.max(0, Math.min(implicitWidth, subtitleLine.textWidth - subtitleLine.folderSeparatorWidth - folderLabel.width))
+                             : toggleLabel.visible ? Math.max(0, Math.min(implicitWidth, subtitleLine.textWidth))
+                             : Math.max(0, subtitleLine.textWidth)
+                        text: subtitleLine.hasFolder ? root.subtitle : [root.subtitle, root.time].filter(part => part !== "").join(" · ")
+                        elide: Text.ElideRight
+                        wrapMode: root.category === "message" ? Text.Wrap : Text.NoWrap
+                        maximumLineCount: root.category === "message" ? 2 : 1
+                        font.pixelSize: Style.subLinePixelSize
+                        color: palette.placeholderText
+                        visible: subtitleLine.hasFolder ? subtitleLine.showSubtitle : text !== ""
                     }
-                }
 
-                Item {
-                    Layout.fillWidth: toggleLabel.visible
+                    EnforcedPlainTextLabel {
+                        id: folderSeparator
+                        visible: subtitleLabel.visible && folderLabel.visible
+                        text: "·"
+                        font.pixelSize: Style.subLinePixelSize
+                        color: palette.placeholderText
+                    }
+
+                    FolderPathLabel {
+                        id: folderLabel
+                        objectName: "folderLabel"
+                        visible: subtitleLine.hasFolder
+                        folder: root.folder
+                        // Leaves the subtitle its full width when possible, but keeps at least "… › December"
+                        availableWidth: subtitleLabel.visible
+                                        ? Math.max(subtitleLine.textWidth - subtitleLine.folderSeparatorWidth - subtitleLabel.implicitWidth,
+                                                   subtitleLine.folderMinimumWidth)
+                                        : subtitleLine.textWidth
+                        width: visible ? Math.max(0, Math.min(implicitWidth, availableWidth)) : 0
+                        font.pixelSize: Style.subLinePixelSize
+                        color: palette.placeholderText
+                    }
+
+                    EnforcedPlainTextLabel {
+                        id: timeSeparator
+                        visible: timeLabel.visible && (subtitleLabel.visible || folderLabel.visible)
+                        text: "·"
+                        font.pixelSize: Style.subLinePixelSize
+                        color: palette.placeholderText
+                    }
+
+                    EnforcedPlainTextLabel {
+                        id: timeLabel
+                        objectName: "timeLabel"
+                        visible: subtitleLine.hasFolder && root.time !== ""
+                        text: root.time
+                        font.pixelSize: Style.subLinePixelSize
+                        color: palette.placeholderText
+                    }
+
+                    EnforcedPlainTextLabel {
+                        id: toggleLabel
+                        visible: root.toggleText !== ""
+                        text: root.toggleText
+                        font.pixelSize: Style.subLinePixelSize
+                        color: root.accentColor
+
+                        // MouseArea (not TapHandler) so the row's own click does not toggle a second time
+                        MouseArea {
+                            anchors.fill: parent
+                            anchors.margins: -Style.extraSmallSpacing
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.toggleRequested()
+                        }
+                    }
                 }
             }
         }

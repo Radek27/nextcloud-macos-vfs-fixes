@@ -526,4 +526,192 @@ Item {
             focusStealingWindow.hide();
         }
     }
+
+    Component {
+        id: folderPathLabelComponent
+
+        FolderPathLabel {
+            folder: "Documents/Projects/Clients/Example/2026/Invoices/December"
+        }
+    }
+
+    Component {
+        id: fileRowComponent
+
+        TimelineFileRow {
+            width: 600
+            title: "report-final-v3.csv"
+            subtitle: "Changed by you"
+            folder: "Documents/Projects/Clients/Example/2026/Invoices/December"
+            time: "4 hours ago"
+        }
+    }
+
+    // One server activity about a single file, with the roles TimelineActivityItem reads
+    ListModel {
+        id: singleFileActivity
+
+        ListElement {
+            activityIndex: 0
+            category: "file"
+            timeSection: "Today"
+            objectType: "files"
+            fileName: "report-final-v3.csv"
+            parentFolder: "Documents/Projects/Clients/Example/2026/Invoices/December"
+            activitySummary: "Changed by you"
+            relativeTime: "4 hours ago"
+            exactTime: "28.12.26 14:03"
+            changeKind: "edited"
+            objectCount: 1
+            groupCount: 0
+            groupFolder: ""
+            groupExpanded: false
+            isUnread: false
+            needsAttention: false
+            messageSent: ""
+        }
+    }
+
+    Component {
+        id: activityItemComponent
+
+        Repeater {
+            model: singleFileActivity
+
+            TimelineActivityItem {
+                width: 600
+            }
+        }
+    }
+
+    TestCase {
+        name: "LongFolderPaths"
+        when: windowShown
+
+        function test_shortPathIsShownWhole()
+        {
+            const label = createTemporaryObject(folderPathLabelComponent, testRoot, { folder: "Notes", availableWidth: 1000 });
+            compare(label.text, "Notes");
+            compare(label.shortened, false);
+        }
+
+        function test_slashesBecomeArrowsWhenThePathFits()
+        {
+            const label = createTemporaryObject(folderPathLabelComponent, testRoot, { availableWidth: 10000 });
+            compare(label.text, "Documents › Projects › Clients › Example › 2026 › Invoices › December");
+            compare(label.shortened, false);
+        }
+
+        function test_middleFoldersAreLeftOutOneByOne()
+        {
+            const label = createTemporaryObject(folderPathLabelComponent, testRoot);
+            const twoKept = "Documents › … › Invoices › December";
+            const oneKept = "Documents › … › December";
+
+            label.availableWidth = label.textWidth(twoKept);
+            compare(label.text, twoKept);
+            verify(label.shortened);
+
+            label.availableWidth = label.textWidth(twoKept) - 1;
+            compare(label.text, oneKept);
+
+            label.availableWidth = label.textWidth(oneKept) - 1;
+            compare(label.text, "… › December");
+            compare(label.compactWidth, label.textWidth("… › December"));
+        }
+
+        function test_tooNarrowKeepsTheLastFolder()
+        {
+            const label = createTemporaryObject(folderPathLabelComponent, testRoot, { availableWidth: 5 });
+            compare(label.text, "… › December");
+            verify(label.shortened);
+        }
+
+        function test_emptyAndRootFolders()
+        {
+            const label = createTemporaryObject(folderPathLabelComponent, testRoot, { folder: "", availableWidth: 100 });
+            compare(label.text, "");
+            compare(label.shortened, false);
+            label.folder = "/Photos/";
+            compare(label.text, "Photos");
+        }
+
+        function test_wideRowShowsWholePathAndTime()
+        {
+            const row = createTemporaryObject(fileRowComponent, testRoot, { width: 2000 });
+            tryCompare(row, "folderText", "Documents › Projects › Clients › Example › 2026 › Invoices › December");
+            compare(row.folderShortened, false);
+            compare(findChild(row, "subtitleLabel").text, "Changed by you");
+            compare(findChild(row, "timeLabel").text, "4 hours ago");
+        }
+
+        function test_narrowRowShortensFolderAndKeepsTime()
+        {
+            const row = createTemporaryObject(fileRowComponent, testRoot, { width: 330 });
+            tryVerify(() => row.folderShortened);
+            verify(row.folderText.startsWith("Documents › …") || row.folderText.startsWith("… ›"), row.folderText);
+            verify(row.folderText.endsWith("December"), row.folderText);
+
+            const time = findChild(row, "timeLabel");
+            verify(row.timeVisible);
+            compare(time.truncated, false);
+            verify(time.width >= time.implicitWidth, time.width + " < " + time.implicitWidth);
+            // Nothing is pushed out of the row
+            const subtitle = findChild(row, "subtitleLabel");
+            verify(time.mapToItem(row, time.width, 0).x <= row.width - row.rightPadding + 1);
+            compare(subtitle.truncated, false);
+        }
+
+        function test_veryNarrowRowCutsSubtitleBeforeTime()
+        {
+            const row = createTemporaryObject(fileRowComponent, testRoot,
+                                              { width: 260, subtitle: "Changed by somebody with a really long name" });
+            tryVerify(() => findChild(row, "subtitleLabel").truncated);
+            compare(row.folderText, "… › December");
+            compare(findChild(row, "timeLabel").truncated, false);
+        }
+
+        function test_subtitleIsLeftOutBeforeTheLastFolderIsCut()
+        {
+            const row = createTemporaryObject(fileRowComponent, testRoot, { width: 200 });
+            tryCompare(findChild(row, "subtitleLabel"), "visible", false);
+            compare(row.folderText, "… › December");
+            compare(findChild(row, "timeLabel").truncated, false);
+
+            row.width = 600;
+            tryCompare(findChild(row, "subtitleLabel"), "visible", true);
+            compare(findChild(row, "subtitleLabel").truncated, false);
+        }
+
+        function test_rowWithoutFolderKeepsOneLabel()
+        {
+            const row = createTemporaryObject(fileRowComponent, testRoot, { folder: "", subtitle: "Changed by Jana", time: "yesterday" });
+            compare(findChild(row, "subtitleLabel").text, "Changed by Jana · yesterday");
+            compare(findChild(row, "folderLabel").visible, false);
+            compare(findChild(row, "timeLabel").visible, false);
+            compare(row.folderText, "");
+        }
+
+        function test_tooltipShowsFullPathAndExactTime()
+        {
+            const repeater = createTemporaryObject(activityItemComponent, testRoot);
+            tryCompare(repeater, "count", 1);
+            const header = findChild(repeater.itemAt(0), "timelineHeaderRow");
+            compare(header.tooltipText,
+                    "Documents/Projects/Clients/Example/2026/Invoices/December/report-final-v3.csv\n28.12.26 14:03");
+            compare(header.subtitle, "Changed by you");
+            compare(header.folder, "Documents/Projects/Clients/Example/2026/Invoices/December");
+            compare(header.time, "4 hours ago");
+        }
+
+        function test_tooltipWithoutFolderShowsOnlyTime()
+        {
+            singleFileActivity.setProperty(0, "parentFolder", "");
+            const repeater = createTemporaryObject(activityItemComponent, testRoot);
+            tryCompare(repeater, "count", 1);
+            const header = findChild(repeater.itemAt(0), "timelineHeaderRow");
+            compare(header.tooltipText, "28.12.26 14:03");
+            singleFileActivity.setProperty(0, "parentFolder", "Documents/Projects/Clients/Example/2026/Invoices/December");
+        }
+    }
 }
