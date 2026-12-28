@@ -416,8 +416,9 @@ private Q_SLOTS:
     {
         // Apps are uploaded into a hidden ".<name>.nc-upload-<id>" folder and then renamed; the server remembers the
         // hidden path in the activities of every file inside, which does not exist anywhere afterwards.
-        const auto tempFolder = u"BundleLive-test/Pages Creator Studio.app/Contents/Resources/.Vimeo.iwwebpackage.nc-upload-EF75AC13"_s;
-        const auto realFolder = u"BundleLive-test/Pages Creator Studio.app/Contents/Resources/Vimeo.iwwebpackage"_s;
+        // (Outside of an app here: files inside an app are listed as the app, see testFilesInsideBundlesCountAsTheBundle)
+        const auto tempFolder = u"BundleLive-test/Site/Resources/.Vimeo.iwwebpackage.nc-upload-EF75AC13"_s;
+        const auto realFolder = u"BundleLive-test/Site/Resources/Vimeo.iwwebpackage"_s;
         const QString tempIndex = u'/' + tempFolder + u"/index.html"_s;
         const QString tempCss = u'/' + tempFolder + u"/a b.css"_s;
         const QString tempSubject = u"You created "_s + tempFolder + u"/index.html and "_s + tempFolder + u"/a b.css"_s;
@@ -497,8 +498,74 @@ private Q_SLOTS:
         const auto mixed = OCC::Activity::fromActivityJson(manifest, account);
         QVERIFY(!mixed._isBundleBookkeeping);
         QCOMPARE(mixed._objects.size(), 1);
-        QCOMPARE(mixed._objects.at(0).second, u"/A/Latest.app/Contents/Info.plist"_s);
+        QCOMPARE(mixed._objects.at(0).second, u"/A/Latest.app"_s);
         QVERIFY(!mixed._isMultiObjectActivity);
+    }
+
+    void testFilesInsideBundlesCountAsTheBundle()
+    {
+#ifndef Q_OS_MACOS
+        QSKIP("Only macOS shows folders as one file");
+#endif
+        // The Mac shows an app as one file, but the server reports every file inside it: 5 files of
+        // Latest.app, its embedded framework and a plain file next to it are one app and one file
+        QJsonObject json;
+        json.insert(u"activity_id"_s, 5);
+        json.insert(u"type"_s, u"file_created"_s);
+        json.insert(u"object_type"_s, u"files"_s);
+        json.insert(u"object_id"_s, 51);
+        json.insert(u"object_name"_s, u"/A/Latest.app/Contents/Info.plist"_s);
+        json.insert(u"objects"_s,
+                    QJsonObject{{u"51"_s, u"/A/Latest.app/Contents/Info.plist"_s},
+                                {u"52"_s, u"/A/Latest.app/Contents/MacOS/Latest"_s},
+                                {u"53"_s, u"/A/Latest.app/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle"_s},
+                                {u"54"_s, u"/A/Latest.app/Contents/Resources/AppIcon.icns"_s},
+                                {u"55"_s, u"/A/notes.txt"_s}});
+        json.insert(u"subject_rich"_s,
+                    QJsonArray{u"You created {file1}"_s,
+                               QJsonObject{{u"file1"_s,
+                                            QJsonObject{{u"type"_s, u"file"_s},
+                                                        {u"id"_s, u"51"_s},
+                                                        {u"name"_s, u"Info.plist"_s},
+                                                        {u"path"_s, u"A/Latest.app/Contents/Info.plist"_s},
+                                                        {u"link"_s, u"https://example.com/f/51"_s}}}}});
+        json.insert(u"previews"_s,
+                    QJsonArray{QJsonObject{{u"fileId"_s, 54}, {u"mimeType"_s, u"image/x-icns"_s}, {u"source"_s, u"https://example.com/p/54"_s}},
+                               QJsonObject{{u"fileId"_s, 55}, {u"mimeType"_s, u"image/png"_s}, {u"source"_s, u"https://example.com/p/55"_s}}});
+
+        const auto activity = OCC::Activity::fromActivityJson(json, account);
+        QCOMPARE(activity._objects.size(), 2);
+        QCOMPARE(activity._objects.at(0).second, u"/A/Latest.app"_s);
+        // The server sent no id for the app itself
+        QCOMPARE(activity._objects.at(0).first, 0);
+        QCOMPARE(activity._objects.at(1), (QPair<qint64, QString>{55, u"/A/notes.txt"_s}));
+        QVERIFY(activity._isMultiObjectActivity);
+        QCOMPARE(activity._file, u"/A/Latest.app"_s);
+        QCOMPARE(activity._objectId, 0);
+        const auto file = activity._subjectRichParameters.value(u"file1"_s).value<OCC::Activity::RichSubjectParameter>();
+        QCOMPARE(file.name, u"Latest.app"_s);
+        QCOMPARE(file.path, u"A/Latest.app"_s);
+        QVERIFY(file.link.isEmpty());
+        // The app's icon file is not a preview of the app; the plain file's picture stays
+        QCOMPARE(activity._previews.size(), 1);
+        QCOMPARE(activity._previews.at(0)._fileId, 55);
+
+        // When the activity names the app itself, its id is used, also when a file inside comes first
+        json.insert(u"objects"_s, QJsonObject{{u"60"_s, u"/A/Latest.app"_s}, {u"51"_s, u"/A/Latest.app/Contents/Info.plist"_s}});
+        const auto withApp = OCC::Activity::fromActivityJson(json, account);
+        QCOMPARE(withApp._objects, (QList<QPair<qint64, QString>>{{60, u"/A/Latest.app"_s}}));
+        QCOMPARE(withApp._objectId, 60);
+        QVERIFY(!withApp._isMultiObjectActivity);
+
+        // The outermost package counts; what macOS marks as a package, not a list of extensions
+        QCOMPARE(OCC::Activity::bundleOrSelf(u"/A/Latest.app/Contents/Frameworks/Sparkle.framework/Sparkle"_s), u"/A/Latest.app"_s);
+        QCOMPARE(OCC::Activity::bundleOrSelf(u"A/Note.RTFD/TXT.rtf"_s), u"A/Note.RTFD"_s);
+        // A framework is a bundle but no package: Finder shows it as a folder
+        QCOMPARE(OCC::Activity::bundleOrSelf(u"/A/Sparkle.framework/Versions/B/Sparkle"_s), u"/A/Sparkle.framework/Versions/B/Sparkle"_s);
+        QCOMPARE(OCC::Activity::bundleOrSelf(u"/A/Photos.2026/x.jpg"_s), u"/A/Photos.2026/x.jpg"_s);
+        QCOMPARE(OCC::Activity::bundleOrSelf(u"/A/Latest.app"_s), u"/A/Latest.app"_s);
+        QCOMPARE(OCC::Activity::bundleOrSelf(u"/A/.app/x"_s), u"/A/.app/x"_s);
+        QCOMPARE(OCC::Activity::bundleOrSelf(u"/A/apps/x.txt"_s), u"/A/apps/x.txt"_s);
     }
 };
 

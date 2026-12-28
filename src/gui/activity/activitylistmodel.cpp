@@ -856,6 +856,7 @@ void ActivityListModel::removeMoreActivitiesAvailableEntries()
 
 void ActivityListModel::loadOlderActivities()
 {
+    qCDebug(lcActivity) << "Load older activities below" << _oldestActivityId << "fetching" << currentlyFetching();
     if (!_accountState || currentlyFetching()) {
         return;
     }
@@ -953,7 +954,20 @@ void ActivityListModel::activitiesReceived(const QJsonDocument &json, int status
         _allActivitiesLoaded = true;
     }
 
+    const auto requestedSince = _currentItem;
+    if (!activities.isEmpty()) {
+        const auto newest = activities.first().toObject();
+        const auto oldest = activities.last().toObject();
+        qCDebug(lcActivity) << "Received" << activities.size() << "activities since" << requestedSince << "status" << statusCode << "refreshing"
+                            << _refreshingNewest << "ids" << newest.value("activity_id"_L1).toInteger() << "to" << oldest.value("activity_id"_L1).toInteger()
+                            << "dates" << newest.value("datetime"_L1).toString() << "to" << oldest.value("datetime"_L1).toString();
+    } else {
+        qCDebug(lcActivity) << "Received no activities since" << requestedSince << "status" << statusCode << "refreshing" << _refreshingNewest;
+    }
+
     ingestActivities(activities);
+    qCDebug(lcActivity) << "Activity list:" << rowCount() << "rows, page" << _activitiesInPage << "oldest" << _oldestActivityId << _oldestActivityTime << "done"
+                        << _doneFetching << "all loaded" << _allActivitiesLoaded << "more entry" << _showMoreActivitiesAvailableEntry;
     Q_EMIT pagingStateChanged();
 
     Q_EMIT activityJobStatusCode(statusCode);
@@ -1875,6 +1889,9 @@ ActivityListModel::FileTarget ActivityListModel::fileTarget(const int activityIn
         target.localPath = target.deleted ? QString() : localPathForRemotePath(target.remotePath);
         target.link = target.deleted ? deletedFilesUrl(fileId) : fileId > 0 ? account->internalLinkUrl(QByteArray::number(fileId)) : QUrl{};
         target.time = activity._dateTime.isValid() ? activity._dateTime.toSecsSinceEpoch() : 0;
+        if (target.link.isEmpty() && !target.deleted) {
+            target.link = folderUrlShowing(target.remotePath);
+        }
         return target;
     }
 
@@ -1889,6 +1906,10 @@ ActivityListModel::FileTarget ActivityListModel::fileTarget(const int activityIn
     if (target.link.isEmpty() && (activity._link.scheme() == u"http"_s || activity._link.scheme() == u"https"_s)) {
         target.link = activity._link;
     }
+    // An app whose id the server did not send (its activities name the files inside it): the folder it is in
+    if (target.link.isEmpty() && !target.deleted && activity._type == Activity::ActivityType) {
+        target.link = folderUrlShowing(target.remotePath);
+    }
     return target;
 }
 
@@ -1899,22 +1920,40 @@ QUrl ActivityListModel::fileDetailsUrl(QUrl internalLink)
     return internalLink;
 }
 
+bool ActivityListModel::serverLinksUseIndexPhp() const
+{
+    // The files app only opens a view when its address matches the server's own links: with "/index.php"
+    // exactly when the server has no pretty URLs. Server activities carry such links.
+    return std::any_of(_finalList.cbegin(), _finalList.cend(), [](const Activity &activity) {
+        return activity._type == Activity::ActivityType && activity._link.path().contains(u"/index.php/apps/"_s);
+    });
+}
+
 QUrl ActivityListModel::deletedFilesUrl(const qint64 fileId) const
 {
     if (!_accountState || !_accountState->account()) {
         return {};
     }
-    // The files app only opens a view when its address matches the server's own links: with "/index.php"
-    // exactly when the server has no pretty URLs. Server activities carry such links.
-    const auto serverLinksUseIndexPhp = std::any_of(_finalList.cbegin(), _finalList.cend(), [](const Activity &activity) {
-        return activity._type == Activity::ActivityType && activity._link.path().contains(u"/index.php/apps/"_s);
-    });
     // Deleted files keep their file id, so the files app selects the file in the deleted files view
-    auto path = serverLinksUseIndexPhp ? u"/index.php/apps/files/trashbin"_s : u"/apps/files/trashbin"_s;
+    auto path = serverLinksUseIndexPhp() ? u"/index.php/apps/files/trashbin"_s : u"/apps/files/trashbin"_s;
     if (fileId > 0) {
         path += u'/' + QString::number(fileId);
     }
     return Utility::concatUrlPath(_accountState->account()->url(), path, QUrlQuery{{u"dir"_s, u"/"_s}});
+}
+
+QUrl ActivityListModel::folderUrlShowing(const QString &remotePath) const
+{
+    if (!_accountState || !_accountState->account() || remotePath.isEmpty()) {
+        return {};
+    }
+    const auto fileInfo = QFileInfo(remotePath);
+    auto folder = fileInfo.path();
+    if (folder.isEmpty() || folder == u"."_s) {
+        folder = u"/"_s;
+    }
+    const auto path = serverLinksUseIndexPhp() ? u"/index.php/apps/files/files"_s : u"/apps/files/files"_s;
+    return Utility::concatUrlPath(_accountState->account()->url(), path, QUrlQuery{{u"dir"_s, folder}, {u"scrollto"_s, fileInfo.fileName()}});
 }
 
 QString ActivityListModel::activitySummaryText(const Activity &activity) const

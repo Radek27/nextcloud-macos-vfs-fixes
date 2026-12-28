@@ -3,10 +3,11 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
+#include "activity/sortedactivitylistmodel.h"
 #include "activitylistmodeltestutils.h"
 #include "syncenginetestutils.h"
 #include "syncresult.h"
-#include "activity/sortedactivitylistmodel.h"
+#include "testhelper.h"
 
 #include <QAbstractItemModelTester>
 #include <QClipboard>
@@ -668,6 +669,151 @@ private Q_SLOTS:
         QCOMPARE(row(2).data(OCC::SortedActivityListModel::GroupFolderRole).toString(), u"Photos"_s);
         QCOMPARE(row(3).data(OCC::ActivityListModel::ActivityRole).value<OCC::Activity>()._id, 9950);
         QCOMPARE(row(3).data(OCC::SortedActivityListModel::GroupCountRole).toInt(), 0);
+    }
+
+    // The server reports an app file by file, five files per activity; read in, each activity names the app.
+    // The app is one file: one row, not one per server activity.
+    void testTimelineListsAnAppOnce()
+    {
+        const auto model = timelineModel();
+        const auto sourceModel = dynamic_cast<TestingALM *>(model->sourceModel());
+        const auto now = QDateTime::currentDateTime();
+
+        sourceModel->addSyncFileItemToActivityList(serverFileActivity(9980, u"file_created"_s, now.addSecs(-120), {u"/A/Latest.app"_s}));
+        sourceModel->addSyncFileItemToActivityList(serverFileActivity(9981, u"file_created"_s, now.addSecs(-90), {u"/A/Latest.app"_s}));
+        sourceModel->addSyncFileItemToActivityList(serverFileActivity(9982, u"file_created"_s, now.addSecs(-60), {u"/A/Latest.app"_s}));
+        model->refreshTimes();
+
+        QCOMPARE(model->rowCount(), 1);
+        QCOMPARE(model->index(0, 0).data(OCC::ActivityListModel::ActivityRole).value<OCC::Activity>()._id, 9982);
+        // Shown as the app's own row, not as a group of one file
+        QCOMPARE(model->index(0, 0).data(OCC::SortedActivityListModel::GroupCountRole).toInt(), 0);
+        QCOMPARE(model->index(0, 0).data(OCC::ActivityListModel::FileNameRole).toString(), u"Latest.app"_s);
+
+        // With a file next to it: two files, each listed once
+        sourceModel->addSyncFileItemToActivityList(serverFileActivity(9983, u"file_created"_s, now.addSecs(-30), {u"/A/Latest.app"_s, u"/A/notes.txt"_s}));
+        model->refreshTimes();
+        QCOMPARE(model->rowCount(), 1);
+        QCOMPARE(model->index(0, 0).data(OCC::SortedActivityListModel::GroupCountRole).toInt(), 2);
+        const auto members = model->index(0, 0).data(OCC::SortedActivityListModel::GroupMembersRole).toList();
+        QCOMPARE(members.size(), 2);
+        QCOMPARE(members.at(0).toMap().value(u"fileName"_s).toString(), u"Latest.app"_s);
+        QCOMPARE(members.at(1).toMap().value(u"fileName"_s).toString(), u"notes.txt"_s);
+    }
+
+    // Steady syncing: a five-file server activity every two hours for three days, nothing else in between.
+    // Joining the split server activities must not chain all of it into one group listed under "Today".
+    void testTimelineServerSplitsDoNotChainAcrossDays()
+    {
+        const auto model = timelineModel();
+        const auto sourceModel = dynamic_cast<TestingALM *>(model->sourceModel());
+        const auto now = QDateTime::currentDateTime();
+        constexpr auto activities = 36;
+        constexpr auto hoursApart = 2;
+        constexpr auto filesEach = 5;
+        constexpr auto firstId = 9960;
+        for (auto i = 0; i < activities; ++i) {
+            QStringList paths;
+            for (auto file = 1; file <= filesEach; ++file) {
+                paths.append(u"/Sync/%1-%2.txt"_s.arg(i).arg(file));
+            }
+            sourceModel->addSyncFileItemToActivityList(
+                serverFileActivity(firstId + activities - i, u"file_changed"_s, now.addSecs(-3600 * hoursApart * i), paths));
+        }
+        model->refreshTimes();
+
+        QSet<QString> sections;
+        for (auto row = 0; row < model->rowCount(); ++row) {
+            const auto index = model->index(row, 0);
+            sections.insert(index.data(OCC::ActivityListModel::TimeSectionRole).toString());
+            // At most what fits in the server's three hours: two of these activities
+            QVERIFY2(index.data(OCC::SortedActivityListModel::GroupCountRole).toInt() <= 2 * filesEach,
+                     qPrintable(u"row %1: %2 files"_s.arg(row).arg(index.data(OCC::SortedActivityListModel::GroupCountRole).toInt())));
+        }
+        QVERIFY(sections.contains(u"yesterday"_s));
+        QVERIFY(model->rowCount() >= activities / 2);
+    }
+
+    static QJsonDocument activitiesReply(const int firstId, const int count, const QDateTime &newest, const QString &type, const int secondsApart)
+    {
+        QJsonArray activities;
+        for (auto i = 0; i < count; ++i) {
+            const auto id = firstId - i;
+            const auto path = u"/Upload/file%1.jpg"_s.arg(id);
+            activities.append(QJsonObject{
+                {u"activity_id"_s, id},
+                {u"type"_s, type},
+                {u"object_type"_s, u"files"_s},
+                {u"object_name"_s, path},
+                {u"objects"_s, QJsonObject{{QString::number(id), path}}},
+                {u"subject"_s, u"You changed %1"_s.arg(path)},
+                {u"datetime"_s, newest.addSecs(-secondsApart * i).toString(Qt::ISODate)},
+            });
+        }
+        return QJsonDocument(QJsonObject{{u"ocs"_s, QJsonObject{{u"data"_s, activities}}}});
+    }
+
+    // A page of the window is 100 rows of server activities, a group counting once. A big upload is one group
+    // of thousands of server activities: pages of it add no row, so loading goes on until the rows are there.
+    void testPagesAreRowsNotActivities()
+    {
+        const auto connectedAccount = OCC::Account::create();
+        connectedAccount->setCredentials(new FakeCredentials{fakeQnam.data()});
+        connectedAccount->setUrl(QUrl(u"http://example.de"_s));
+        connectedAccount->setCapabilities(QVariantMap{{u"activity"_s, QVariantMap{}}});
+        FakeAccountState connectedState(connectedAccount);
+        auto sourceModel = new TestingALM;
+        sourceModel->setAccountState(&connectedState);
+        sourceModel->countFetchJobsOnly = true;
+        OCC::SortedActivityListModel model;
+        model.setSourceModel(sourceModel);
+        model.setTimeline(true);
+        const auto now = QDateTime::currentDateTime();
+        constexpr auto pageSize = 100;
+        constexpr auto uploadSecondsApart = 20;
+        // Too far apart to join: each one is a row of its own
+        constexpr auto separateSecondsApart = 4 * 60 * 60;
+
+        const auto uploadPage = [&](const int page) {
+            return activitiesReply(30000 - page * pageSize,
+                                   pageSize,
+                                   now.addSecs(-uploadSecondsApart * pageSize * page),
+                                   u"file_created"_s,
+                                   uploadSecondsApart);
+        };
+        // The first page of the model: all of it one group, one row, so the window loads on
+        sourceModel->ingestActivitiesForTest(uploadPage(0).object().value(u"ocs"_s).toObject().value(u"data"_s).toArray());
+        QCoreApplication::processEvents();
+        QCOMPARE(model.rowCount(), 1);
+        QVERIFY(model.loadingOlderActivities());
+        QCOMPARE(sourceModel->fetchJobsStarted, 1);
+
+        // More of the same upload: still one row
+        sourceModel->receiveActivitiesForTest(uploadPage(1), 200);
+        QCoreApplication::processEvents();
+        QCOMPARE(model.rowCount(), 1);
+        QVERIFY(model.loadingOlderActivities());
+        QCOMPARE(sourceModel->fetchJobsStarted, 2);
+
+        // A hundred separate changes: the page has its rows
+        sourceModel->receiveActivitiesForTest(activitiesReply(29700, pageSize, now.addDays(-3), u"file_deleted"_s, separateSecondsApart), 200);
+        QCoreApplication::processEvents();
+        QCOMPARE(model.rowCount(), 1 + pageSize);
+        QVERIFY(!model.loadingOlderActivities());
+        QCOMPARE(sourceModel->fetchJobsStarted, 2);
+        QCOMPARE(model.index(1, 0).data(OCC::ActivityListModel::TimeSectionRole).toString(), u"week"_s);
+
+        // "Load older": the next hundred rows, until nothing older is left
+        model.loadOlderActivities();
+        QVERIFY(model.loadingOlderActivities());
+        QCOMPARE(sourceModel->fetchJobsStarted, 3);
+        sourceModel->receiveActivitiesForTest(QJsonDocument(), 304);
+        QCoreApplication::processEvents();
+        QVERIFY(!model.loadingOlderActivities());
+        QCOMPARE(sourceModel->fetchJobsStarted, 3);
+
+        model.setSourceModel(nullptr);
+        delete sourceModel;
     }
 
     void testSearchMatchesFileNamesOnly()

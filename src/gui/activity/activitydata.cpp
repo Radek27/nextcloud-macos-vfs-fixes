@@ -103,6 +103,8 @@ OCC::Activity Activity::fromActivityJson(const QJsonObject &json, const AccountP
     };
     const auto objects = json.value("objects"_L1).toObject();
     auto onlyAppDescriptions = !objects.isEmpty();
+    // Files inside an app count as the app, once; its own id is known only when the activity names the app itself
+    auto filesInsideBundles = false;
     for (auto it = objects.constBegin(); it != objects.constEnd(); ++it) {
         const auto path = withoutTemporaryUploadNames(it.value().toString());
         // The hidden description file of an app is not on the Mac; the app itself has its own activities
@@ -110,10 +112,30 @@ OCC::Activity Activity::fromActivityJson(const QJsonObject &json, const AccountP
             continue;
         }
         onlyAppDescriptions = false;
-        activity._objects.append({it.key().toLongLong(), path});
+        const auto shownPath = bundleOrSelf(path);
+        const auto fileId = shownPath == path ? it.key().toLongLong() : 0;
+        filesInsideBundles = filesInsideBundles || shownPath != path;
+        const auto listed = std::find_if(activity._objects.begin(), activity._objects.end(), [&shownPath](const auto &object) {
+            return object.second == shownPath;
+        });
+        if (listed == activity._objects.end()) {
+            activity._objects.append({fileId, shownPath});
+        } else if (listed->first == 0) {
+            listed->first = fileId;
+        }
     }
     activity._isMultiObjectActivity = activity._objects.size() > 1;
     activity._isBundleBookkeeping = onlyAppDescriptions || (objects.isEmpty() && isAppDescription(activity._file));
+    // A single file inside an app: the activity is about the app, whose id the server did not send
+    if (const auto shownFile = bundleOrSelf(activity._file); shownFile != activity._file) {
+        activity._file = shownFile;
+        activity._objectName = shownFile;
+        const auto app = std::find_if(activity._objects.cbegin(), activity._objects.cend(), [&shownFile](const auto &object) {
+            return object.second == shownFile;
+        });
+        activity._objectId = app == activity._objects.cend() ? 0 : static_cast<int>(app->first);
+        filesInsideBundles = true;
+    }
 
     auto richSubjectData = json.value("subject_rich"_L1).toArray();
 
@@ -129,12 +151,23 @@ OCC::Activity Activity::fromActivityJson(const QJsonObject &json, const AccountP
 
             const auto richParamLink = stringToUrl(account->url(), parameterJsonObject.value("link"_L1).toString());
             const auto path = parameterJsonObject.contains("path"_L1) ? parameterJsonObject.value("path"_L1).toString() : QString();
+            auto name = withoutTemporaryUploadNames(parameterJsonObject.value("name"_L1).toString());
+            auto shownPath = withoutTemporaryUploadNames(path);
+            auto id = parameterJsonObject.value("id"_L1).toString();
+            auto link = richParamLink;
+            if (const auto bundlePath = bundleOrSelf(shownPath); bundlePath != shownPath) {
+                // The sentence names the app, not a file inside it
+                shownPath = bundlePath;
+                name = QFileInfo(bundlePath).fileName();
+                id.clear();
+                link.clear();
+            }
             activity._subjectRichParameters[i.key()] = QVariant::fromValue(Activity::RichSubjectParameter{
                 parameterJsonObject.value("type"_L1).toString(),
-                parameterJsonObject.value("id"_L1).toString(),
-                withoutTemporaryUploadNames(parameterJsonObject.value("name"_L1).toString()),
-                withoutTemporaryUploadNames(path),
-                richParamLink,
+                id,
+                name,
+                shownPath,
+                link,
             });
 
             if (activity._objectType == "calendar"_L1 && activity._link.isEmpty()) {
@@ -186,6 +219,14 @@ OCC::Activity Activity::fromActivityJson(const QJsonObject &json, const AccountP
             data._isMimeTypeIcon = jsonPreviewData.value("isMimeTypeIcon"_L1).toBool();
         }
 
+        // Pictures inside an app (its icons) would stand for the whole app
+        if (filesInsideBundles && data._fileId != activity._objectId
+            && std::none_of(activity._objects.cbegin(), activity._objects.cend(), [&data](const auto &object) {
+                   return object.first != 0 && object.first == data._fileId;
+               })) {
+            continue;
+        }
+
         activity._previews.append(data);
     }
 
@@ -215,6 +256,32 @@ QString Activity::withoutTemporaryUploadNames(QString text)
     }
     static const QRegularExpression temporaryUploadNameRe(uR"((^|[/\s])\.([^/]+?)\.nc-upload-[0-9A-Fa-f]{8}(?=/|\s|$))"_s);
     return text.replace(temporaryUploadNameRe, uR"(\1\2)"_s);
+}
+
+#ifndef Q_OS_MACOS
+bool Activity::isPackageName(const QStringView name)
+{
+    // Only macOS shows folders as one file
+    Q_UNUSED(name)
+    return false;
+}
+#endif
+
+QString Activity::bundleOrSelf(const QString &path)
+{
+    // The outermost package counts: a framework inside an app is part of the app
+    qsizetype start = 0;
+    while (start < path.size()) {
+        auto end = path.indexOf(u'/', start);
+        if (end < 0) {
+            return path;
+        }
+        if (end > start && Activity::isPackageName(QStringView(path).sliced(start, end - start))) {
+            return path.left(end);
+        }
+        start = end + 1;
+    }
+    return path;
 }
 
 QString Activity::relativeServerFileTypeIconPath(const QMimeType &mimeType)

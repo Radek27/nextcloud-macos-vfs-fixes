@@ -354,6 +354,9 @@ private:
     [[nodiscard]] QString localPathForActivity(const Activity &activity) const;
     [[nodiscard]] QString localPathForRemotePath(const QString &remotePath) const;
     [[nodiscard]] QUrl deletedFilesUrl(qint64 fileId) const;
+    /// The files app at the folder holding @p remotePath, for items whose server id is unknown
+    [[nodiscard]] QUrl folderUrlShowing(const QString &remotePath) const;
+    [[nodiscard]] bool serverLinksUseIndexPhp() const;
     /// Opens @p link if the file @p fileId is still on the server; the deleted files view if it, or a folder above
     /// @p remotePath, is in the trash bin; else the nearest folder that still exists.
     void openLinkOrDeletedFile(qint64 fileId, const QString &remotePath, qint64 notBefore, const QUrl &link);

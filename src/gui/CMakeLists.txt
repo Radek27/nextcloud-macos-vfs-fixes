@@ -373,9 +373,11 @@ IF( APPLE )
         foregroundbackground_cocoa.mm
         nativetitlebar_mac.h
         nativetitlebar_mac.mm
+        activity/activitydata_mac.mm
         folderwatcher_mac.cpp)
     set_property(SOURCE
         cocoainitializer_mac.mm
+        activity/activitydata_mac.mm
         macOS/localnetworkpermission.mm
         macOS/findersyncxpc_mac.mm
         macOS/findersyncservice.mm

@@ -515,6 +515,7 @@ void TestingALM::startFetchJob()
 {
     if (countFetchJobsOnly) {
         ++fetchJobsStarted;
+        setAndRefreshCurrentlyFetching(true);
         return;
     }
     startFetchJobWithNumActivities();

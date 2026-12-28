@@ -6,6 +6,7 @@
 #include "activitylistmodel.h"
 #include "configfile.h"
 #include <QFileInfo>
+#include <QLoggingCategory>
 #include <QVector>
 
 #include "sortedactivitylistmodel.h"
@@ -261,11 +262,125 @@ void SortedActivityListModel::setSourceModel(QAbstractItemModel *newSourceModel)
         connect(newSourceModel, &QAbstractItemModel::dataChanged, this, &SortedActivityListModel::scheduleRebuild);
         if (const auto activityModel = qobject_cast<ActivityListModel *>(newSourceModel)) {
             connect(activityModel, &ActivityListModel::lastReadTimeChanged, this, &SortedActivityListModel::scheduleRebuild);
+            connect(activityModel, &ActivityListModel::pagingStateChanged, this, &SortedActivityListModel::slotPagingStateChanged);
         }
     }
 
+    stopLoadingOlder();
     QSortFilterProxyModel::setSourceModel(newSourceModel);
+    // The window fills its first page with rows too, also when the activities were fetched before it opened
+    _initialPagePending = newSourceModel != nullptr;
+    _checkOlderAfterRebuild = _initialPagePending;
     markGroupsStale();
+}
+
+bool SortedActivityListModel::loadingOlderActivities() const
+{
+    return _serverRowTarget >= 0;
+}
+
+int SortedActivityListModel::serverActivityRows() const
+{
+    auto rows = 0;
+    for (auto row = 0; row < rowCount(); ++row) {
+        if (index(row, 0).data(ActivityListModel::ActivityRole).value<Activity>()._type == Activity::ActivityType) {
+            ++rows;
+        }
+    }
+    return rows;
+}
+
+void SortedActivityListModel::loadOlderActivities()
+{
+    const auto activityModel = qobject_cast<ActivityListModel *>(sourceModel());
+    if (!activityModel || loadingOlderActivities()) {
+        return;
+    }
+    _initialPagePending = false;
+    startFillingPage();
+    continueLoadingOlder();
+}
+
+void SortedActivityListModel::startFillingPage()
+{
+    _serverRowTarget = serverActivityRows() + serverRowsPerPage;
+    _olderPagesLoaded = 0;
+    Q_EMIT loadingOlderActivitiesChanged();
+}
+
+void SortedActivityListModel::continueLoadingOlder()
+{
+    const auto activityModel = qobject_cast<ActivityListModel *>(sourceModel());
+    if (!activityModel) {
+        stopLoadingOlder();
+        return;
+    }
+    ++_olderPagesLoaded;
+    // Its own paging signals are not the answer yet
+    _requestingOlder = true;
+    activityModel->loadOlderActivities();
+    _requestingOlder = false;
+    if (!activityModel->loadingActivities()) {
+        // Nothing requested (offline, or a request was already running): the button shows again
+        stopLoadingOlder();
+    }
+}
+
+void SortedActivityListModel::stopLoadingOlder()
+{
+    _checkOlderAfterRebuild = false;
+    if (_serverRowTarget < 0) {
+        return;
+    }
+    _serverRowTarget = -1;
+    _olderPagesLoaded = 0;
+    Q_EMIT loadingOlderActivitiesChanged();
+}
+
+void SortedActivityListModel::slotPagingStateChanged()
+{
+    if ((!loadingOlderActivities() && !_initialPagePending) || _requestingOlder) {
+        return;
+    }
+    _checkOlderAfterRebuild = true;
+    if (_timeline) {
+        scheduleRebuild();
+    } else {
+        stopLoadingOlder();
+    }
+}
+
+void SortedActivityListModel::checkPageAfterRebuild()
+{
+    const auto activityModel = qobject_cast<ActivityListModel *>(sourceModel());
+    if (!activityModel) {
+        stopLoadingOlder();
+        return;
+    }
+    if (activityModel->loadingActivities()) {
+        // The page is still coming in
+        return;
+    }
+    if (_initialPagePending) {
+        if (!activityModel->olderActivitiesAvailable() && !activityModel->allActivitiesLoaded()) {
+            // Nothing fetched yet: the rebuild for the first activities checks again
+            return;
+        }
+        // The first page: the model fetched its 100 activities, the window wants 100 rows
+        _initialPagePending = false;
+        _serverRowTarget = serverRowsPerPage;
+        _olderPagesLoaded = 0;
+        Q_EMIT loadingOlderActivitiesChanged();
+    }
+    _checkOlderAfterRebuild = false;
+    if (!loadingOlderActivities()) {
+        return;
+    }
+    if (serverActivityRows() >= _serverRowTarget || !activityModel->olderActivitiesAvailable() || _olderPagesLoaded >= maxPagesPerLoad) {
+        stopLoadingOlder();
+    } else {
+        continueLoadingOlder();
+    }
 }
 
 QHash<int, QByteArray> SortedActivityListModel::roleNames() const
@@ -295,7 +410,8 @@ QVariant SortedActivityListModel::data(const QModelIndex &index, int role) const
     };
     switch (role) {
     case GroupCountRole:
-        return group && group->headRow == sourceRow ? group->count : 0;
+        // A group about one file is shown as that file's row
+        return group && group->headRow == sourceRow && group->count > 1 ? group->count : 0;
     case GroupKeyRole:
         return group ? group->key : objectsKey();
     case GroupExpandedRole: {
@@ -313,6 +429,7 @@ QVariant SortedActivityListModel::data(const QModelIndex &index, int role) const
             return model->index(left, 0).data(ActivityListModel::ActivityRole).value<Activity>()._dateTime
                 > model->index(right, 0).data(ActivityListModel::ActivityRole).value<Activity>()._dateTime;
         });
+        QSet<QString> listedFiles;
         for (const auto row : std::as_const(rows)) {
             const auto memberIndex = model->index(row, 0);
             const auto relativeTime = memberIndex.data(ActivityListModel::RelativeTimeRole);
@@ -321,6 +438,12 @@ QVariant SortedActivityListModel::data(const QModelIndex &index, int role) const
             const auto objects = memberIndex.data(ActivityListModel::ObjectsRole).toList();
             for (const auto &object : objects) {
                 const auto objectMap = object.toMap();
+                // Newest first: an app changed by several activities is listed once, with its latest change
+                const QString file = objectMap.value(u"folder"_s).toString() + u'/' + objectMap.value(u"fileName"_s).toString();
+                if (listedFiles.contains(file)) {
+                    continue;
+                }
+                listedFiles.insert(file);
                 members.append(QVariantMap{
                     {u"activityIndex"_s, row},
                     {u"objectIndex"_s, objectMap.value(u"objectIndex"_s)},
@@ -331,6 +454,12 @@ QVariant SortedActivityListModel::data(const QModelIndex &index, int role) const
                 });
             }
             if (objects.isEmpty()) {
+                const QString file =
+                    memberIndex.data(ActivityListModel::ParentFolderRole).toString() + u'/' + memberIndex.data(ActivityListModel::FileNameRole).toString();
+                if (!file.endsWith(u'/') && listedFiles.contains(file)) {
+                    continue;
+                }
+                listedFiles.insert(file);
                 members.append(QVariantMap{
                     {u"activityIndex"_s, row},
                     {u"objectIndex"_s, -1},
@@ -500,7 +629,7 @@ void SortedActivityListModel::rebuild()
     struct SimilarChange {
         int row = -1;
         QDateTime time;
-        int files = 1;
+        QStringList files; // Paths, to count a file once however many changes are about it
         qint64 serverId = 0; // Only for server activities
         QStringList folders;
     };
@@ -532,11 +661,20 @@ void SortedActivityListModel::rebuild()
             if (key.isEmpty()) {
                 continue;
             }
-            similarChanges[key].append({row,
-                                        activity._dateTime,
-                                        std::max(1, static_cast<int>(activity._objects.size())),
-                                        activity._type == Activity::ActivityType ? activity._id : 0,
-                                        foldersOfActivity(activity, folder)});
+            QStringList files;
+            for (const auto &object : activity._objects) {
+                // Same form as below: folder without leading slash, then the name
+                const auto parent = QFileInfo(object.second).path();
+                files.append((parent == u"/"_s || parent == u"."_s ? QString() : parent.mid(parent.startsWith(u'/') ? 1 : 0)) + u'/'
+                             + QFileInfo(object.second).fileName());
+            }
+            if (files.isEmpty()) {
+                const auto fileName = sourceIndex.data(ActivityListModel::FileNameRole).toString();
+                // Without a name a change is a file of its own
+                files.append(fileName.isEmpty() ? u"\x1frow%1"_s.arg(row) : ActivityListModel::parentFolderForActivity(activity) + u'/' + fileName);
+            }
+            similarChanges[key].append(
+                {row, activity._dateTime, files, activity._type == Activity::ActivityType ? activity._id : 0, foldersOfActivity(activity, folder)});
         }
     }
 
@@ -552,6 +690,7 @@ void SortedActivityListModel::rebuild()
     };
 
     // Split similar changes into operations: a pause longer than groupingGapSeconds starts a new one
+    const auto now = QDateTime::currentDateTime();
     for (auto it = similarChanges.begin(); it != similarChanges.end(); ++it) {
         auto &changes = it.value();
         std::sort(changes.begin(), changes.end(), [](const SimilarChange &left, const SimilarChange &right) {
@@ -572,7 +711,15 @@ void SortedActivityListModel::rebuild()
         };
         const SimilarChange *previous = nullptr;
         for (const auto &change : std::as_const(changes)) {
-            if (previous && group.oldestTime.secsTo(change.time) < -groupingGapSeconds && !followEachOtherOnServer(change, *previous)) {
+            // Server activities only join while the whole group fits the server's own merge window: steady
+            // syncing would otherwise chain days of changes into one group listed under "Today"
+            const auto joinsServerSplit =
+                previous && followEachOtherOnServer(change, *previous) && change.time.secsTo(group.headTime) <= serverMergeWindowSeconds;
+            const auto pauseBefore = previous && group.oldestTime.secsTo(change.time) < -groupingGapSeconds;
+            // A group is listed in its newest change's section, so it never takes changes from an older one
+            const auto otherSection =
+                previous && ActivityListModel::timeSectionForDateTime(change.time, now) != ActivityListModel::timeSectionForDateTime(group.headTime, now);
+            if (otherSection || (pauseBefore && !joinsServerSplit)) {
                 finishGroup();
             }
             if (group.rows.isEmpty()) {
@@ -584,7 +731,14 @@ void SortedActivityListModel::rebuild()
                 group.folder = commonFolder(group.folder, folder);
             }
             group.rows.append(change.row);
-            group.count += change.files;
+            for (const auto &file : change.files) {
+                if (group.files.contains(file)) {
+                    group.repeatsFiles = true;
+                } else {
+                    group.files.insert(file);
+                }
+            }
+            group.count = static_cast<int>(group.files.size());
             group.oldestTime = change.time;
             previous = &change;
         }
@@ -601,6 +755,28 @@ void SortedActivityListModel::rebuild()
 
     // Visible rows keep their order: a group's head row is its newest change, so it sorts by its own time
     endFilterChange(Direction::Rows);
+
+    if (_timeline && model && lcActivity().isDebugEnabled()) {
+        auto largest = _groups.cend();
+        for (auto it = _groups.cbegin(); it != _groups.cend(); ++it) {
+            if (largest == _groups.cend() || it->rows.size() > largest->rows.size()) {
+                largest = it;
+            }
+        }
+        QMap<QString, int> rowsPerSection;
+        for (auto row = 0; row < rowCount(); ++row) {
+            ++rowsPerSection[index(row, 0).data(ActivityListModel::TimeSectionRole).toString()];
+        }
+        qCDebug(lcActivity) << "Timeline:" << model->rowCount() << "activities," << rowCount() << "rows," << _groups.size() << "groups, rows per section"
+                            << rowsPerSection << "largest group"
+                            << (largest == _groups.cend() ? QString()
+                                                          : u"%1 activities, %2 to %3"_s.arg(largest->rows.size())
+                                                                .arg(largest->oldestTime.toString(Qt::ISODate), largest->headTime.toString(Qt::ISODate)));
+    }
+
+    if (_checkOlderAfterRebuild && _timeline) {
+        checkPageAfterRebuild();
+    }
 }
 
 const SortedActivityListModel::GroupInfo *SortedActivityListModel::groupForSourceRow(const int sourceRow) const
@@ -613,7 +789,8 @@ const SortedActivityListModel::GroupInfo *SortedActivityListModel::groupForSourc
         return nullptr;
     }
     const auto groupIt = _groups.constFind(*keyIt);
-    if (groupIt == _groups.cend() || groupIt->count < minimumGroupSize) {
+    // Changes about the same files fold even when they are few: an app shows once, not once per server activity
+    if (groupIt == _groups.cend() || (groupIt->count < minimumGroupSize && !groupIt->repeatsFiles)) {
         return nullptr;
     }
     return &(*groupIt);

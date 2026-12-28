@@ -35,6 +35,7 @@ class SortedActivityListModel : public QSortFilterProxyModel
     Q_PROPERTY(int unreadMessageCount READ unreadMessageCount NOTIFY countsChanged)
     Q_PROPERTY(int messageCount READ messageCount NOTIFY countsChanged)
     Q_PROPERTY(int issueCount READ issueCount NOTIFY countsChanged)
+    Q_PROPERTY(bool loadingOlderActivities READ loadingOlderActivities NOTIFY loadingOlderActivitiesChanged)
 
 public:
     enum DataRole {
@@ -65,10 +66,16 @@ public:
     [[nodiscard]] int unreadMessageCount() const;
     [[nodiscard]] int messageCount() const;
     [[nodiscard]] int issueCount() const;
+    /// True while a page of rows is being filled: the first one, or after loadOlderActivities()
+    [[nodiscard]] bool loadingOlderActivities() const;
 
     Q_INVOKABLE void toggleGroup(const QString &groupKey);
     /// Recompute day sections and relative times, e.g. when the window is shown again
     Q_INVOKABLE void refreshTimes();
+    /// Loads older activities until the list shows serverRowsPerPage more rows of server activities: a group
+    /// is one row. A large upload is one group of thousands of server activities, so pages of the model's
+    /// 100 activities could add no row at all and "Load older" seemed to do nothing.
+    Q_INVOKABLE void loadOlderActivities();
 
 Q_SIGNALS:
     void timelineChanged();
@@ -76,6 +83,7 @@ Q_SIGNALS:
     void searchTextChanged();
     void groupingChanged();
     void countsChanged();
+    void loadingOlderActivitiesChanged();
 
 protected:
     [[nodiscard]] bool lessThan(const QModelIndex &sourceLeft, const QModelIndex &sourceRight) const override;
@@ -85,7 +93,9 @@ private:
     struct GroupInfo {
         QString key;
         QString folder;
-        int count = 0; // Files, so a server activity about several files counts each of them
+        int count = 0; // Different files, so a server activity about several files counts each of them
+        QSet<QString> files;
+        bool repeatsFiles = false; // Several of its changes are about one file (an app the server reports file by file)
         int headRow = -1;
         QDateTime headTime;
         QDateTime oldestTime;
@@ -100,12 +110,22 @@ private:
     static constexpr auto groupingGapSeconds = 5 * 60;
     /// The server merges at most five files into one activity, and only changes within this time
     static constexpr auto serverMergeWindowSeconds = 3 * 60 * 60;
+    /// Rows of server activities a page of the window shows (a group counts once)
+    static constexpr auto serverRowsPerPage = 100;
+    /// Pages of ActivityListModel (100 activities, up to 500 files each) one page of rows takes at most
+    static constexpr auto maxPagesPerLoad = 20;
 
     [[nodiscard]] bool timelineLessThan(const QModelIndex &sourceLeft, const QModelIndex &sourceRight) const;
     [[nodiscard]] const GroupInfo *groupForSourceRow(int sourceRow) const;
     void scheduleRebuild();
     void markGroupsStale();
     void rebuild();
+    void slotPagingStateChanged();
+    void continueLoadingOlder();
+    void stopLoadingOlder();
+    void startFillingPage();
+    void checkPageAfterRebuild();
+    [[nodiscard]] int serverActivityRows() const;
 
     bool _timeline = false;
     QString _categoryFilter = QStringLiteral("all");
@@ -121,6 +141,14 @@ private:
     int _unreadMessageCount = 0;
     int _messageCount = 0;
     int _issueCount = 0;
+
+    // While filling a page: rows of server activities wanted, pages loaded so far, and whether the next
+    // rebuild decides about the next page (rows arrive and fold into groups only on the rebuild)
+    int _serverRowTarget = -1;
+    bool _initialPagePending = false;
+    int _olderPagesLoaded = 0;
+    bool _checkOlderAfterRebuild = false;
+    bool _requestingOlder = false;
 
     QTimer _rebuildTimer;
     QTimer _relativeTimeTimer;

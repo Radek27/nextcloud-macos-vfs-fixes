@@ -180,6 +180,11 @@ public:
     static QString relativeServerFileTypeIconPath(const QMimeType &mimeType);
     /// @p text with the hidden ".<name>.nc-upload-<id>" folders, in which apps are uploaded, named as they are afterwards.
     static QString withoutTemporaryUploadNames(QString text);
+    /// The app or other package (bundle) @p path is in, or @p path itself when it is in none. The Mac shows a
+    /// package as one file, so a change of a file inside it is a change of the package.
+    static QString bundleOrSelf(const QString &path);
+    /// Whether macOS shows a folder named @p name as one file (a package: apps, .pages, .rtfd …), by its extension
+    static bool isPackageName(QStringView name);
     static QString localFilePathForActivity(const Activity &activity, const AccountPtr account);
 
     using RichSubjectParameter = OCC::RichSubjectParameter;

@@ -168,11 +168,11 @@ ScrollView {
             const source = controlRoot.model
             if (!controlRoot.timeline || !atYEnd || !source || count === 0 || contentHeight <= height
                     || count === autoLoadedAtCount
-                    || !source.olderActivitiesAvailable || source.loadingActivities) {
+                    || !source.olderActivitiesAvailable || source.loadingActivities || sortedActivityList.loadingOlderActivities) {
                 return
             }
             autoLoadedAtCount = count
-            source.loadOlderActivities()
+            sortedActivityList.loadOlderActivities()
         }
 
         Component {
@@ -181,7 +181,7 @@ ScrollView {
             Item {
                 id: pagingFooter
                 readonly property var source: controlRoot.model
-                readonly property bool loading: source !== null && source.loadingActivities
+                readonly property bool loading: source !== null && (source.loadingActivities || sortedActivityList.loadingOlderActivities)
                 readonly property bool failed: source !== null && !loading && source.activityLoadFailed
                 readonly property bool canLoadOlder: source !== null && !loading && !failed && source.olderActivitiesAvailable
                 readonly property bool allLoaded: source !== null && !loading && !failed && source.allActivitiesLoaded
@@ -190,8 +190,8 @@ ScrollView {
                     if (!oldest || isNaN(oldest.getTime())) {
                         return ""
                     }
-                    //: %1 is the date of the oldest activity in the list
-                    return qsTr("Showing activity since %1").arg(Qt.formatDate(oldest, "d MMM yyyy"))
+                    //: %1 is the date and time of the oldest activity in the list
+                    return qsTr("Showing activity since %1").arg(Qt.formatDateTime(oldest, "d MMM yyyy, hh:mm"))
                 }
 
                 width: activityList.width
@@ -230,7 +230,8 @@ ScrollView {
                         font.pixelSize: Style.subLinePixelSize
                         palette.buttonText: pagingFooter.failed ? Style.errorBoxBackgroundColor : controlRoot.accentColor
                         Accessible.name: text
-                        onClicked: pagingFooter.source.loadOlderActivities()
+                        // Goes on until a new row shows: older activities may only make the groups above bigger
+                        onClicked: sortedActivityList.loadOlderActivities()
                     }
 
                     EnforcedPlainTextLabel {
