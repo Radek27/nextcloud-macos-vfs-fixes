@@ -625,6 +625,54 @@ private Q_SLOTS:
         QCOMPARE(OCC::ActivityListModel::deletedItemForFile(10, QStringLiteral("/Docs/new.txt"), trash), 0);
         QCOMPARE(OCC::ActivityListModel::deletedItemForFile(11, QStringLiteral("/_pause-test"), trash), 0);
     }
+
+    void testRenamedTrashItemsPossiblyHolding_findsFolderRenamedByTheMac()
+    {
+        // "Latest.app" was moved to the Mac's trash, which held a "Latest.app" already; it was renamed first
+        using Entry = OCC::ActivityListModel::TrashEntry;
+        const QVector<Entry> trash{
+            {1, u"BundleLive-test/Other.app"_s, 2000, u"Other.app.d2000"_s},
+            {2, u"BundleLive-test/Latest 17.14.12.app"_s, 1500, u"Latest 17.14.12.app.d1500"_s},
+            {3, u"BundleLive-test/Old.app"_s, 500, u"Old.app.d500"_s}, // deleted before the activity
+            {4, u"Elsewhere/Latest 1.app"_s, 3000, u"Latest 1.app.d3000"_s}, // not in the same folder
+            {5, u"BundleLive-test/Contents"_s, 3000, u"Contents.d3000"_s}, // the same place as the item's folder itself
+        };
+        const auto path = u"/BundleLive-test/Latest.app/Contents/Frameworks/Sparkle.framework"_s;
+        // The original location does not match the path of the activity any more
+        QCOMPARE(OCC::ActivityListModel::deletedItemForFile(42, path, trash), 0);
+
+        const auto candidates = OCC::ActivityListModel::renamedTrashItemsPossiblyHolding(path, 1000, trash);
+        QList<qint64> ids;
+        for (const auto &candidate : candidates) {
+            ids.append(candidate.fileId);
+        }
+        // The same name first, then newest first
+        QCOMPARE(ids, QList<qint64>({2, 5, 1}));
+
+        // An item directly in the folder is deleted on its own, not inside another item
+        QVERIFY(OCC::ActivityListModel::renamedTrashItemsPossiblyHolding(u"/BundleLive-test/Latest.app"_s, 1000, trash).isEmpty());
+    }
+
+    void testPathsByFileId_readsSearchReply()
+    {
+        // As the server answers a search for a file id; the account is below "/cloud" here
+        const QByteArray reply =
+            "<?xml version=\"1.0\"?>"
+            "<d:multistatus xmlns:d=\"DAV:\" xmlns:oc=\"http://owncloud.org/ns\">"
+            "<d:response><d:href>/cloud/remote.php/dav/files/alice/BundleLive-test/Pages%20Creator%20Studio.app/Contents/Resources/Vimeo.iwwebpackage/</d:href>"
+            "<d:propstat><d:prop><oc:fileid>1696829</oc:fileid></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"
+            "<d:response><d:href>/cloud/remote.php/dav/files/alice/%C4%8D%C3%A9%C5%99.txt</d:href>"
+            "<d:propstat><d:prop><oc:fileid>7</oc:fileid></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>"
+            "</d:multistatus>";
+        const auto paths = OCC::ActivityListModel::pathsByFileId(reply, u"/cloud/remote.php/dav/files/alice"_s);
+        QCOMPARE(paths.size(), 2);
+        QCOMPARE(paths.value(1696829), u"/BundleLive-test/Pages Creator Studio.app/Contents/Resources/Vimeo.iwwebpackage"_s);
+        QCOMPARE(paths.value(7), u"/čéř.txt"_s);
+
+        // A reply for another place is not used
+        QVERIFY(OCC::ActivityListModel::pathsByFileId(reply, u"/remote.php/dav/files/alice"_s).isEmpty());
+        QVERIFY(OCC::ActivityListModel::pathsByFileId(QByteArray(), u"/cloud/remote.php/dav/files/alice"_s).isEmpty());
+    }
 };
 
 QTEST_MAIN(TestActivityListModel)

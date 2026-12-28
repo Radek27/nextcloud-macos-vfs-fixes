@@ -37,7 +37,9 @@
 #include <QJsonDocument>
 #include <QLoggingCategory>
 
+#include <QBuffer>
 #include <QClipboard>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QNetworkReply>
 #include <QPointer>
@@ -728,9 +730,12 @@ void ActivityListModel::ingestActivities(const QJsonArray &activities)
             continue;
         }
 
-        list.append(a);
+        // Internal steps of app uploads are not shown, but count as fetched
+        if (!a._isBundleBookkeeping) {
+            list.append(a);
+        }
         _presentedActivities.insert(a._id);
-        _currentItem = list.last()._id;
+        _currentItem = a._id;
 
         if (_presentedActivities.count() >= _activityLimit || (_hideOldActivities && a._dateTime < oldestDate)) {
             _showMoreActivitiesAvailableEntry = true;
@@ -1696,6 +1701,7 @@ ActivityListModel::FileTarget ActivityListModel::fileTarget(const int activityIn
         target.deleted = changeKindForActivity(activity) == u"deleted"_s;
         target.localPath = target.deleted ? QString() : localPathForRemotePath(target.remotePath);
         target.link = target.deleted ? deletedFilesUrl(fileId) : fileId > 0 ? account->internalLinkUrl(QByteArray::number(fileId)) : QUrl{};
+        target.time = activity._dateTime.isValid() ? activity._dateTime.toSecsSinceEpoch() : 0;
         return target;
     }
 
@@ -1703,6 +1709,7 @@ ActivityListModel::FileTarget ActivityListModel::fileTarget(const int activityIn
     target.fileId = activity._objectType == u"files"_s ? activity._objectId : 0;
     target.localPath = data(index(activityIndex, 0), OpenablePathRole).toString();
     target.deleted = changeKindForActivity(activity) == u"deleted"_s;
+    target.time = activity._dateTime.isValid() ? activity._dateTime.toSecsSinceEpoch() : 0;
     // The link of a deleted file says "not found"; it is in the deleted files (trash bin) now
     target.link = target.deleted && account ? deletedFilesUrl(target.fileId) : internalLinkForActivity(activity);
     // Errors about local items keep their path in the link; only a web address can be opened on the server
@@ -1831,7 +1838,7 @@ void ActivityListModel::openActivityFile(const int activityIndex, const int obje
     if (!target.localPath.isEmpty()) {
         QDesktopServices::openUrl(QUrl::fromLocalFile(target.localPath));
     } else if (target.deleted && !target.link.isEmpty()) {
-        Utility::openBrowser(target.link);
+        openActivityInBrowser(activityIndex, objectIndex);
     }
 }
 
@@ -1849,9 +1856,29 @@ void ActivityListModel::openActivityFileWith(const int activityIndex, const int 
 
 void ActivityListModel::showActivityInFileManager(const int activityIndex, const int objectIndex)
 {
-    if (const auto target = fileTarget(activityIndex, objectIndex); !target.localPath.isEmpty()) {
-        showInFileManager(target.localPath);
+    const auto target = fileTarget(activityIndex, objectIndex);
+    if (target.localPath.isEmpty()) {
+        return;
     }
+    if (target.fileId <= 0) {
+        showInFileManager(target.localPath);
+        return;
+    }
+    // The file may have been moved or renamed since this activity; it keeps its id on the server. If it is not
+    // there any more, the Finder shows the nearest folder that still exists.
+    const QPointer<ActivityListModel> self = this;
+    lookUpFile(target.fileId, target.remotePath, target.time, true, [self, target](const FileLookup &lookup) {
+        if (!self) {
+            return;
+        }
+        if (lookup.location == FileLocation::Live && lookup.currentPath != QDir::cleanPath(target.remotePath)) {
+            if (const auto currentLocalPath = self->localPathForRemotePath(lookup.currentPath); !currentLocalPath.isEmpty()) {
+                showInFileManager(currentLocalPath);
+                return;
+            }
+        }
+        showInFileManager(target.localPath);
+    });
 }
 
 void ActivityListModel::shareActivityFile(const int activityIndex, const int objectIndex)
@@ -1885,10 +1912,11 @@ void ActivityListModel::openActivityInBrowser(const int activityIndex, const int
     if (!target.link.isValid() || target.link.isEmpty()) {
         return;
     }
-    // The file may have been deleted since this activity; then its link says "not found". File Provider paths
-    // are not checked for existence (that blocks), so the server's trash bin is asked.
-    if (!target.deleted && target.fileId > 0) {
-        openLinkOrDeletedFile(target.fileId, target.remotePath, target.link);
+    // The file may have been moved, deleted or restored since this activity; its own link then says "not found".
+    // File Provider paths are not checked for existence (that blocks), so the server is asked by the file's id.
+    const auto account = _accountState ? _accountState->account() : AccountPtr{};
+    if (target.fileId > 0 && account) {
+        openLinkOrDeletedFile(target.fileId, target.remotePath, target.time, account->internalLinkUrl(QByteArray::number(target.fileId)));
         return;
     }
     Utility::openBrowser(target.link);
@@ -1915,41 +1943,265 @@ qint64 ActivityListModel::deletedItemForFile(const qint64 fileId, const QString 
     return best ? best->fileId : 0;
 }
 
-void ActivityListModel::openLinkOrDeletedFile(const qint64 fileId, const QString &remotePath, const QUrl &link)
+namespace
+{
+// Each step of finding a file on the server; the user waits for the result of a click
+constexpr qint64 lookupTimeoutMs = 10 * 1000;
+}
+
+QVector<ActivityListModel::TrashEntry>
+ActivityListModel::renamedTrashItemsPossiblyHolding(const QString &remotePath, const qint64 notBefore, const QVector<TrashEntry> &trash)
+{
+    const auto path = QDir::cleanPath(u'/' + remotePath);
+    QVector<TrashEntry> candidates;
+    for (const auto &entry : trash) {
+        const auto location = QDir::cleanPath(u'/' + entry.originalLocation);
+        const auto folder = QFileInfo(location).path();
+        if (entry.fileId <= 0 || entry.name.isEmpty() || entry.deletionTime < notBefore || location == path) {
+            continue;
+        }
+        // The item must be below a folder in the same place as the deleted one, not directly in that place
+        const auto prefix = folder == u"/"_s ? folder : folder + u'/';
+        if (path.startsWith(prefix) && path.mid(prefix.size()).contains(u'/')) {
+            candidates.append(entry);
+        }
+    }
+    // Most likely first: the same name before the Mac's addition, then the newest
+    const auto topName = [&path](const QString &prefix) {
+        return path.mid(prefix.size()).section(u'/', 0, 0);
+    };
+    const auto sameStem = [&](const TrashEntry &entry) {
+        const auto location = QDir::cleanPath(u'/' + entry.originalLocation);
+        const auto folder = QFileInfo(location).path();
+        const auto original = topName(folder == u"/"_s ? folder : folder + u'/');
+        return QFileInfo(location).fileName().startsWith(QFileInfo(original).completeBaseName() + u' ');
+    };
+    std::stable_sort(candidates.begin(), candidates.end(), [&](const TrashEntry &left, const TrashEntry &right) {
+        const auto leftStem = sameStem(left);
+        const auto rightStem = sameStem(right);
+        return leftStem != rightStem ? leftStem : left.deletionTime > right.deletionTime;
+    });
+    return candidates;
+}
+
+QHash<qint64, QString> ActivityListModel::pathsByFileId(const QByteArray &xml, const QString &davPath)
+{
+    QHash<QString, ExtraFolderInfo> infos;
+    LsColXMLParser parser;
+    const auto expectedPath = QDir::cleanPath(davPath);
+    if (!parser.parse(xml, &infos, expectedPath)) {
+        return {};
+    }
+    QHash<qint64, QString> paths;
+    for (auto it = infos.constBegin(); it != infos.constEnd(); ++it) {
+        const auto fileId = it.value().fileId.toLongLong();
+        if (fileId <= 0) {
+            continue;
+        }
+        auto path = QDir::cleanPath(u'/' + it.key().mid(expectedPath.size()));
+        paths.insert(fileId, path);
+    }
+    return paths;
+}
+
+void ActivityListModel::lookUpFile(const qint64 fileId,
+                                   const QString &remotePath,
+                                   const qint64 notBefore,
+                                   const bool onlyLive,
+                                   const std::function<void(const FileLookup &)> &done)
+{
+    const auto account = _accountState ? _accountState->account() : AccountPtr{};
+    if (!account || fileId <= 0) {
+        done({});
+        return;
+    }
+
+    // Files keep their id when they are moved or renamed, so the server finds them wherever they are now
+    const auto user = account->davUser();
+    const auto request = QStringLiteral(R"(<?xml version="1.0" encoding="UTF-8"?>
+<d:searchrequest xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
+<d:basicsearch><d:select><d:prop><oc:fileid/></d:prop></d:select>
+<d:from><d:scope><d:href>/files/%1</d:href><d:depth>infinity</d:depth></d:scope></d:from>
+<d:where><d:eq><d:prop><oc:fileid/></d:prop><d:literal>%2</d:literal></d:eq></d:where>
+</d:basicsearch></d:searchrequest>)")
+                             .arg(user.toHtmlEscaped(), QString::number(fileId));
+    auto body = new QBuffer;
+    body->setData(request.toUtf8());
+    QNetworkRequest networkRequest;
+    networkRequest.setHeader(QNetworkRequest::ContentTypeHeader, u"text/xml; charset=utf-8"_s);
+    auto job = new SimpleNetworkJob(account);
+    body->setParent(job);
+    // A click waits for this; without an answer soon the file is shown where the activity says
+    job->setTimeout(lookupTimeoutMs);
+    const auto davPath = QDir::cleanPath(account->url().path() + u"/remote.php/dav/files/"_s + user);
+    const QPointer<ActivityListModel> self = this;
+    connect(job, &SimpleNetworkJob::finishedSignal, this, [self, fileId, remotePath, notBefore, onlyLive, done, davPath](QNetworkReply *reply) {
+        if (!self) {
+            return;
+        }
+        const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (reply->error() != QNetworkReply::NoError || status != 207) {
+            qCWarning(lcActivity) << "Could not ask the server where file" << fileId << "is now:" << status << reply->errorString();
+            done({});
+            return;
+        }
+        const auto paths = pathsByFileId(reply->readAll(), davPath);
+        if (const auto it = paths.constFind(fileId); it != paths.constEnd()) {
+            qCInfo(lcActivity) << "File" << fileId << "is at" << it.value() << "on the server, the activity says" << remotePath;
+            done({FileLocation::Live, it.value(), 0, 0});
+            return;
+        }
+        if (onlyLive) {
+            done({FileLocation::Gone, {}, 0, 0});
+            return;
+        }
+        self->lookUpDeletedFile(fileId, remotePath, notBefore, done);
+    });
+    job->startRequest(QByteArrayLiteral("SEARCH"), Utility::concatUrlPath(account->url(), u"/remote.php/dav/"_s), networkRequest, body);
+}
+
+void ActivityListModel::lookUpDeletedFile(const qint64 fileId,
+                                          const QString &remotePath,
+                                          const qint64 notBefore,
+                                          const std::function<void(const FileLookup &)> &done)
 {
     const auto account = _accountState ? _accountState->account() : AccountPtr{};
     if (!account) {
-        Utility::openBrowser(link);
+        done({});
         return;
     }
 
     // Deleted files keep their file id in the trash bin; files inside a deleted folder are found by the folder's original location
     const auto trashPath = u"/remote.php/dav/trashbin/"_s + account->davUser() + u"/trash"_s;
     auto job = new LsColJob(account, trashPath);
+    job->setTimeout(lookupTimeoutMs);
     job->setProperties({QByteArrayLiteral("http://owncloud.org/ns:fileid"),
                         QByteArrayLiteral("http://nextcloud.org/ns:trashbin-original-location"),
                         QByteArrayLiteral("http://nextcloud.org/ns:trashbin-deletion-time")});
     const auto trash = std::make_shared<QVector<TrashEntry>>();
-    connect(job, &LsColJob::directoryListingIterated, this, [trash](const QString &, const QMap<QString, QString> &properties) {
+    connect(job, &LsColJob::directoryListingIterated, this, [trash](const QString &href, const QMap<QString, QString> &properties) {
         trash->append({properties.value(u"fileid"_s).toLongLong(),
                        properties.value(u"trashbin-original-location"_s),
-                       properties.value(u"trashbin-deletion-time"_s).toLongLong()});
+                       properties.value(u"trashbin-deletion-time"_s).toLongLong(),
+                       QDir::cleanPath(href).section(u'/', -1)});
     });
     const QPointer<ActivityListModel> self = this;
-    connect(job, &LsColJob::finishedWithoutError, this, [self, trash, fileId, remotePath, link] {
+    connect(job, &LsColJob::finishedWithoutError, this, [self, trash, fileId, remotePath, notBefore, done] {
         if (!self) {
             return;
         }
-        const auto deletedId = deletedItemForFile(fileId, remotePath, *trash);
-        qCInfo(lcActivity) << "File" << fileId << remotePath << "in the deleted files:" << (deletedId == 0 ? u"no"_s : QString::number(deletedId)) << "among"
-                           << trash->size() << "entries";
-        Utility::openBrowser(deletedId > 0 ? self->deletedFilesUrl(deletedId) : link);
+        if (const auto deletedId = deletedItemForFile(fileId, remotePath, *trash); deletedId > 0) {
+            qCInfo(lcActivity) << "File" << fileId << remotePath << "is in the deleted files as" << deletedId << "among" << trash->size() << "entries";
+            done({FileLocation::Deleted, {}, deletedId, 0});
+            return;
+        }
+        self->lookUpInRenamedTrashItems(fileId, remotePath, renamedTrashItemsPossiblyHolding(remotePath, notBefore, *trash), done);
     });
-    connect(job, &LsColJob::finishedWithError, this, [link](QNetworkReply *reply) {
+    connect(job, &LsColJob::finishedWithError, this, [done](QNetworkReply *reply) {
         qCWarning(lcActivity) << "Could not look in the deleted files:" << (reply ? reply->errorString() : QString());
-        Utility::openBrowser(link);
+        done({});
     });
     job->start();
+}
+
+void ActivityListModel::lookUpInRenamedTrashItems(const qint64 fileId,
+                                                  const QString &remotePath,
+                                                  QVector<TrashEntry> candidates,
+                                                  const std::function<void(const FileLookup &)> &done)
+{
+    // Each look lists a whole deleted folder; a few are enough for the likely ones
+    constexpr auto maxCandidates = 3;
+    const auto account = _accountState ? _accountState->account() : AccountPtr{};
+    if (!account || candidates.isEmpty()) {
+        lookUpNearestFolder(remotePath, done);
+        return;
+    }
+    if (candidates.size() > maxCandidates) {
+        candidates.resize(maxCandidates);
+    }
+    const auto candidate = candidates.takeFirst();
+    const auto trashPath = u"/remote.php/dav/trashbin/"_s + account->davUser() + u"/trash/"_s + candidate.name;
+    QNetworkRequest request;
+    request.setRawHeader("Depth", "infinity");
+    request.setHeader(QNetworkRequest::ContentTypeHeader, u"text/xml; charset=utf-8"_s);
+    auto body = new QBuffer;
+    body->setData(QByteArrayLiteral(
+        R"(<?xml version="1.0" encoding="UTF-8"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop><oc:fileid/></d:prop></d:propfind>)"));
+    auto job = new SimpleNetworkJob(account);
+    body->setParent(job);
+    job->setTimeout(lookupTimeoutMs);
+    const auto davPath = QDir::cleanPath(account->url().path() + trashPath);
+    const QPointer<ActivityListModel> self = this;
+    connect(job, &SimpleNetworkJob::finishedSignal, this, [self, fileId, remotePath, candidates, candidate, davPath, done](QNetworkReply *reply) {
+        if (!self) {
+            return;
+        }
+        if (reply->error() == QNetworkReply::NoError && pathsByFileId(reply->readAll(), davPath).contains(fileId)) {
+            qCInfo(lcActivity) << "File" << fileId << remotePath << "is in the deleted folder" << candidate.originalLocation
+                               << "which was renamed when deleted";
+            done({FileLocation::Deleted, {}, candidate.fileId, 0});
+            return;
+        }
+        self->lookUpInRenamedTrashItems(fileId, remotePath, candidates, done);
+    });
+    job->startRequest(QByteArrayLiteral("PROPFIND"), Utility::concatUrlPath(account->url(), trashPath), request, body);
+}
+
+void ActivityListModel::lookUpNearestFolder(const QString &remotePath, const std::function<void(const FileLookup &)> &done)
+{
+    const auto account = _accountState ? _accountState->account() : AccountPtr{};
+    const auto parent = QFileInfo(QDir::cleanPath(u'/' + remotePath)).path();
+    if (!account || remotePath.isEmpty() || remotePath == u"/"_s) {
+        done({FileLocation::Gone, {}, 0, 0});
+        return;
+    }
+    auto job = new PropfindJob(account, parent, this);
+    job->setTimeout(lookupTimeoutMs);
+    job->setProperties({QByteArrayLiteral("http://owncloud.org/ns:fileid")});
+    const QPointer<ActivityListModel> self = this;
+    connect(job, &PropfindJob::result, this, [parent, done](const QVariantMap &values) {
+        qCInfo(lcActivity) << "The file was deleted for good, its nearest folder is" << parent;
+        done({FileLocation::Gone, parent, 0, values.value(u"fileid"_s).toLongLong()});
+    });
+    connect(job, &PropfindJob::finishedWithError, this, [self, parent, done](QNetworkReply *reply) {
+        if (!self) {
+            return;
+        }
+        const auto status = reply ? reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() : 0;
+        if (status == 404 && parent != u"/"_s) {
+            self->lookUpNearestFolder(parent, done);
+            return;
+        }
+        done({FileLocation::Gone, {}, 0, 0});
+    });
+    job->start();
+}
+
+void ActivityListModel::openLinkOrDeletedFile(const qint64 fileId, const QString &remotePath, const qint64 notBefore, const QUrl &link)
+{
+    const auto account = _accountState ? _accountState->account() : AccountPtr{};
+    const QPointer<ActivityListModel> self = this;
+    lookUpFile(fileId, remotePath, notBefore, false, [self, link, account](const FileLookup &lookup) {
+        if (!self) {
+            return;
+        }
+        switch (lookup.location) {
+        case FileLocation::Deleted:
+            Utility::openBrowser(self->deletedFilesUrl(lookup.deletedId));
+            return;
+        case FileLocation::Gone:
+            // Its own link says "not found"; the folder it was in is more useful
+            if (lookup.nearestFolderId > 0 && account) {
+                Utility::openBrowser(account->internalLinkUrl(QByteArray::number(lookup.nearestFolderId)));
+                return;
+            }
+            break;
+        case FileLocation::Live:
+        case FileLocation::Unknown:
+            break;
+        }
+        Utility::openBrowser(link);
+    });
 }
 
 void ActivityListModel::showActivityFileHistory(const int activityIndex, const int objectIndex)
@@ -1966,7 +2218,7 @@ void ActivityListModel::showActivityFileHistory(const int activityIndex, const i
     }
     if (target.link.isValid() && !target.link.isEmpty()) {
         // Deleted since this activity: the deleted files view; otherwise the details sidebar
-        openLinkOrDeletedFile(target.fileId, target.remotePath, fileDetailsUrl(target.link));
+        openLinkOrDeletedFile(target.fileId, target.remotePath, target.time, fileDetailsUrl(target.link));
     }
 }
 

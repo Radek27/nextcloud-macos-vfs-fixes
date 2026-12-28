@@ -12,6 +12,9 @@
 using namespace Qt::StringLiterals;
 
 namespace {
+// In sync with BundleManifest.fileName of NextcloudFileProviderKit
+const auto bundleManifestName = u".nc-bundle.json"_s;
+
 QUrl stringToUrl(const QUrl &accountUrl, const QString &link) {
     auto url = QUrl::fromUserInput(link);
 
@@ -90,11 +93,27 @@ OCC::Activity Activity::fromActivityJson(const QJsonObject &json, const AccountP
     activity._dateTime = QDateTime::fromString(json.value("datetime"_L1).toString(), Qt::ISODate);
     activity._icon = json.value("icon"_L1).toString();
     activity._isCurrentUserFileActivity = activity._objectType == "files"_L1 && activityUser == account->davUser();
+    // Apps are uploaded into a hidden folder and renamed afterwards; the server keeps the hidden path in its activities
+    activity._objectName = withoutTemporaryUploadNames(activity._objectName);
+    activity._file = withoutTemporaryUploadNames(activity._file);
+    activity._subject = withoutTemporaryUploadNames(activity._subject);
+    activity._message = withoutTemporaryUploadNames(activity._message);
+    const auto isAppDescription = [](const QString &path) {
+        return path == bundleManifestName || path.endsWith(u'/' + bundleManifestName);
+    };
     const auto objects = json.value("objects"_L1).toObject();
+    auto onlyAppDescriptions = !objects.isEmpty();
     for (auto it = objects.constBegin(); it != objects.constEnd(); ++it) {
-        activity._objects.append({it.key().toLongLong(), it.value().toString()});
+        const auto path = withoutTemporaryUploadNames(it.value().toString());
+        // The hidden description file of an app is not on the Mac; the app itself has its own activities
+        if (isAppDescription(path)) {
+            continue;
+        }
+        onlyAppDescriptions = false;
+        activity._objects.append({it.key().toLongLong(), path});
     }
     activity._isMultiObjectActivity = activity._objects.size() > 1;
+    activity._isBundleBookkeeping = onlyAppDescriptions || (objects.isEmpty() && isAppDescription(activity._file));
 
     auto richSubjectData = json.value("subject_rich"_L1).toArray();
 
@@ -109,17 +128,25 @@ OCC::Activity Activity::fromActivityJson(const QJsonObject &json, const AccountP
             const auto parameterJsonObject = i.value().toObject();
 
             const auto richParamLink = stringToUrl(account->url(), parameterJsonObject.value("link"_L1).toString());
+            const auto path = parameterJsonObject.contains("path"_L1) ? parameterJsonObject.value("path"_L1).toString() : QString();
             activity._subjectRichParameters[i.key()] = QVariant::fromValue(Activity::RichSubjectParameter{
                 parameterJsonObject.value("type"_L1).toString(),
                 parameterJsonObject.value("id"_L1).toString(),
-                parameterJsonObject.value("name"_L1).toString(),
-                parameterJsonObject.contains("path"_L1) ? parameterJsonObject.value("path"_L1).toString() : QString(),
+                withoutTemporaryUploadNames(parameterJsonObject.value("name"_L1).toString()),
+                withoutTemporaryUploadNames(path),
                 richParamLink,
             });
 
             if (activity._objectType == "calendar"_L1 && activity._link.isEmpty()) {
                 activity._link = richParamLink;
             }
+        }
+
+        // "You renamed .X.nc-upload-… (hidden) to X": the last step of an app upload
+        const auto oldPath = parameters.value("oldfile"_L1).toObject().value("path"_L1).toString();
+        const auto newPath = parameters.value("newfile"_L1).toObject().value("path"_L1).toString();
+        if (!oldPath.isEmpty() && oldPath != newPath && withoutTemporaryUploadNames(oldPath) == newPath) {
+            activity._isBundleBookkeeping = true;
         }
 
         auto displayString = activity._subjectRich;
@@ -178,6 +205,16 @@ OCC::Activity Activity::fromActivityJson(const QJsonObject &json, const AccountP
     }
 
     return activity;
+}
+
+QString Activity::withoutTemporaryUploadNames(QString text)
+{
+    // In sync with the upload folder name of NextcloudFileProviderKit's BundleSync: ".<name>.nc-upload-<8 hex digits>"
+    if (!text.contains(u".nc-upload-"_s)) {
+        return text;
+    }
+    static const QRegularExpression temporaryUploadNameRe(uR"((^|[/\s])\.([^/]+?)\.nc-upload-[0-9A-Fa-f]{8}(?=/|\s|$))"_s);
+    return text.replace(temporaryUploadNameRe, uR"(\1\2)"_s);
 }
 
 QString Activity::relativeServerFileTypeIconPath(const QMimeType &mimeType)

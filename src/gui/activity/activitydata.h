@@ -178,6 +178,8 @@ public:
     static Activity fromActivityJson(const QJsonObject &json, const AccountPtr account);
 
     static QString relativeServerFileTypeIconPath(const QMimeType &mimeType);
+    /// @p text with the hidden ".<name>.nc-upload-<id>" folders, in which apps are uploaded, named as they are afterwards.
+    static QString withoutTemporaryUploadNames(QString text);
     static QString localFilePathForActivity(const Activity &activity, const AccountPtr account);
 
     using RichSubjectParameter = OCC::RichSubjectParameter;
@@ -199,6 +201,7 @@ public:
     QString _file;
     QString _renamedFile;
     bool _isMultiObjectActivity = false;
+    bool _isBundleBookkeeping = false; // Internal step of an app upload, not a change of the user
     QList<QPair<qint64, QString>> _objects; // Files a server activity covers: server file id and path
     QUrl _link;
     QDateTime _dateTime;

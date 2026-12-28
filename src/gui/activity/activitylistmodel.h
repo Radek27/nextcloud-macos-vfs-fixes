@@ -11,6 +11,8 @@
 
 #include "activitydata.h"
 
+#include <functional>
+
 class QJsonDocument;
 
 namespace ActivityListModelTestUtils {
@@ -178,10 +180,17 @@ public:
         qint64 fileId = 0;
         QString originalLocation; ///< e.g. "Photos/_old", relative to the user's root
         qint64 deletionTime = 0;
+        QString name; ///< Name in the trash bin, e.g. "_old.d1798388057"
     };
     /// The trash entry to show for the file @p fileId at @p remotePath: the file itself, else the most recently
     /// deleted folder that contained it; 0 if none.
     [[nodiscard]] static qint64 deletedItemForFile(qint64 fileId, const QString &remotePath, const QVector<TrashEntry> &trash);
+    /// Deleted items, newest first, that may hold @p remotePath under another name: the Mac renames what it moves to
+    /// its trash when the name is taken there ("Latest.app" becomes "Latest 17.14.12.app"). Only items deleted at
+    /// @p notBefore (seconds since the epoch) or later, in a folder above @p remotePath.
+    [[nodiscard]] static QVector<TrashEntry> renamedTrashItemsPossiblyHolding(const QString &remotePath, qint64 notBefore, const QVector<TrashEntry> &trash);
+    /// The paths below @p davPath (each starting with "/", e.g. "/Photos/a.jpg") of the items in the WebDAV reply @p xml, by file id.
+    [[nodiscard]] static QHash<qint64, QString> pathsByFileId(const QByteArray &xml, const QString &davPath);
 
 public Q_SLOTS:
     void fetchMore(const QModelIndex &) override;
@@ -299,13 +308,35 @@ private:
         QString localPath; // Empty when the file is not on this computer
         QUrl link; // Link to the file (or activity) on the server; deleted files link to the server's deleted files
         bool deleted = false;
+        qint64 time = 0; // Of the activity, in seconds since the epoch
     };
+
+    enum class FileLocation {
+        Unknown, // The server could not be asked
+        Live, // At currentPath
+        Deleted, // In the trash bin, as or inside the item deletedId
+        Gone, // Deleted for good; nearestFolderId is the nearest folder above it that still exists, if any
+    };
+    struct FileLookup {
+        FileLocation location = FileLocation::Unknown;
+        QString currentPath; // Starting with "/", relative to the user's root
+        qint64 deletedId = 0;
+        qint64 nearestFolderId = 0;
+    };
+    /// Asks the server where the file @p fileId, once at @p remotePath, is now. With @p onlyLive, only whether it is
+    /// still there and where; a missing file is then Gone without a folder.
+    void lookUpFile(qint64 fileId, const QString &remotePath, qint64 notBefore, bool onlyLive, const std::function<void(const FileLookup &)> &done);
+    void lookUpDeletedFile(qint64 fileId, const QString &remotePath, qint64 notBefore, const std::function<void(const FileLookup &)> &done);
+    void
+    lookUpInRenamedTrashItems(qint64 fileId, const QString &remotePath, QVector<TrashEntry> candidates, const std::function<void(const FileLookup &)> &done);
+    void lookUpNearestFolder(const QString &remotePath, const std::function<void(const FileLookup &)> &done);
 
     [[nodiscard]] QString localPathForActivity(const Activity &activity) const;
     [[nodiscard]] QString localPathForRemotePath(const QString &remotePath) const;
     [[nodiscard]] QUrl deletedFilesUrl(qint64 fileId) const;
-    /// Opens the deleted files view if @p fileId, or a folder above @p remotePath, is in the trash bin; otherwise @p link.
-    void openLinkOrDeletedFile(qint64 fileId, const QString &remotePath, const QUrl &link);
+    /// Opens @p link if the file @p fileId is still on the server; the deleted files view if it, or a folder above
+    /// @p remotePath, is in the trash bin; else the nearest folder that still exists.
+    void openLinkOrDeletedFile(qint64 fileId, const QString &remotePath, qint64 notBefore, const QUrl &link);
     [[nodiscard]] FileTarget fileTarget(int activityIndex, int objectIndex) const;
     [[nodiscard]] QString remotePathForActivity(const Activity &activity) const;
     [[nodiscard]] QString activitySummaryText(const Activity &activity) const;

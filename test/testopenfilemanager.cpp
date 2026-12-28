@@ -41,6 +41,31 @@ private Q_SLOTS:
         QCOMPARE(OCC::nearestExistingPath(gonePath), QDir::cleanPath(folder));
     }
 
+    void testFinderRevealsExistingItem()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto folder = QDir::cleanPath(dir.filePath(u"Folder"_s));
+        QVERIFY(QDir().mkpath(folder));
+        QCOMPARE(OCC::finderArgumentsToShow(folder), QStringList({u"-R"_s, folder}));
+        // A gone item in a plain folder: the folder is opened
+        QCOMPARE(OCC::finderArgumentsToShow(folder + u"/gone.txt"_s), QStringList({folder}));
+        QVERIFY(OCC::finderArgumentsToShow(QString()).isEmpty());
+    }
+
+#ifdef Q_OS_MACOS
+    void testFinderDoesNotLaunchAppAboveGoneItem()
+    {
+        // "open Latest.app" starts the app; a file that is gone from inside an app must reveal the app instead
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto app = QDir::cleanPath(dir.filePath(u"Latest.app"_s));
+        QVERIFY(QDir().mkpath(app + u"/Contents/MacOS"_s));
+        QCOMPARE(OCC::finderArgumentsToShow(app + u"/.nc-bundle.json"_s), QStringList({u"-R"_s, app}));
+        QCOMPARE(OCC::finderArgumentsToShow(app + u"/Contents/Frameworks/Sparkle.framework"_s), QStringList({app + u"/Contents"_s}));
+    }
+#endif
+
     void testEmptyPathGivesNothing()
     {
         QCOMPARE(OCC::nearestExistingPath(QString()), QString());

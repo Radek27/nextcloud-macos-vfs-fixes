@@ -411,6 +411,95 @@ private Q_SLOTS:
         json.remove(u"objects"_s);
         QVERIFY(OCC::Activity::fromActivityJson(json, account)._objects.isEmpty());
     }
+
+    void testTemporaryBundleUploadNamesAreRemoved()
+    {
+        // Apps are uploaded into a hidden ".<name>.nc-upload-<id>" folder and then renamed; the server remembers the
+        // hidden path in the activities of every file inside, which does not exist anywhere afterwards.
+        const auto tempFolder = u"BundleLive-test/Pages Creator Studio.app/Contents/Resources/.Vimeo.iwwebpackage.nc-upload-EF75AC13"_s;
+        const auto realFolder = u"BundleLive-test/Pages Creator Studio.app/Contents/Resources/Vimeo.iwwebpackage"_s;
+        const QString tempIndex = u'/' + tempFolder + u"/index.html"_s;
+        const QString tempCss = u'/' + tempFolder + u"/a b.css"_s;
+        const QString tempSubject = u"You created "_s + tempFolder + u"/index.html and "_s + tempFolder + u"/a b.css"_s;
+        const QString tempRichPath = tempFolder + u"/index.html"_s;
+        QJsonObject json;
+        json.insert(u"activity_id"_s, 2);
+        json.insert(u"type"_s, u"file_created"_s);
+        json.insert(u"object_type"_s, u"files"_s);
+        json.insert(u"object_id"_s, 21);
+        json.insert(u"object_name"_s, tempIndex);
+        json.insert(u"subject"_s, tempSubject);
+        json.insert(u"objects"_s, QJsonObject{{u"21"_s, tempIndex}, {u"22"_s, tempCss}});
+        json.insert(
+            u"subject_rich"_s,
+            QJsonArray{
+                u"You created {file1}"_s,
+                QJsonObject{{u"file1"_s, QJsonObject{{u"type"_s, u"file"_s}, {u"id"_s, u"21"_s}, {u"name"_s, u"index.html"_s}, {u"path"_s, tempRichPath}}}}});
+
+        const auto activity = OCC::Activity::fromActivityJson(json, account);
+        QCOMPARE(activity._file, u'/' + realFolder + u"/index.html"_s);
+        QCOMPARE(activity._objectName, u'/' + realFolder + u"/index.html"_s);
+        QCOMPARE(activity._objects.at(0).second, u'/' + realFolder + u"/index.html"_s);
+        QCOMPARE(activity._objects.at(1).second, u'/' + realFolder + u"/a b.css"_s);
+        QCOMPARE(activity._subject, u"You created "_s + realFolder + u"/index.html and "_s + realFolder + u"/a b.css"_s);
+        QCOMPARE(activity._subjectRichParameters.value(u"file1"_s).value<OCC::Activity::RichSubjectParameter>().path, realFolder + u"/index.html"_s);
+        QVERIFY(!activity._isBundleBookkeeping);
+
+        // Names that only look similar stay as they are
+        QCOMPARE(OCC::Activity::withoutTemporaryUploadNames(u"/a/.b.nc-upload-XYZ/c"_s), u"/a/.b.nc-upload-XYZ/c"_s);
+        QCOMPARE(OCC::Activity::withoutTemporaryUploadNames(u"/a/b.nc-upload-EF75AC13/c"_s), u"/a/b.nc-upload-EF75AC13/c"_s);
+        QCOMPARE(OCC::Activity::withoutTemporaryUploadNames(u"/a/.b.nc-upload-EF75AC13x/c"_s), u"/a/.b.nc-upload-EF75AC13x/c"_s);
+    }
+
+    void testBundleBookkeepingActivitiesAreMarked()
+    {
+        // The final rename of an uploaded app ("You renamed .X.nc-upload-… (hidden) to X") is not a change of the user
+        const auto oldPath = u"BundleLive-test/Pages Creator Studio.app/Contents/Resources/.Vimeo.iwwebpackage.nc-upload-EF75AC13"_s;
+        const auto newPath = u"BundleLive-test/Pages Creator Studio.app/Contents/Resources/Vimeo.iwwebpackage"_s;
+        QJsonObject json;
+        json.insert(u"activity_id"_s, 3);
+        json.insert(u"type"_s, u"file_changed"_s);
+        json.insert(u"object_type"_s, u"files"_s);
+        json.insert(u"object_id"_s, 31);
+        json.insert(u"object_name"_s, QString(u'/' + newPath));
+        json.insert(
+            u"subject_rich"_s,
+            QJsonArray{
+                u"You renamed {oldfile} (hidden) to {newfile}"_s,
+                QJsonObject{
+                    {u"oldfile"_s,
+                     QJsonObject{{u"type"_s, u"file"_s}, {u"id"_s, u"31"_s}, {u"name"_s, u".Vimeo.iwwebpackage.nc-upload-EF75AC13"_s}, {u"path"_s, oldPath}}},
+                    {u"newfile"_s, QJsonObject{{u"type"_s, u"file"_s}, {u"id"_s, u"31"_s}, {u"name"_s, u"Vimeo.iwwebpackage"_s}, {u"path"_s, newPath}}}}});
+        QVERIFY(OCC::Activity::fromActivityJson(json, account)._isBundleBookkeeping);
+
+        // A real rename is kept
+        json.insert(
+            u"subject_rich"_s,
+            QJsonArray{
+                u"You renamed {oldfile} to {newfile}"_s,
+                QJsonObject{{u"oldfile"_s, QJsonObject{{u"type"_s, u"file"_s}, {u"id"_s, u"31"_s}, {u"name"_s, u"Old.app"_s}, {u"path"_s, u"A/Old.app"_s}}},
+                            {u"newfile"_s, QJsonObject{{u"type"_s, u"file"_s}, {u"id"_s, u"31"_s}, {u"name"_s, u"New.app"_s}, {u"path"_s, u"A/New.app"_s}}}}});
+        QVERIFY(!OCC::Activity::fromActivityJson(json, account)._isBundleBookkeeping);
+
+        // Changes of the hidden app description file alone are not shown; it does not exist on the Mac
+        QJsonObject manifest;
+        manifest.insert(u"activity_id"_s, 4);
+        manifest.insert(u"type"_s, u"file_changed"_s);
+        manifest.insert(u"object_type"_s, u"files"_s);
+        manifest.insert(u"object_id"_s, 41);
+        manifest.insert(u"object_name"_s, u"/A/Latest.app/.nc-bundle.json"_s);
+        manifest.insert(u"objects"_s, QJsonObject{{u"41"_s, u"/A/Latest.app/.nc-bundle.json"_s}});
+        QVERIFY(OCC::Activity::fromActivityJson(manifest, account)._isBundleBookkeeping);
+
+        // Together with other files it is left out of the list of files
+        manifest.insert(u"object_name"_s, u"/A/Latest.app/Contents/Info.plist"_s);
+        manifest.insert(u"objects"_s, QJsonObject{{u"41"_s, u"/A/Latest.app/.nc-bundle.json"_s}, {u"42"_s, u"/A/Latest.app/Contents/Info.plist"_s}});
+        const auto mixed = OCC::Activity::fromActivityJson(manifest, account);
+        QVERIFY(!mixed._isBundleBookkeeping);
+        QCOMPARE(mixed._objects.size(), 1);
+        QCOMPARE(mixed._objects.at(0).second, u"/A/Latest.app/Contents/Info.plist"_s);
+        QVERIFY(!mixed._isMultiObjectActivity);
+    }
 };
 
 QTEST_MAIN(TestActivityData)

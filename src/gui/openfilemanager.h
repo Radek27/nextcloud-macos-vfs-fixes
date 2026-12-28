@@ -6,6 +6,7 @@
 #pragma once
 
 #include <QString>
+#include <QStringList>
 
 namespace OCC {
 /**
@@ -19,4 +20,11 @@ void showInFileManager(const QString &localPath);
  * @ingroup gui
  */
 QString nearestExistingPath(const QString &localPath);
+
+/**
+ * @brief The arguments for "/usr/bin/open" that show @p localPath in the Finder: the item selected in its folder, or
+ * the nearest existing folder when the item is gone. Empty if nothing of the path exists.
+ * @ingroup gui
+ */
+QStringList finderArgumentsToShow(const QString &localPath);
 }

@@ -17,6 +17,8 @@
 #include <QThreadPool>
 #include <QUrl>
 
+using namespace Qt::StringLiterals;
+
 namespace OCC {
 
 Q_LOGGING_CATEGORY(lcOpenFileManager, "nextcloud.gui.openfilemanager", QtInfoMsg)
@@ -36,6 +38,19 @@ QString nearestExistingPath(const QString &localPath)
         path = parent;
     }
     return QString();
+}
+
+QStringList finderArgumentsToShow(const QString &localPath)
+{
+    const auto existingPath = nearestExistingPath(localPath);
+    if (existingPath.isEmpty()) {
+        return {};
+    }
+    // Opening an app (or another package) would start it; it is selected in its folder instead
+    if (existingPath != QDir::cleanPath(localPath) && !QFileInfo(existingPath).isBundle()) {
+        return {existingPath};
+    }
+    return {u"-R"_s, existingPath};
 }
 
 // according to the QStandardDir impl from Qt5
@@ -133,17 +148,15 @@ void showInFileManager(const QString &localPath)
         // A file from an older activity may have been moved or deleted since; "open -R" then does nothing at all.
         // Looking up a path in a File Provider domain can wait for the extension, so this runs off the main thread.
         QThreadPool::globalInstance()->start([localPath] {
-            const auto existingPath = nearestExistingPath(localPath);
-            if (existingPath.isEmpty()) {
+            const auto arguments = finderArgumentsToShow(localPath);
+            if (arguments.isEmpty()) {
                 qCWarning(lcOpenFileManager) << "Could not show the item in Finder, no part of its path exists:" << localPath;
                 return;
             }
-            if (existingPath != QDir::cleanPath(localPath)) {
-                qCInfo(lcOpenFileManager) << "The item is no longer at its path, opening the nearest existing folder instead:" << existingPath;
-                QProcess::startDetached("/usr/bin/open", {existingPath});
-                return;
+            if (arguments.constLast() != QDir::cleanPath(localPath)) {
+                qCInfo(lcOpenFileManager) << "The item is no longer at its path, showing the nearest existing item instead:" << arguments.constLast();
             }
-            QProcess::startDetached("/usr/bin/open", {"-R", existingPath});
+            QProcess::startDetached(u"/usr/bin/open"_s, arguments);
         });
     } else {
         QString app;
