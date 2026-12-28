@@ -193,6 +193,48 @@ final class FolderModeAppTests: NextcloudFileProviderKitTestCase {
         XCTAssertFalse(Self.dbManager.isAppHeldAsPackage(ocId: app.itemIdentifier.rawValue))
     }
 
+    private func makeNote(_ name: String, extra: Bool = false) throws -> URL {
+        let note = directory.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: note, withIntermediateDirectories: true)
+        try Data("{\\rtf1}".utf8).write(to: note.appendingPathComponent("TXT.rtf"))
+        if extra {
+            try Data("copy".utf8).write(to: note.appendingPathComponent("Extra"))
+        }
+        return note
+    }
+
+    func testCopyOfAKnownPackageIsReportedAsCollision() async throws {
+        let (note, noteError) = try await create(Template("Note.rtfd", parent: .rootContainer, type: .rtfd), contents: makeNote("Note.rtfd"))
+        XCTAssertNil(noteError)
+        XCTAssertNotNil(note)
+        let manifestBefore = child("Note.rtfd/\(BundleManifest.fileName)")?.data
+
+        // The system's copy "Note 2.rtfd" arrives still named after the original.
+        let (item, error) = try await create(Template("Note.rtfd", parent: .rootContainer, type: .rtfd), contents: makeNote("Note 2.rtfd", extra: true))
+
+        XCTAssertNil(item)
+        XCTAssertEqual((error as NSError?)?.code, NSFileProviderError.filenameCollision.rawValue)
+        XCTAssertNil(child("Note.rtfd/Extra"), "The copy is not merged into the original")
+        XCTAssertEqual(child("Note.rtfd/\(BundleManifest.fileName)")?.data, manifestBefore)
+    }
+
+    func testRetryOfABundleCreationAdoptsTheFolderItMade() async throws {
+        let (note, noteError) = try await create(Template("Note.rtfd", parent: .rootContainer, type: .rtfd), contents: makeNote("Note.rtfd"))
+        XCTAssertNil(noteError)
+        XCTAssertNotNil(note)
+
+        // An earlier attempt of this creation made the server folder, which a listing then stored, and failed after.
+        let retry = Template("Note.rtfd", parent: .rootContainer, type: .rtfd)
+        Self.dbManager.recordPendingBundleCreate(itemIdentifier: retry.itemIdentifier.rawValue, remotePath: Self.account.davFilesUrl + "/Note.rtfd")
+
+        let (item, error) = try await create(retry, contents: makeNote("Retry.rtfd", extra: true))
+
+        XCTAssertNil(error)
+        XCTAssertNotNil(item)
+        XCTAssertNotNil(child("Note.rtfd/Extra"))
+        XCTAssertFalse(Self.dbManager.isPendingBundleCreate(itemIdentifier: retry.itemIdentifier.rawValue, remotePath: Self.account.davFilesUrl + "/Note.rtfd"))
+    }
+
     func testServerAppIsPresentedAsFolderOnlyWhileAppsSync() {
         var metadata = SendableItemMetadata(ocId: "app", fileName: "Server.app", account: Self.account)
         metadata.directory = true

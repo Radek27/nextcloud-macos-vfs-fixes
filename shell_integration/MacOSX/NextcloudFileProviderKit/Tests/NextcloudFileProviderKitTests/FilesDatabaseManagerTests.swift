@@ -466,6 +466,36 @@ final class FilesDatabaseManagerTests: NextcloudFileProviderKitTestCase {
         )
     }
 
+    /// Rows inside a package are left over from when it was a plain folder. The system knows none of the folders in
+    /// there, so asking it to refresh them only fails.
+    func testAncestorContainerIdentifiersSkipFilesInsidePackages() throws {
+        func row(_ ocId: String, in path: String, _ name: String, directory: Bool) -> RealmItemMetadata {
+            let row = RealmItemMetadata()
+            row.ocId = ocId
+            row.account = Self.account.ncKitAccount
+            row.updateLocation(serverUrl: Self.account.davFilesUrl + path, fileName: name)
+            row.urlBase = Self.account.serverUrl
+            row.userId = Self.account.id
+            row.directory = directory
+            return row
+        }
+
+        let realm = Self.dbManager.ncDatabase()
+        try realm.write {
+            realm.add(row("pkg-parent", in: "", "Notes", directory: true))
+            realm.add(row("pkg", in: "/Notes", "Note.rtfd", directory: true))
+            realm.add(row("pkg-inner", in: "/Notes/Note.rtfd", "Pictures", directory: true))
+            realm.add(row("pkg-file", in: "/Notes/Note.rtfd/Pictures", "a.png", directory: false))
+            realm.add(row("plain-file", in: "/Notes", "b.txt", directory: false))
+        }
+
+        XCTAssertTrue(Self.dbManager.ancestorContainerIdentifiers(ofFileItemsWithOcIds: ["pkg-file"]).isEmpty)
+        XCTAssertEqual(
+            Self.dbManager.ancestorContainerIdentifiers(ofFileItemsWithOcIds: ["plain-file"]),
+            [NSFileProviderItemIdentifier("pkg-parent"), .rootContainer]
+        )
+    }
+
     /// `evictableDescendantFileIdentifiers` returns exactly the downloaded,
     /// non-deleted, non-pinned descendant FILES — the set the "Remove downloaded
     /// items" handler evicts individually (#10085). Pinned, dataless, tombstoned,

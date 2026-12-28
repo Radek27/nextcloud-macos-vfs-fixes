@@ -324,15 +324,18 @@ public extension Item {
                 log: log
             ))
         }
-        // An app already presented as a plain folder can't become this package: the system rejects the folder handed
-        // back for it, and asks again. Report the name as taken, so the system keeps the local copy under another name.
+        // A server folder the system already knows is another item: this bundle is usually a copy the system made of
+        // it ("Library 2") and still names after it. Merging the copy in would mix two bundles, and an app presented
+        // as a plain folder can't become a package anyway. Report the name as taken, so the system keeps the local
+        // copy under another name. Only a retry of this very creation may find a folder it made itself.
+        let itemIdentifier = itemTemplate.itemIdentifier.rawValue
         if existsAsFolder,
            let known = dbManager.itemMetadata(account: account.ncKitAccount, locatedAtRemoteUrl: remotePath),
-           known.ocId != itemTemplate.itemIdentifier.rawValue,
-           BundleSync.isFolderModeAppName(known.fileName),
-           !dbManager.isAppHeldAsPackage(ocId: known.ocId)
+           !known.deleted,
+           known.ocId != itemIdentifier,
+           !dbManager.isPendingBundleCreate(itemIdentifier: itemIdentifier, remotePath: remotePath)
         {
-            logger.error("The bundle's name is taken by an app synced folder by folder.", [.name: itemTemplate.filename, .item: known.ocId])
+            logger.error("The bundle's name is taken by an item already known on the server.", [.name: itemTemplate.filename, .item: known.ocId])
             return await (nil, NKError(errorCode: 405, errorDescription: "").fileProviderError(
                 handlingCollisionAgainstItemInRemotePath: remotePath,
                 dbManager: dbManager,
@@ -344,10 +347,12 @@ public extension Item {
             logger.info("Adopting the existing server folder as the bundle.", [.name: itemTemplate.filename])
         }
 
+        dbManager.recordPendingBundleCreate(itemIdentifier: itemIdentifier, remotePath: remotePath)
+
         let outcome = if existsAsFolder {
-            await BundleSync.adopt(bundleAt: url, to: remotePath, itemIdentifier: itemTemplate.itemIdentifier.rawValue, account: account, remoteInterface: remoteInterface, dbManager: dbManager, progress: progress, log: log)
+            await BundleSync.adopt(bundleAt: url, to: remotePath, itemIdentifier: itemIdentifier, account: account, remoteInterface: remoteInterface, dbManager: dbManager, progress: progress, log: log)
         } else {
-            await BundleSync.Outcome(error: BundleSync.uploadNew(bundleAt: url, to: remotePath, itemIdentifier: itemTemplate.itemIdentifier.rawValue, account: account, remoteInterface: remoteInterface, dbManager: dbManager, progress: progress, log: log))
+            await BundleSync.Outcome(error: BundleSync.uploadNew(bundleAt: url, to: remotePath, itemIdentifier: itemIdentifier, account: account, remoteInterface: remoteInterface, dbManager: dbManager, progress: progress, log: log))
         }
 
         guard outcome.error == .success else {
@@ -360,7 +365,13 @@ public extension Item {
             ))
         }
 
-        return await bundleItem(at: remotePath, parentItemIdentifier: parentItemIdentifier, keepDownloaded: parentKeepDownloaded, serverHasMore: outcome.serverHasMore, account: account, remoteInterface: remoteInterface, dbManager: dbManager, log: log)
+        let created = await bundleItem(at: remotePath, parentItemIdentifier: parentItemIdentifier, keepDownloaded: parentKeepDownloaded, serverHasMore: outcome.serverHasMore, account: account, remoteInterface: remoteInterface, dbManager: dbManager, log: log)
+
+        if created.0 != nil {
+            dbManager.removePendingBundleCreate(itemIdentifier: itemIdentifier)
+        }
+
+        return created
     }
 
     ///

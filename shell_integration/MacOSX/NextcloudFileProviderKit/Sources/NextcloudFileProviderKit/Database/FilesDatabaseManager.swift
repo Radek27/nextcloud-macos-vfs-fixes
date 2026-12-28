@@ -35,7 +35,7 @@ public final class FilesDatabaseManager: Sendable {
         )
     }
 
-    private static let schemaVersion = SchemaVersion.addedPackageModeApps
+    private static let schemaVersion = SchemaVersion.addedPendingBundleCreates
     let logger: FileProviderLogger
     let account: Account
 
@@ -125,6 +125,7 @@ public final class FilesDatabaseManager: Sendable {
                 RealmItemMetadata.self,
                 RealmExcludedFromSyncItem.self,
                 RealmPackageModeApp.self,
+                RealmPendingBundleCreate.self,
                 RemoteFileChunk.self,
                 RealmPendingChunkUploadCleanup.self,
                 RealmChangeDeliverySession.self,
@@ -791,6 +792,47 @@ public final class FilesDatabaseManager: Sendable {
     ///
     func isAppHeldAsPackage(ocId: String) -> Bool {
         ncDatabase().object(ofType: RealmPackageModeApp.self, forPrimaryKey: ocId) != nil
+    }
+
+    ///
+    /// Note that this device is creating a bundle at `remotePath`, see ``RealmPendingBundleCreate``.
+    ///
+    func recordPendingBundleCreate(itemIdentifier: String, remotePath: String) {
+        let database = ncDatabase()
+
+        do {
+            try database.write {
+                database.add(RealmPendingBundleCreate(itemIdentifier: itemIdentifier, remotePath: remotePath.precomposedStringWithCanonicalMapping), update: .all)
+            }
+        } catch {
+            logger.error("Could not record a bundle being created.", [.item: itemIdentifier, .error: error])
+        }
+    }
+
+    ///
+    /// Whether this device is creating the bundle with this identifier at `remotePath`, see ``RealmPendingBundleCreate``.
+    ///
+    func isPendingBundleCreate(itemIdentifier: String, remotePath: String) -> Bool {
+        ncDatabase().object(ofType: RealmPendingBundleCreate.self, forPrimaryKey: itemIdentifier)?.remotePath == remotePath.precomposedStringWithCanonicalMapping
+    }
+
+    ///
+    /// Forget a bundle creation once it completed, see ``RealmPendingBundleCreate``.
+    ///
+    func removePendingBundleCreate(itemIdentifier: String) {
+        let database = ncDatabase()
+
+        guard let record = database.object(ofType: RealmPendingBundleCreate.self, forPrimaryKey: itemIdentifier) else {
+            return
+        }
+
+        do {
+            try database.write {
+                database.delete(record)
+            }
+        } catch {
+            logger.error("Could not forget a bundle creation.", [.item: itemIdentifier, .error: error])
+        }
     }
 
     /**

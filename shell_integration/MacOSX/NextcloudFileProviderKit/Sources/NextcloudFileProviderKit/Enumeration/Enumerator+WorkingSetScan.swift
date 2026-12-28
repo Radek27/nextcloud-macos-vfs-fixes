@@ -157,9 +157,21 @@ extension Enumerator {
         // wait to see which items are truly deleted and which have just been moved elsewhere.
         // Visited folders and downloaded files. Sort in terms of their remote URLs.
         // This way we ensure we visit parent folders before their children.
+        // The system never lists what is inside a package, so rows in there (left over from when it was a plain
+        // folder) are not part of its working set: reading them only reports items the system does not know.
+        var insidePackageByFolderUrl = [String: Bool]()
+        func isInsidePackage(_ metadata: SendableItemMetadata) -> Bool {
+            if let known = insidePackageByFolderUrl[metadata.serverUrl] {
+                return known
+            }
+            let inside = dbManager.isPresentedPackageOrInsideOne(folderUrl: metadata.serverUrl, homeUrl: account.davFilesUrl)
+            insidePackageByFolderUrl[metadata.serverUrl] = inside
+            return inside
+        }
+
         let materialisedItems = dbManager
             .materialisedItemMetadatas(account: account.ncKitAccount)
-            .filter { !$0.deleted && !$0.isTrashed }
+            .filter { !$0.deleted && !$0.isTrashed && !isInsidePackage($0) }
             .sorted { $0.remotePath().count < $1.remotePath().count }
 
         var accumulatedCreations = [SendableItemMetadata]()
@@ -299,9 +311,9 @@ extension Enumerator {
                     scannedItemIds.insert(itemToScan.ocId)
                     return
                 } else {
-                    accumulatedDeletions += changes.deleted
-                    accumulatedUpdates += changes.updated
-                    accumulatedCreations += changes.created
+                    accumulatedDeletions += changes.deleted.filter { !isInsidePackage($0) }
+                    accumulatedUpdates += changes.updated.filter { !isInsidePackage($0) }
+                    accumulatedCreations += changes.created.filter { !isInsidePackage($0) }
 
                     // Reading a directory's children does not by itself require scanning each child's own
                     // children. Track which children this read has already accounted for.
@@ -469,6 +481,11 @@ extension Enumerator {
 
                 inFlight += 1
 
+                // A package is read alone: the system never lists what is inside it.
+                let readsChildren = item.directory && !BundleSync.isPresentedAsPackage(folderNamed: item.fileName) {
+                    self.dbManager.isAppHeldAsPackage(ocId: item.ocId)
+                }
+
                 group.addTask {
                     let result = await Enumerator.readServerUrl(
                         item.remotePath(),
@@ -476,7 +493,7 @@ extension Enumerator {
                         sourceMetadata: item,
                         remoteInterface: self.remoteInterface,
                         dbManager: self.dbManager,
-                        depth: item.directory ? .targetAndDirectChildren : .target,
+                        depth: readsChildren ? .targetAndDirectChildren : .target,
                         log: self.logger.log
                     )
                     return (item, result)

@@ -36,6 +36,29 @@ public extension BundleSync {
     }
 
     ///
+    /// Whether the system holds a server folder of this name as a package, as ``Item/contentType`` presents it. The
+    /// system never lists what is inside a package, so nothing in there is part of its working set.
+    ///
+    /// - Parameter isAppHeldAsPackage: Asked only for an app while apps sync folder by folder, see
+    ///   ``FilesDatabaseManager/isAppHeldAsPackage(ocId:)``.
+    ///
+    static func isPresentedAsPackage(folderNamed name: String, isAppHeldAsPackage: () -> Bool) -> Bool {
+        let fileExtension = (name as NSString).pathExtension
+        guard !fileExtension.isEmpty,
+              let type = UTType(filenameExtension: fileExtension, conformingTo: .directory),
+              type.conforms(to: .package)
+        else {
+            return false
+        }
+
+        if isEnabled, type.conforms(to: .applicationBundle) {
+            return isAppHeldAsPackage()
+        }
+
+        return true
+    }
+
+    ///
     /// The server path of the outermost app that `remotePath` is or is inside of, or `nil`.
     ///
     static func folderModeAppRoot(of remotePath: String, account: Account) -> String? {

@@ -583,6 +583,40 @@ final class RemoteChangePropagationTests: NextcloudFileProviderKitTestCase {
         )
     }
 
+    /// A library that was a plain folder before it became a package keeps materialised rows inside it. The system
+    /// never lists a package, so the scan must not read or report anything in there, only the package itself.
+    func testScanDoesNotLookInsidePackages() async throws {
+        let folder = makeFolder(name: "folder", parent: rootItem, etag: "folder-v1")
+        let package = makeFolder(name: "Note.rtfd", parent: folder, etag: "package-v1")
+        let inner = makeFolder(name: "Pictures", parent: package, etag: "inner-v1")
+        let innerFile = makeFile(name: "a.png", parent: inner, etag: "a-v1")
+
+        seed(folder, visitedDirectory: true)
+        seed(package, visitedDirectory: true) // visited back when it was a plain folder
+        seed(inner, visitedDirectory: true)
+        seed(innerFile, downloaded: true)
+
+        innerFile.versionIdentifier = "a-v2"
+        innerFile.modificationDate = Date()
+        inner.versionIdentifier = "inner-v2"
+        package.versionIdentifier = "package-v2"
+        folder.versionIdentifier = "folder-v2"
+
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
+        let recorder = EnumeratePathRecorder()
+        remoteInterface.enumerateCallHandler = { remotePath, depth, _, _, _, _, _, _ in
+            recorder.add(depth == .target ? remotePath : remotePath + " (with children)")
+        }
+
+        let observer = try await runWorkingSetChanges(remoteInterface)
+
+        XCTAssertNil(observer.error)
+        XCTAssertEqual(recorder.paths.filter { $0.contains("Note.rtfd") }, [package.remotePath], "The package is read alone")
+        XCTAssertTrue(reportedIds(observer).contains(package.identifier), "The package's own change is reported")
+        XCTAssertFalse(reportedIds(observer).contains(inner.identifier))
+        XCTAssertFalse(reportedIds(observer).contains(innerFile.identifier))
+    }
+
     /// S4: the change-detection predicate `isInSameDatabaseStoreableRemoteState` keys on ETag (+ a
     /// fixed field set). If a file's content changes but its ETag is unchanged, the predicate treats
     /// it as unchanged and the update is skipped. Real servers bump the ETag on content change, so
