@@ -309,4 +309,36 @@ final class BundleSyncTests: NextcloudFileProviderKitTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: downloaded.appendingPathComponent(BundleManifest.fileName).path))
         XCTAssertEqual(try BundleManifest.scan(downloaded), manifest)
     }
+
+    func testLinkIdentifierIsTheSameForComposedAndDecomposedNames() {
+        let composed = "/files/user/Re\u{017E}ie.app/Contents/Frameworks/Kit.framework/Kit"
+        let decomposed = composed.decomposedStringWithCanonicalMapping
+        XCTAssertNotEqual(Array(composed.utf8), Array(decomposed.utf8))
+        XCTAssertEqual(BundleSync.linkOcId(remotePath: composed), BundleSync.linkOcId(remotePath: decomposed))
+    }
+
+    func testAdoptMatchesDecomposedLocalNamesAgainstComposedServerNames() async throws {
+        // macOS keeps names as typed (often decomposed); Nextcloud stores and lists them composed.
+        let bundle = directory.appendingPathComponent("Test.app")
+        try BundleManifestTests.makeBundle(at: bundle)
+        let decomposedName = "\u{010D}esk\u{00E9}-\u{0159}e\u{010D}.txt".decomposedStringWithCanonicalMapping
+        let resources = bundle.appendingPathComponent("Contents/Resources")
+        try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+        try Data("text".utf8).write(to: resources.appendingPathComponent(decomposedName))
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem, rootTrashItem: MockRemoteItem.rootTrashItem(account: Self.account))
+        let uploadError = await uploadNew(bundle, remoteInterface)
+        XCTAssertEqual(uploadError, .success)
+        let serverFile = try XCTUnwrap(child("Test.app/Contents/Resources")?.children.first { $0.name == decomposedName })
+        serverFile.name = decomposedName.precomposedStringWithCanonicalMapping
+        try XCTUnwrap(child("Test.app")).children.removeAll { $0.name == BundleManifest.fileName }
+        let before = serverFiles()
+
+        let outcome = await adopt(bundle, remoteInterface)
+
+        XCTAssertEqual(outcome.error, .success)
+        var after = serverFiles()
+        after.removeValue(forKey: BundleManifest.fileName)
+        XCTAssertEqual(after, before, "Same file under another Unicode form must not be uploaded again")
+        XCTAssertEqual(child("Test.app/Contents/Resources")?.children.count, 1, "No second copy of the file")
+    }
 }

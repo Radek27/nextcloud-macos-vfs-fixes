@@ -71,7 +71,8 @@ public extension BundleSync {
     /// every listing presents a link under the same identifier.
     ///
     static func linkOcId(remotePath: String) -> String {
-        let digest = SHA256.hash(data: Data(remotePath.utf8)).map { String(format: "%02x", $0) }.joined()
+        // Hashed in one Unicode form, so "č" typed composed or decomposed gives the same identifier.
+        let digest = SHA256.hash(data: Data(remotePath.precomposedStringWithCanonicalMapping.utf8)).map { String(format: "%02x", $0) }.joined()
         return "nc-link-" + digest.prefix(32)
     }
 
