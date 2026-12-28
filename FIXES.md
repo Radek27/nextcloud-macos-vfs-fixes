@@ -13,7 +13,7 @@ The fixes are on branch [`vfs-fixes-35.0`](https://github.com/Radek27/nextcloud-
 on top of the official `stable-35.0` branch (35.0.7 plus a few later upstream commits).
 To build it yourself, see [HOW-TO-BUILD.md](HOW-TO-BUILD.md).
 
-**Not released yet:** nothing — everything on the branch is in v35.0.7-vfs.1.
+**Not released yet:** sections 26–30, "New: sync apps and packages" and the Activities window changes below (no release tag yet).
 
 ---
 
@@ -406,6 +406,76 @@ that failed to sync`, `show why an item failed to sync under its name`.
 **Why:** every permanently deleted item listed the whole server trash again, about 2 seconds each.
 
 **Fix (commit):** `share one trash listing between purges close together`.
+
+## 26. The tray turns red for a few seconds on every start
+
+**What you see:** right after the app starts, the menu bar icon shows a sync error, then goes back to normal.
+
+**Why:** macOS replays pending changes before the app has finished connecting. Those requests are
+retried anyway, but they were also counted as errors.
+
+**Fix (commit):** `no sync error while the app is still connecting`.
+
+## 27. The Files-on-demand part is busy nonstop on a big account
+
+**What you see:** FileProviderExt keeps using CPU, and the log says a request "took too long".
+
+**Why:** macOS gives the extension about 3 minutes to answer "the downloaded files changed". It
+compared every downloaded file before answering, which took over 4 minutes, so macOS cancelled and
+asked again at once.
+
+**Fix (commit):** `stop the downloaded-files check from timing out`.
+
+## 28. Files inside a folder deleted on the server stay on this Mac
+
+**What you see:** a folder deleted on the server stays in Finder with the files you had downloaded.
+
+**Why:** the scan reported only the folder as deleted. macOS removes a folder only once it is empty,
+so the downloaded files inside it were never reported.
+
+**Fix (commit):** `report items below a folder deleted on the server`.
+
+## 29. "Show in Finder" does nothing for an item that has moved; bundles kept on this Mac can't be opened
+
+**What you see:** in the Activities window, Show in Finder does nothing, or Open and Show in
+Finder are greyed out, and "Show on Nextcloud" opens nothing for items that stay on this Mac.
+
+**Fix (commits):** `show the nearest existing folder when an item has moved`, `show timeline files
+where they are now`, `show in Finder for bundles kept on this Mac`, `no server link for issues
+about items kept on this Mac`.
+
+## 30. Symbolic links keep failing to sync
+
+**What you see:** a symbolic link (outside an app) shows a sync error that comes back on every retry.
+
+**Why:** the server can't store links. They now stay on this Mac and are marked as not synced, like ignored files.
+
+**Fix (commit):** `exclude symbolic links outside apps from sync`.
+
+## New: sync apps and packages (experimental, off by default)
+
+Commits: `sync apps and packages as server folders`, `sync apps folder by folder and speed up
+change checks`, `present server bundles as packages via a bundle mark`, `show upload progress for
+apps and packages in Finder`, and fixes for Unicode names, long chunk names, bundle copies,
+frameworks and manifest markers.
+
+- Settings > General > "Sync apps and packages". Without it, apps and packages stay on this Mac (as before).
+- Apps and packages (.app, .pages, .logic, …) are stored on the server as normal folders plus one
+  hidden `.nc-bundle.json` file that keeps what WebDAV loses: links, permissions, flags and
+  extended attributes (so apps keep their code signature).
+- Only changed files are sent, and Finder shows the upload progress.
+- Another Mac recognises such a folder as a package by a mark the server keeps on it.
+
+## New: Activities window paging and long paths
+
+Commits: `reliable paging, month sections and stable scrolling`, `join server activities split at
+five files`, `load the whole page of older activities on one press`, `pages of 100 rows, packages
+count as one file`, `no flash when older activities arrive`, `show loading progress away from the
+footer`, `show long folder paths shortened, full path on hover`.
+
+- "Load older activities" always adds rows, also with a filter or search; the list keeps its place.
+- Big changes no longer show as many rows of "5 files".
+- A long folder is shortened folder by folder ("Documents › … › December"); the full path shows on hover.
 
 ## New: more in the Activities window
 
