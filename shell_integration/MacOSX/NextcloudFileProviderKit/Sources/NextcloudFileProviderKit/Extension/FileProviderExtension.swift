@@ -727,22 +727,41 @@ import OSLog
         )
     }
 
+    ///
+    /// The system's deadline for this call is about 3 minutes, but reconciling a large materialized set (hundreds of
+    /// thousands of items) takes longer, so the system cancelled it ("took too long … killing it") and asked again at
+    /// once: full reconciles ran back to back. So the system is answered at once and the reconcile runs in the
+    /// background, one at a time; changes that arrive meanwhile are merged into one more run.
+    ///
     public func materializedItemsDidChange(completionHandler: @escaping () -> Void) {
+        completionHandler()
+        materializedReconciler.request()
+    }
+
+    lazy var materializedReconciler = CoalescingRunner { [weak self] done in
+        guard let self else {
+            done()
+            return
+        }
+        reconcileMaterializedItems(done: done)
+    }
+
+    private func reconcileMaterializedItems(done: @escaping @Sendable () -> Void) {
         guard let ncAccount else {
             logger.debug("Not purging stale local file metadatas because account not set up.")
-            completionHandler()
+            done()
             return
         }
 
         guard let dbManager else {
             logger.debug("Not purging stale local file metadatas because database is not available.")
-            completionHandler()
+            done()
             return
         }
 
         guard let manager else {
             logger.debug("Could not get file provider manager.")
-            completionHandler()
+            done()
             return
         }
 
@@ -756,7 +775,7 @@ import OSLog
             if let self, !changed.isEmpty {
                 refreshRemoveDownloadVisibility(forAncestorsOfFileOcIds: Set(changed.map(\.rawValue)), manager: manager, dbManager: dbManager, logger: logger)
             }
-            completionHandler()
+            done()
         }
         materialisedObserver.enumerateItems(using: materialisedEnumerator)
     }
