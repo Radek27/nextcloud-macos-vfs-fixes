@@ -570,6 +570,10 @@ public extension Item {
         // refactors later on. Just use modifiedItem
         var modifiedItem = self
 
+        if isFolderModeLink {
+            return await modifyFolderModeLink(itemTarget: itemTarget, changedFields: changedFields, dbManager: dbManager)
+        }
+
         // Bundle/package modifications never reach the server in this build (see Item.create).
         // We still see them on this code path for items that are already on disk locally — e.g.
         // a previously-synced bundle that the user just edited. Refuse the modification, route

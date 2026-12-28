@@ -172,6 +172,19 @@ public extension Item {
             }
         }
 
+        // A link inside an app exists only in the app's manifest: build it here instead of downloading it.
+        if let target = metadata.symlinkTarget {
+            let linkURL = FileManager.default.temporaryDirectory.appendingPathComponent(metadata.ocId)
+            do {
+                try? FileManager.default.removeItem(at: linkURL)
+                try FileManager.default.createSymbolicLink(atPath: linkURL.path, withDestinationPath: target)
+            } catch {
+                logger.error("Could not create a link inside an app.", [.item: itemIdentifier, .error: error])
+                return (nil, self, NSFileProviderError(.cannotSynchronize))
+            }
+            return (linkURL, self, nil)
+        }
+
         let serverUrlFileName = metadata.remotePath()
 
         logger.debug("Fetching item.", [.name: metadata.fileName, .url: serverUrlFileName])

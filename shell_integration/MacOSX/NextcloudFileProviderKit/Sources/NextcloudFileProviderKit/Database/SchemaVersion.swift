@@ -17,4 +17,6 @@ enum SchemaVersion: UInt64 {
     case addedFileProviderContentVersion = 208
     case addedChangeDeliveryAcknowledgementState = 209
     case addedDownloadedIndexToRealmItemMetadata = 210
+    case addedBundleFolderModeFieldsToRealmItemMetadata = 211
+    case addedPackageModeApps = 212
 }

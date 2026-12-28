@@ -51,6 +51,16 @@ public enum FileProviderLogDetailKey: String, Sendable {
     case materializedCount
 
     ///
+    /// The number of folders a working-set scan read from the server.
+    ///
+    case readCount
+
+    ///
+    /// The number of folders a working-set scan skipped because nothing below them changed.
+    ///
+    case skippedCount
+
+    ///
     /// An `NKLock` as provided by NextcloudKit when a file system item is locked on the server.
     ///
     case lock

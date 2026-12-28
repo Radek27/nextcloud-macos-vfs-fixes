@@ -37,6 +37,8 @@ class RealmItemMetadata: Object, ItemMetadata {
     @Persisted var iconName = ""
     @Persisted var iconUrl = ""
     @Persisted var isLockFileOfLocalOrigin: Bool = false
+    @Persisted var isExecutable: Bool = false
+    @Persisted var symlinkTarget: String?
     @Persisted var livePhotoFile: String?
     @Persisted var mountType = ""
     @Persisted var name = "" // for unifiedSearch is the provider.id
@@ -150,6 +152,8 @@ class RealmItemMetadata: Object, ItemMetadata {
         iconName = value.iconName
         iconUrl = value.iconUrl
         isLockFileOfLocalOrigin = value.isLockFileOfLocalOrigin
+        isExecutable = value.isExecutable
+        symlinkTarget = value.symlinkTarget
         livePhotoFile = value.livePhotoFile
         mountType = value.mountType
         name = value.name

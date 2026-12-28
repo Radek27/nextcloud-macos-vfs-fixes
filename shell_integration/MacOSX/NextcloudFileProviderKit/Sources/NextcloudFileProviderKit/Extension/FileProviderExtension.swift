@@ -168,7 +168,9 @@ import OSLog
         actionsLock.lock()
         let oldActions = syncActions
         syncActions.insert(actionId)
+        let runningActionCount = syncActions.count
         actionsLock.unlock()
+        dbManager?.itemJobActivity.setRunningJobCount(runningActionCount)
         updatedSyncStateReporting(oldActions: oldActions)
     }
 
@@ -179,7 +181,9 @@ import OSLog
         let oldActions = syncActions
         syncActions.remove(actionId)
         errorActions.insert(actionId)
+        let runningActionCount = syncActions.count
         actionsLock.unlock()
+        dbManager?.itemJobActivity.setRunningJobCount(runningActionCount)
         updatedSyncStateReporting(oldActions: oldActions)
     }
 
@@ -190,7 +194,9 @@ import OSLog
         let oldActions = syncActions
         syncActions.remove(actionId)
         errorActions.remove(actionId)
+        let runningActionCount = syncActions.count
         actionsLock.unlock()
+        dbManager?.itemJobActivity.setRunningJobCount(runningActionCount)
         updatedSyncStateReporting(oldActions: oldActions)
     }
 
@@ -538,7 +544,7 @@ import OSLog
                 }
             }
 
-            let (modifiedItem, error) = await existingItem.modify(
+            var (modifiedItem, error) = await existingItem.modify(
                 itemTarget: item,
                 baseVersion: baseVersion,
                 changedFields: changedFields,
@@ -551,6 +557,11 @@ import OSLog
                 dbManager: dbManager,
                 appProxy: app
             )
+
+            if error == nil, let changed = modifiedItem, !existingItem.isFolderModeLink {
+                // Inside an app synced in folder mode: keep the executable bit and update the app's manifest.
+                modifiedItem = await Item.completeFolderModeChange(previous: existingItem.metadata, modified: changed, itemTarget: item, changedFields: changedFields, dbManager: dbManager)
+            }
 
             if transfer.map({ transfers.end($0) }) == true, error != nil {
                 // Cancelled because the user paused synchronization: not a failure, the system asks again after resuming.
@@ -656,6 +667,10 @@ import OSLog
 
             logger.debug("Found item for identifier.", [.item: identifier, .name: item.filename])
             let error = await item.delete(domain: domain, ignoredFiles: ignoredFiles, dbManager: dbManager)
+
+            if error == nil, !item.isFolderModeLink {
+                await BundleSync.noteFolderModeChange(at: item.metadata.remotePath(), account: ncAccount, remoteInterface: ncKit, dbManager: dbManager, log: log)
+            }
 
             if let error {
                 insertErrorAction(actionId)

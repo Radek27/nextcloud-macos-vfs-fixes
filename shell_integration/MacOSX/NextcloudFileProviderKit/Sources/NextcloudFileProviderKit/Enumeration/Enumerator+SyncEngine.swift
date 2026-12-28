@@ -6,7 +6,7 @@ import NextcloudKit
 
 extension Enumerator {
     static func handlePagedReadResults(
-        files: [NKFile], pageIndex: Int, dbManager: FilesDatabaseManager, log: any FileProviderLogging
+        files: [NKFile], pageIndex: Int, dbManager: FilesDatabaseManager, folderMode: FolderModeListing? = nil, links: [SendableItemMetadata] = [], log: any FileProviderLogging
     ) -> (metadatas: [SendableItemMetadata]?, error: NKError?) {
         // First PROPFIND contains the target item, but we do not want to report this in the
         // retrieved metadatas (the enumeration observers don't expect you to enumerate the
@@ -61,12 +61,20 @@ extension Enumerator {
 
         for file in files[startIndex...] {
             let convStart = clock.now
-            let itemMetadata = file.toItemMetadata()
+            var itemMetadata = file.toItemMetadata()
+            folderMode?.decorate(&itemMetadata)
             convAccum += clock.now - convStart
 
             let dbStart = clock.now
             metadatas.append(dbManager.addItemMetadataPreservingLocalState(itemMetadata))
             dbAccum += clock.now - dbStart
+        }
+
+        // Links inside an app exist only in its manifest; they come with the first page.
+        if pageIndex == 0 {
+            for link in links {
+                metadatas.append(dbManager.addItemMetadataPreservingLocalState(link))
+            }
         }
 
         signposter.endInterval("ConvertAndPersistPage", convAndPersistState, "items=\(metadatas.count)")
@@ -90,6 +98,8 @@ extension Enumerator {
         dbManager: FilesDatabaseManager,
         files: [NKFile],
         pageIndex: Int?,
+        folderMode: FolderModeListing? = nil,
+        links: [SendableItemMetadata] = [],
         log: any FileProviderLogging
     ) async -> (
         metadatas: [SendableItemMetadata]?,
@@ -102,7 +112,7 @@ extension Enumerator {
 
         if let pageIndex {
             let (metadatas, error) =
-                handlePagedReadResults(files: files, pageIndex: pageIndex, dbManager: dbManager, log: log)
+                handlePagedReadResults(files: files, pageIndex: pageIndex, dbManager: dbManager, folderMode: folderMode, links: links, log: log)
             return (metadatas, nil, error)
         }
 
@@ -137,6 +147,13 @@ extension Enumerator {
         }
 
         directory.visitedDirectory = true
+
+        if let folderMode {
+            for index in files.indices {
+                folderMode.decorate(&files[index])
+            }
+            files += links
+        }
 
         files.insert(directory, at: 0)
 
@@ -232,7 +249,7 @@ extension Enumerator {
         let networkClock = ContinuousClock()
         let networkStart = networkClock.now
 
-        let (_, files, data, error) = await remoteInterface.enumerate(
+        let (_, receivedFiles, data, error) = await remoteInterface.enumerate(
             remotePath: serverUrl,
             depth: depth,
             showHiddenFiles: true,
@@ -254,9 +271,9 @@ extension Enumerator {
         ServerReachability.shared.record(error, account: account.ncKitAccount)
 
         let networkElapsed = networkClock.now - networkStart
-        signposter.endInterval("PROPFIND", propfindState, "files=\(files.count)")
+        signposter.endInterval("PROPFIND", propfindState, "files=\(receivedFiles.count)")
         logger.performance(
-            "PERF PROPFIND index=\(pageIndexForLog) net_s=\(networkElapsed.fpSeconds) files=\(files.count) depth=\(depth.rawValue)",
+            "PERF PROPFIND index=\(pageIndexForLog) net_s=\(networkElapsed.fpSeconds) files=\(receivedFiles.count) depth=\(depth.rawValue)",
             [.url: serverUrl]
         )
 
@@ -269,6 +286,14 @@ extension Enumerator {
             logger.error("\(depth.rawValue) depth read of url \(serverUrl) did not return data.")
             return RemoteReadResult(error: error)
         }
+
+        // Inside an app synced in folder mode, the app's manifest adds executable bits and links, and is itself hidden.
+        let folderMode = await FolderModeListing.load(for: serverUrl, account: account, remoteInterface: remoteInterface, dbManager: dbManager)
+        if let readError = folderMode?.readError {
+            logger.error("Could not read the manifest of the app being listed.", [.error: readError, .url: serverUrl])
+            return RemoteReadResult(error: readError)
+        }
+        let files = folderMode?.filter(receivedFiles) ?? receivedFiles
 
         // This will be nil if the page settings were also nil, as the server will not give us the
         // pagination-related headers.
@@ -291,7 +316,9 @@ extension Enumerator {
                 (receivedFile.fileName == NextcloudKit.shared.nkCommonInstance.rootFileName && receivedFile.serverUrl == dbManager.account.davFilesUrl)
             else {
                 logger.debug("Read item is a file, converting.", [.url: serverUrl])
-                let received = receivedFile.toItemMetadata()
+                var decorated = receivedFile.toItemMetadata()
+                folderMode?.decorate(&decorated)
+                let received = decorated
 
                 // Read, merge and write in one hop off the cooperative pool: see `FilesDatabaseManager.perform(_:)`.
                 let (metadata, newItems, updatedItems) = await dbManager.perform {
@@ -363,12 +390,15 @@ extension Enumerator {
                 nextPage: nextPage
             )
         } else if depth == .targetAndDirectChildren {
+            let links = isFollowUpPaginatedRequest ? [] : folderMode?.links(in: serverUrl, folderDate: receivedFile.date, account: account, dbManager: dbManager) ?? []
             let depth1Read = await handleDepth1ReadFileOrFolder(
                 serverUrl: serverUrl,
                 account: account,
                 dbManager: dbManager,
                 files: files,
                 pageIndex: pageSettings?.index,
+                folderMode: folderMode,
+                links: links,
                 log: logger.log
             )
 
@@ -379,8 +409,9 @@ extension Enumerator {
                 error: depth1Read.readError
             )
         } else if let pageIndex = pageSettings?.index {
+            let links = pageIndex == 0 ? folderMode?.links(in: serverUrl, folderDate: receivedFile.date, account: account, dbManager: dbManager) ?? [] : []
             let (metadatas, error) = handlePagedReadResults(
-                files: files, pageIndex: pageIndex, dbManager: dbManager, log: log
+                files: files, pageIndex: pageIndex, dbManager: dbManager, folderMode: folderMode, links: links, log: log
             )
             return RemoteReadResult(metadatas: metadatas, nextPage: nextPage, error: error)
         } else {

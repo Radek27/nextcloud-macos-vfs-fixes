@@ -35,7 +35,7 @@ public final class FilesDatabaseManager: Sendable {
         )
     }
 
-    private static let schemaVersion = SchemaVersion.addedDownloadedIndexToRealmItemMetadata
+    private static let schemaVersion = SchemaVersion.addedPackageModeApps
     let logger: FileProviderLogger
     let account: Account
 
@@ -48,6 +48,12 @@ public final class FilesDatabaseManager: Sendable {
 
     /// Change notifications of this domain that arrived while its working set was being scanned.
     let workingSetSignals = WorkingSetSignalTracker()
+
+    /// The folders of this domain whose ETag shows that nothing below them changed since the last working-set scan.
+    let workingSetScanMemory = WorkingSetScanMemory()
+
+    /// The item requests of this domain that are running, which working-set scans leave room for.
+    let itemJobActivity = ItemJobActivity()
 
     ///
     /// Convenience initializer which defines a default configuration for Realm.
@@ -71,6 +77,10 @@ public final class FilesDatabaseManager: Sendable {
         let databaseLocation = databaseDirectory
             .appendingPathComponent(fileProviderDomainIdentifier.rawValue)
             .appendingPathExtension("realm")
+
+        if customConfiguration == nil {
+            workingSetScanMemory.persist(to: databaseDirectory.appendingPathComponent("\(fileProviderDomainIdentifier.rawValue)-working-set-scan.json"))
+        }
 
         let configuration = customConfiguration ?? Realm.Configuration(
             fileURL: databaseLocation,
@@ -114,6 +124,7 @@ public final class FilesDatabaseManager: Sendable {
             objectTypes: [
                 RealmItemMetadata.self,
                 RealmExcludedFromSyncItem.self,
+                RealmPackageModeApp.self,
                 RemoteFileChunk.self,
                 RealmPendingChunkUploadCleanup.self,
                 RealmChangeDeliverySession.self,
@@ -754,6 +765,32 @@ public final class FilesDatabaseManager: Sendable {
             logger.error("Could not mark item as excluded from sync.", [.item: ocId, .error: error])
             return false
         }
+    }
+
+    ///
+    /// Note that the system holds the app with this identifier as a package, see ``RealmPackageModeApp``.
+    ///
+    func markAppAsPackage(ocId: String) {
+        let database = ncDatabase()
+
+        guard database.object(ofType: RealmPackageModeApp.self, forPrimaryKey: ocId) == nil else {
+            return
+        }
+
+        do {
+            try database.write {
+                database.add(RealmPackageModeApp(ocId: ocId), update: .all)
+            }
+        } catch {
+            logger.error("Could not record that an app is held as a package.", [.item: ocId, .error: error])
+        }
+    }
+
+    ///
+    /// Whether the system holds the app with this identifier as a package, see ``RealmPackageModeApp``.
+    ///
+    func isAppHeldAsPackage(ocId: String) -> Bool {
+        ncDatabase().object(ofType: RealmPackageModeApp.self, forPrimaryKey: ocId) != nil
     }
 
     /**

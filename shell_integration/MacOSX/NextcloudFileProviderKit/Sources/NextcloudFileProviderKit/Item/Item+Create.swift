@@ -239,7 +239,7 @@ public extension Item {
             itemTemplate.contentType?.preferredMIMEType ?? ""
         }
 
-        let newMetadata = SendableItemMetadata(
+        var newMetadata = SendableItemMetadata(
             ocId: ocId,
             account: account.ncKitAccount,
             classFile: "", // Placeholder as not set in original code
@@ -273,6 +273,7 @@ public extension Item {
             user: account.username,
             userId: account.id
         )
+        newMetadata.isExecutable = itemTemplate.fileSystemFlags?.contains(.userExecutable) ?? false
 
         dbManager.addItemMetadata(newMetadata)
 
@@ -316,6 +317,22 @@ public extension Item {
         let existsAsFolder = lookupError == .success && existing.first?.directory == true
         if lookupError == .success, !existsAsFolder {
             logger.error("A file already has the bundle's name on the server.", [.name: itemTemplate.filename])
+            return await (nil, NKError(errorCode: 405, errorDescription: "").fileProviderError(
+                handlingCollisionAgainstItemInRemotePath: remotePath,
+                dbManager: dbManager,
+                remoteInterface: remoteInterface,
+                log: log
+            ))
+        }
+        // An app already presented as a plain folder can't become this package: the system rejects the folder handed
+        // back for it, and asks again. Report the name as taken, so the system keeps the local copy under another name.
+        if existsAsFolder,
+           let known = dbManager.itemMetadata(account: account.ncKitAccount, locatedAtRemoteUrl: remotePath),
+           known.ocId != itemTemplate.itemIdentifier.rawValue,
+           BundleSync.isFolderModeAppName(known.fileName),
+           !dbManager.isAppHeldAsPackage(ocId: known.ocId)
+        {
+            logger.error("The bundle's name is taken by an app synced folder by folder.", [.name: itemTemplate.filename, .item: known.ocId])
             return await (nil, NKError(errorCode: 405, errorDescription: "").fileProviderError(
                 handlingCollisionAgainstItemInRemotePath: remotePath,
                 dbManager: dbManager,
@@ -381,6 +398,11 @@ public extension Item {
         bundle.fileProviderContentVersion = bundle.etag
         dbManager.addItemMetadata(bundle)
 
+        // The system sent this app whole, so it holds it as a package and must keep seeing one.
+        if BundleSync.isFolderModeAppName(bundle.fileName) {
+            dbManager.markAppAsPackage(ocId: bundle.ocId)
+        }
+
         let displayFileActions = await Item.typeHasApplicableContextMenuItems(account: account, remoteInterface: remoteInterface, candidate: bundle.contentType)
 
         let item = await Item(
@@ -395,6 +417,51 @@ public extension Item {
             shouldFetchContent: serverHasMore
         )
 
+        return (item, nil)
+    }
+
+    ///
+    /// A symbolic link inside an app synced in folder mode: nothing is uploaded, the link is kept in the database and
+    /// written to the app's manifest a few seconds later (see ``FolderModeManifestWriter``).
+    ///
+    private static func createFolderModeLink(
+        itemTemplate: NSFileProviderItem,
+        parentItemRemotePath: String,
+        parentKeepDownloaded: Bool,
+        account: Account,
+        remoteInterface: RemoteInterface,
+        dbManager: FilesDatabaseManager,
+        log: any FileProviderLogging
+    ) async -> (Item?, Error?) {
+        let logger = FileProviderLogger(category: "Item", log: log)
+        guard let target = itemTemplate.symlinkTargetPath ?? nil else {
+            logger.error("A link inside an app has no target.", [.item: itemTemplate.itemIdentifier, .name: itemTemplate.filename])
+            return (nil, NSError(domain: NSCocoaErrorDomain, code: NSFeatureUnsupportedError))
+        }
+
+        let remotePath = parentItemRemotePath + "/" + itemTemplate.filename
+        let date = (itemTemplate.contentModificationDate ?? nil) ?? Date()
+        var metadata = BundleSync.linkMetadata(ocId: BundleSync.linkOcId(remotePath: remotePath), fileName: itemTemplate.filename, target: target, serverUrl: parentItemRemotePath, date: date, uploaded: false, account: account)
+        metadata.symlinkTarget = target
+        metadata.keepDownloaded = parentKeepDownloaded
+        if let creationDate = itemTemplate.creationDate ?? nil {
+            metadata.creationDate = creationDate
+        }
+        dbManager.addItemMetadata(metadata)
+        logger.info("Keeping a link inside an app in the app's manifest.", [.item: itemTemplate.itemIdentifier, .name: itemTemplate.filename])
+
+        await BundleSync.noteFolderModeChange(at: remotePath, account: account, remoteInterface: remoteInterface, dbManager: dbManager, log: log)
+
+        let item = await Item(
+            metadata: metadata,
+            parentItemIdentifier: itemTemplate.parentItemIdentifier,
+            account: account,
+            remoteInterface: remoteInterface,
+            dbManager: dbManager,
+            displayFileActions: false,
+            remoteSupportsTrash: remoteInterface.supportsTrash(account: account),
+            log: log
+        )
         return (item, nil)
     }
 
@@ -416,13 +483,6 @@ public extension Item {
     ) async -> (Item?, Error?) {
         let logger = FileProviderLogger(category: "Item", log: log)
         let tempId = itemTemplate.itemIdentifier.rawValue
-
-        guard itemTemplate.contentType != .symbolicLink else {
-            logger.error(
-                "Cannot create item \(tempId), symbolic links not supported."
-            )
-            return (nil, NSError(domain: NSCocoaErrorDomain, code: NSFeatureUnsupportedError))
-        }
 
         // The system creates an item in the trash when one the server never had, such as an excluded package, is
         // moved there. Nothing can be uploaded into the server's trash, so it stays local instead of failing for good.
@@ -493,6 +553,21 @@ public extension Item {
         let relativePath = parentItemRelativePath + "/" + itemTemplate.filename
         let isOnIgnoreList = ignoredFiles?.isExcluded(relativePath) ?? false
 
+        if itemTemplate.contentType == .symbolicLink {
+            // Inside an app synced in folder mode, a link is kept in the app's manifest (see BundleSync).
+            if BundleSync.isEnabled, !isOnIgnoreList, BundleSync.folderModeAppRoot(of: parentItemRemotePath, account: account) != nil {
+                return await Self.createFolderModeLink(itemTemplate: itemTemplate, parentItemRemotePath: parentItemRemotePath, parentKeepDownloaded: parentKeepDownloaded, account: account, remoteInterface: remoteInterface, dbManager: dbManager, log: log)
+            }
+            logger.error(
+                "Cannot create item \(tempId), symbolic links not supported."
+            )
+            return (nil, NSError(domain: NSCocoaErrorDomain, code: NSFeatureUnsupportedError))
+        }
+
+        // The system creates an app as a plain folder, without contents, and then each item inside it. With bundle
+        // sync switched on it is synced like a folder; links and executable bits go to its manifest (see BundleSync).
+        let isFolderModeApp = itemTemplate.isBundleOrPackage && BundleSync.isEnabled && !isOnIgnoreList && url == nil && itemTemplateIsFolder
+
         // Bundles and packages (`.app`, `.key`, `.pages`, `.fcpbundle`, …) are folders that the
         // system presents as atomic files. WebDAV cannot represent the full bundle layout
         // (symlinks, resource forks, permissions); the previous recursive-mirror implementation
@@ -520,7 +595,7 @@ public extension Item {
             )
         }
 
-        if itemTemplate.isBundleOrPackage {
+        if itemTemplate.isBundleOrPackage, !isFolderModeApp {
             logger.info("Refusing to sync bundle or package because this is not supported.", [.name: itemTemplate.filename])
 
             if let domain, !isOnIgnoreList {
@@ -574,7 +649,7 @@ public extension Item {
         guard !itemTemplateIsFolder else {
             // Bundles and packages are filtered out earlier in this function and routed through
             // `Item.createIgnored` (see the bundle-exclusion check above). Anything that still
-            // arrives here as a folder is a regular directory.
+            // arrives here as a folder is a regular directory, or an app synced in folder mode.
             return await Self.createNewFolder(
                 itemTemplate: itemTemplate,
                 remotePath: newServerUrlFileName,
@@ -589,7 +664,7 @@ public extension Item {
             )
         }
 
-        return await Self.createNewFile(
+        let created = await Self.createNewFile(
             remotePath: newServerUrlFileName,
             localPath: fileNameLocalPath,
             itemTemplate: itemTemplate,
@@ -604,5 +679,11 @@ public extension Item {
             appProxy: appProxy,
             log: log
         )
+
+        if created.1 == nil {
+            await BundleSync.noteFolderModeChange(at: newServerUrlFileName, account: account, remoteInterface: remoteInterface, dbManager: dbManager, log: log)
+        }
+
+        return created
     }
 }

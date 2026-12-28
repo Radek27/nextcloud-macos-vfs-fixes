@@ -87,6 +87,8 @@ final class RemoteChangePropagationTests: NextcloudFileProviderKitTestCase {
             database.deleteAll()
         }
         rootItem = MockRemoteItem.rootItem(account: Self.account)
+        Self.dbManager.workingSetScanMemory.reset()
+        Self.dbManager.itemJobActivity.setRunningJobCount(0)
     }
 
     // MARK: - Helpers
@@ -1197,6 +1199,174 @@ final class RemoteChangePropagationTests: NextcloudFileProviderKitTestCase {
         XCTAssertNil(observer.error)
         // Searching every materialised item per subfolder took 12.6 s here; the lookups take about 1 s.
         XCTAssertLessThan(elapsed, .seconds(5))
+    }
+
+    // MARK: - Skipping unchanged folders
+
+    /// A visited folder holding a visited subfolder with a downloaded file, all known to the database.
+    private func seedNestedFolders() -> (folder: MockRemoteItem, subfolder: MockRemoteItem, file: MockRemoteItem) {
+        let folder = makeFolder(name: "folder", parent: rootItem, etag: "folder-v1")
+        let subfolder = makeFolder(name: "sub", parent: folder, etag: "sub-v1")
+        let file = makeFile(name: "itemS", parent: subfolder, etag: "itemS-v1")
+        seed(folder, visitedDirectory: true)
+        seed(subfolder, visitedDirectory: true)
+        seed(file, downloaded: true)
+        return (folder, subfolder, file)
+    }
+
+    /// Run a working-set enumeration from the anchor the previous one finished with, as the system does.
+    private func runFollowingWorkingSetChanges(_ remoteInterface: MockRemoteInterface, after previous: MockChangeObserver) async throws -> MockChangeObserver {
+        let enumerator = try Enumerator(
+            enumeratedItemIdentifier: .workingSet,
+            account: Self.account,
+            remoteInterface: remoteInterface,
+            dbManager: Self.dbManager,
+            log: FileProviderLogMock()
+        )
+        let observer = MockChangeObserver(enumerator: enumerator)
+        try await observer.enumerateChanges(from: XCTUnwrap(previous.finishes.last?.anchor))
+        return observer
+    }
+
+    private func readPaths(of remoteInterface: MockRemoteInterface, during run: () async throws -> MockChangeObserver) async throws -> (MockChangeObserver, [String]) {
+        let recorder = EnumeratePathRecorder()
+        remoteInterface.enumerateCallHandler = { remotePath, _, _, _, _, _, _, _ in
+            recorder.add(remotePath)
+        }
+        let observer = try await run()
+        return (observer, recorder.paths)
+    }
+
+    func testScanSkipsSubfolderWhoseETagWasCheckedByAnEarlierScan() async throws {
+        _ = seedNestedFolders()
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
+
+        let (first, firstPaths) = try await readPaths(of: remoteInterface) { try await runWorkingSetChanges(remoteInterface) }
+        XCTAssertTrue(firstPaths.contains { $0.hasSuffix("/folder/sub") }, "Without a record, every materialised folder is read. Got: \(firstPaths)")
+
+        let (observer, secondPaths) = try await readPaths(of: remoteInterface) { try await runFollowingWorkingSetChanges(remoteInterface, after: first) }
+        XCTAssertNil(observer.error)
+        XCTAssertTrue(secondPaths.contains { $0.hasSuffix("/folder") }, "The top materialised folder is still read. Got: \(secondPaths)")
+        XCTAssertFalse(
+            secondPaths.contains { $0.contains("/folder/sub") },
+            "An unchanged subfolder checked by the previous scan, and everything below it, is skipped. Got: \(secondPaths)"
+        )
+    }
+
+    func testChangeBelowASkippableFolderIsStillFound() async throws {
+        let (folder, subfolder, file) = seedNestedFolders()
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
+        let first = try await runWorkingSetChanges(remoteInterface)
+
+        file.versionIdentifier = "itemS-v2"
+        file.modificationDate = Date()
+        subfolder.versionIdentifier = "sub-v2"
+        folder.versionIdentifier = "folder-v2"
+
+        let observer = try await runFollowingWorkingSetChanges(remoteInterface, after: first)
+        XCTAssertNil(observer.error)
+        XCTAssertTrue(reportedIds(observer).contains(file.identifier), "A changed subfolder is read, so the changed file in it is reported.")
+    }
+
+    /// Listing a folder stores the new ETags of its subfolders without reading inside them. The database then holds a
+    /// subfolder's current ETag while the changes below it are unknown, so that ETag must not let a scan skip it.
+    func testSubfolderETagStoredByAListingDoesNotLetTheScanSkipIt() async throws {
+        let (folder, subfolder, file) = seedNestedFolders()
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
+        let first = try await runWorkingSetChanges(remoteInterface)
+
+        file.versionIdentifier = "itemS-v2"
+        file.modificationDate = Date()
+        subfolder.versionIdentifier = "sub-v2"
+        folder.versionIdentifier = "folder-v2"
+
+        // A listing of `folder` outside the scan recorded the subfolder's new ETag.
+        var listedSubfolder = subfolder.toItemMetadata(account: Self.account)
+        listedSubfolder.visitedDirectory = true
+        listedSubfolder.syncTime = oldSyncTime
+        Self.dbManager.addItemMetadata(listedSubfolder)
+
+        let observer = try await runFollowingWorkingSetChanges(remoteInterface, after: first)
+        XCTAssertNil(observer.error)
+        XCTAssertTrue(reportedIds(observer).contains(file.identifier), "The subfolder is read and its changed file reported.")
+    }
+
+    func testFoldersAboveAFailedReadAreNotRecordedAsChecked() async throws {
+        let (folder, subfolder, _) = seedNestedFolders()
+        let other = makeFolder(name: "other", parent: rootItem, etag: "other-v1")
+        seed(other, visitedDirectory: true)
+
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
+        remoteInterface.enumerateErrorBySuffix = [
+            "/sub": NKError(statusCode: 500, fallbackDescription: "Internal Server Error")
+        ]
+        _ = try await runWorkingSetChanges(remoteInterface)
+
+        let verified = Self.dbManager.workingSetScanMemory.verifiedEtags
+        XCTAssertNil(verified[folder.identifier], "A folder with a failed read below it is not checked.")
+        XCTAssertNil(verified[subfolder.identifier], "A folder whose read failed is not checked.")
+        XCTAssertEqual(verified[other.identifier], "other-v1", "A folder read without an error is checked.")
+        XCTAssertTrue(
+            Self.dbManager.workingSetScanMemory.maySkipUnchangedFolders(),
+            "A full scan with a failed read still counts, so the next scans do not read everything again."
+        )
+    }
+
+    func testScanReadsFewerFoldersAtOnceWhileItemRequestsRun() async throws {
+        for index in 0 ..< 8 {
+            let folder = makeFolder(name: "f\(index)", parent: rootItem, etag: "f\(index)-v1")
+            seed(folder, visitedDirectory: true)
+        }
+
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
+        let lock = NSLock()
+        nonisolated(unsafe) var inFlight = 0
+        nonisolated(unsafe) var maximum = 0
+        remoteInterface.enumerateCallHandler = { _, _, _, _, _, _, _, _ in
+            lock.withLock {
+                inFlight += 1
+                maximum = max(maximum, inFlight)
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+            lock.withLock { inFlight -= 1 }
+        }
+
+        Self.dbManager.itemJobActivity.setRunningJobCount(1)
+        let observer = try await runWorkingSetChanges(remoteInterface)
+
+        XCTAssertNil(observer.error)
+        XCTAssertLessThanOrEqual(lock.withLock { maximum }, ItemJobActivity.busyScanConcurrency)
+        XCTAssertEqual(ItemJobActivity().scanConcurrency, ItemJobActivity.idleScanConcurrency)
+    }
+
+    func testFullScanIsDueWithoutARecordAndAfterTheInterval() {
+        let memory = WorkingSetScanMemory()
+        let start = Date()
+        XCTAssertFalse(memory.maySkipUnchangedFolders(at: start), "Without a record, a scan reads everything.")
+
+        memory.recordCompletedScan(verified: ["a": "e1"], forgotten: [], wasFullScan: true, at: start)
+        XCTAssertTrue(memory.maySkipUnchangedFolders(at: start.addingTimeInterval(60)))
+        XCTAssertFalse(
+            memory.maySkipUnchangedFolders(at: start.addingTimeInterval(Double(WorkingSetScanMemory.fullScanInterval.components.seconds))),
+            "Once the interval has passed, a scan reads everything to catch lock changes."
+        )
+
+        memory.recordCompletedScan(verified: ["b": "e2"], forgotten: ["a"], wasFullScan: false, at: start)
+        XCTAssertEqual(memory.verifiedEtags, ["b": "e2"])
+    }
+
+    func testScanRecordSurvivesARestart() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let memory = WorkingSetScanMemory()
+        memory.persist(to: url)
+        memory.recordCompletedScan(verified: ["a": "e1"], forgotten: [], wasFullScan: true)
+
+        let restarted = WorkingSetScanMemory()
+        restarted.persist(to: url)
+        XCTAssertEqual(restarted.verifiedEtags, ["a": "e1"])
+        XCTAssertTrue(restarted.maySkipUnchangedFolders())
     }
 
     func testFailedCreationIsForgottenOnceTheServerHasTheItem() {

@@ -5,13 +5,6 @@
 import Foundation
 
 ///
-/// How many working-set scan reads may be in flight at once, equal to NextcloudKit's default per-host connection limit
-/// on the data session that downloads and uploads share, so on an HTTP/1.1 server a transfer started during a scan
-/// waits for a scan read to finish.
-///
-private let workingSetScanConcurrency = 6
-
-///
 /// Working-set change derivation. Because a change notification only ever signals `.workingSet`,
 /// this is the path that drives remote changes into the framework for items the system tracks
 /// (visited folders and downloaded files) and the subtrees they reach.
@@ -218,6 +211,7 @@ extension Enumerator {
         }
 
         var itemsToScan = materialisedItems
+        var scansEverything = true
 
         // Change notifications which named their folders only require those folders to be read. Changes elsewhere
         // are found by the next scan of everything, which the system or a notification without folders starts.
@@ -229,8 +223,21 @@ extension Enumerator {
             } else {
                 logger.info("Checking only the folders named by change notifications for changes on the server.", [.account: account])
                 itemsToScan = namedFolders
+                scansEverything = false
             }
         }
+
+        // A folder whose ETag is the one it had when an earlier scan checked everything below it has nothing changed
+        // below it, so its materialised descendants are not read. Once in a while every folder is read, because lock
+        // changes leave ETags alone.
+        let scanMemory = dbManager.workingSetScanMemory
+        let skipsUnchangedFolders = scanMemory.maySkipUnchangedFolders()
+        let verifiedEtags = skipsUnchangedFolders ? scanMemory.verifiedEtags : [:]
+        var verifiedThisScan = [String: String]()
+        var verifiedPaths = [String: String]()
+        var failedPaths = [String]()
+        var readFolderCount = 0
+        var skippedFolderCount = 0
 
         // Reads are issued in waves by remote-path depth, so a directory's read is merged before the deeper items it
         // covers are read.
@@ -288,6 +295,7 @@ extension Enumerator {
                     )
                     hadReadFailure = true
                     failedItemIds.insert(itemToScan.ocId)
+                    failedPaths.append(itemRemoteUrl.precomposedStringWithCanonicalMapping)
                     scannedItemIds.insert(itemToScan.ocId)
                     return
                 } else {
@@ -302,6 +310,12 @@ extension Enumerator {
                     if let readItems = readResult.metadatas, let readTarget = readItems.first {
                         listedOcIds.formUnion(readItems.map(\.ocId))
                         scannedItemIds.insert(readTarget.ocId)
+
+                        if readTarget.directory {
+                            verifiedThisScan[readTarget.ocId] = readTarget.etag
+                            verifiedPaths[readTarget.ocId] = readTarget.remotePath().precomposedStringWithCanonicalMapping
+                            readFolderCount += 1
+                        }
 
                         if readItems.count > 1 {
                             childrenCoveredByThisRead.formUnion(readItems[1...].filter { !$0.directory }.map(\.ocId))
@@ -332,6 +346,16 @@ extension Enumerator {
                                     {
                                         scanQueue[remotePathDepth(childDirectory), default: []].append(childDirectory)
                                     }
+                                    continue
+                                }
+
+                                // Unchanged since an earlier scan checked everything below it: so is all below it.
+                                if let verifiedEtag = verifiedEtags[childDirectory.ocId], verifiedEtag == childDirectory.etag {
+                                    let childPath = childDirectory.remotePath().precomposedStringWithCanonicalMapping
+                                    childrenCoveredByThisRead.insert(childDirectory.ocId)
+                                    childrenCoveredByThisRead.formUnion(materialisedOcIdsBelowPath[childPath] ?? [])
+                                    verifiedThisScan[childDirectory.ocId] = verifiedEtag
+                                    skippedFolderCount += 1
                                     continue
                                 }
 
@@ -392,6 +416,28 @@ extension Enumerator {
             logger.info("No remote changes found in materialised items.")
         }
 
+        logger.info(
+            "Working-set scan read folders and skipped unchanged ones.",
+            [.account: account, .readCount: readFolderCount, .skippedCount: skippedFolderCount]
+        )
+
+        // A folder counts as checked only when everything below it was read.
+        if !failedPaths.isEmpty {
+            verifiedThisScan = verifiedThisScan.filter { ocId, _ in
+                guard let path = verifiedPaths[ocId] else {
+                    return true
+                }
+
+                return !failedPaths.contains { $0 == path || $0.hasPrefix(path + "/") }
+            }
+        }
+
+        scanMemory.recordCompletedScan(
+            verified: verifiedThisScan,
+            forgotten: Set(reportedDeletions.map(\.ocId)),
+            wasFullScan: scansEverything && !skipsUnchangedFolders
+        )
+
         if hadReadFailure {
             logger.error(
                 "Working-set remote-change scan was incomplete: \(failedItemIds.count) item(s) could not be read and were skipped; their changes will be retried on the next scan. Not advancing the working-set sync point past the undiscovered changes.",
@@ -402,16 +448,26 @@ extension Enumerator {
         return (updated: discoveredUpdates, deleted: reportedDeletions, hadFailure: hadReadFailure)
     }
 
-    /// Read `items` from the server, at most ``workingSetScanConcurrency`` at a time, handing each result to `merge` as it arrives.
+    ///
+    /// Read `items` from the server, handing each result to `merge` as it arrives.
+    ///
+    /// At most ``ItemJobActivity/idleScanConcurrency`` reads are in flight, or ``ItemJobActivity/busyScanConcurrency``
+    /// while items are uploaded, downloaded, changed or deleted, so a scan does not hold those up.
+    ///
     private func concurrentlyReadForWorkingSetScan(
         _ items: [SendableItemMetadata],
         merge: (SendableItemMetadata, RemoteReadResult) -> Void
     ) async {
         await withTaskGroup(of: (SendableItemMetadata, RemoteReadResult).self) { group in
-            for (index, item) in items.enumerated() {
-                if index >= workingSetScanConcurrency, let (readItem, result) = await group.next() {
+            var inFlight = 0
+
+            for item in items {
+                while inFlight >= dbManager.itemJobActivity.scanConcurrency, let (readItem, result) = await group.next() {
+                    inFlight -= 1
                     merge(readItem, result)
                 }
+
+                inFlight += 1
 
                 group.addTask {
                     let result = await Enumerator.readServerUrl(

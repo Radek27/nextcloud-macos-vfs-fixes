@@ -46,6 +46,12 @@ public extension Item {
             return await deleteLockFile(domain: domain, dbManager: dbManager)
         }
 
+        if isFolderModeLink {
+            let error = await deleteFolderModeLink(dbManager: dbManager)
+            deletionCompleted = error == nil
+            return error
+        }
+
         if dbManager.isItemExcludedFromSync(ocId: ocId) {
             logger.info("Item deletion follows an exclusion from sync. Will delete from local database with no remote effect.", [.item: itemIdentifier, .name: filename])
 

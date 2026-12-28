@@ -21,7 +21,7 @@ public final class Item: NSObject, NSFileProviderItem, Sendable {
     public let account: Account
     public let remoteInterface: RemoteInterface
 
-    private let displayFileActions: Bool
+    let displayFileActions: Bool
     private let remoteSupportsTrash: Bool
 
     /// Memo for ``hasEvictableDescendantFile``. The system reads both `itemVersion` and `userInfo`
@@ -159,6 +159,20 @@ public final class Item: NSObject, NSFileProviderItem, Sendable {
     }
 
     public var contentType: UTType {
+        if metadata.symlinkTarget != nil {
+            return .symbolicLink
+        }
+
+        // The system creates an app on disk as a plain folder (see BundleSync folder mode), so while apps sync it is
+        // presented as one, unless the system already holds it as a package.
+        if metadata.directory, BundleSync.isEnabled, BundleSync.isFolderModeAppName(filename) {
+            guard dbManager.isAppHeldAsPackage(ocId: metadata.ocId) else {
+                return .folder
+            }
+
+            return UTType(filenameExtension: (filename as NSString).pathExtension, conformingTo: .directory) ?? .applicationBundle
+        }
+
         if itemIdentifier == .rootContainer || (metadata.contentType.isEmpty && metadata.directory) {
             return .folder
         } else if metadata.contentType == "httpd/unix-directory", metadata.directory {
@@ -195,7 +209,14 @@ public final class Item: NSObject, NSFileProviderItem, Sendable {
     }
 
     public var isDownloaded: Bool {
-        metadata.directory || metadata.downloaded
+        metadata.directory || metadata.downloaded || metadata.symlinkTarget != nil
+    }
+
+    ///
+    /// Symbolic links inside an app synced in folder mode, see ``BundleSync``.
+    ///
+    public var symlinkTargetPath: String? {
+        metadata.symlinkTarget
     }
 
     public var isDownloading: Bool {
@@ -272,6 +293,14 @@ public final class Item: NSObject, NSFileProviderItem, Sendable {
         {
             return [
                 .userReadable
+            ]
+        }
+
+        if metadata.isExecutable, !metadata.directory {
+            return [
+                .userReadable,
+                .userWritable,
+                .userExecutable
             ]
         }
 

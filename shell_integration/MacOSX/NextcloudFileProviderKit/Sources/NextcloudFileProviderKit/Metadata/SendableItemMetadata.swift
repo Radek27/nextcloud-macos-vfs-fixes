@@ -37,6 +37,8 @@ public struct SendableItemMetadata: ItemMetadata, Codable, Sendable {
     public var iconName: String
     public var iconUrl: String
     public var isLockFileOfLocalOrigin: Bool
+    public var isExecutable: Bool = false
+    public var symlinkTarget: String?
     public var mountType: String
     public var name: String
     public var note: String
@@ -244,6 +246,8 @@ public struct SendableItemMetadata: ItemMetadata, Codable, Sendable {
         iconName = value.iconName
         iconUrl = value.iconUrl
         isLockFileOfLocalOrigin = value.isLockFileOfLocalOrigin
+        isExecutable = value.isExecutable
+        symlinkTarget = value.symlinkTarget
         livePhotoFile = value.livePhotoFile
         mountType = value.mountType
         name = value.name

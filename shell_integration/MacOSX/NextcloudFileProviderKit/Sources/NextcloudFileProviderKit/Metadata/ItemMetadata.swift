@@ -54,6 +54,16 @@ public protocol ItemMetadata: Equatable {
     ///
     var isLockFileOfLocalOrigin: Bool { get set }
 
+    ///
+    /// Files inside an app synced in folder mode: the file is executable. WebDAV has no mode bits, so this comes from the app's `.nc-bundle.json`.
+    ///
+    var isExecutable: Bool { get set }
+
+    ///
+    /// Symlinks inside an app synced in folder mode: the link target. Such links exist only in the app's `.nc-bundle.json`, not as server files.
+    ///
+    var symlinkTarget: String? { get set }
+
     var mountType: String { get set }
     var name: String { get set } // for unifiedSearch is the provider.id
     var note: String { get set }

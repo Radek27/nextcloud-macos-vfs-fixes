@@ -65,6 +65,11 @@ public struct BundleManifest: Codable, Equatable, Sendable {
     }
 
     public var version: Int = 1
+    ///
+    /// How the bundle is stored: `nil` for a package uploaded as a whole, ``BundleSync/folderLayout`` for an app the
+    /// system syncs file by file. A folder-mode manifest lists only the app, its links and its executable files.
+    ///
+    public var layout: String?
     public var entries: [String: Entry]
 
     public init(entries: [String: Entry]) {

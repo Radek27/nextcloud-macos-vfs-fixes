@@ -268,6 +268,34 @@ final class BundleSyncTests: NextcloudFileProviderKitTestCase {
         }
     }
 
+    /// An app the system sent whole is held as a package on this device, so it must stay one even though apps synced
+    /// in folder mode are presented as plain folders, and even after a listing rewrote its metadata.
+    func testAppSentWholeKeepsBeingPresentedAsPackage() async throws {
+        UserDefaults.standard.set(true, forKey: BundleSync.enabledDefaultsKey)
+        defer { UserDefaults.standard.removeObject(forKey: BundleSync.enabledDefaultsKey) }
+
+        let bundle = directory.appendingPathComponent("Test.app")
+        try BundleManifestTests.makeBundle(at: bundle)
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem, rootTrashItem: MockRemoteItem.rootTrashItem(account: Self.account))
+        let uploadError = await uploadNew(bundle, remoteInterface)
+        XCTAssertEqual(uploadError, .success)
+
+        let (item, error) = await Item.bundleItem(at: remotePath, parentItemIdentifier: .rootContainer, keepDownloaded: false, account: Self.account, remoteInterface: remoteInterface, dbManager: Self.dbManager, log: FileProviderLogMock())
+        XCTAssertNil(error)
+        let created = try XCTUnwrap(item)
+        XCTAssertTrue(created.contentType.conforms(to: .applicationBundle), "Got \(created.contentType)")
+
+        let listed = try XCTUnwrap(child("Test.app")).toItemMetadata(account: Self.account)
+        Self.dbManager.addItemMetadata(listed)
+        let relisted = Item(metadata: listed, parentItemIdentifier: .rootContainer, account: Self.account, remoteInterface: remoteInterface, dbManager: Self.dbManager, displayFileActions: false, remoteSupportsTrash: true, log: FileProviderLogMock())
+        XCTAssertTrue(relisted.contentType.conforms(to: .applicationBundle), "Got \(relisted.contentType)")
+
+        var other = listed
+        other.ocId = "app-created-as-folder"
+        let folderModeApp = Item(metadata: other, parentItemIdentifier: .rootContainer, account: Self.account, remoteInterface: remoteInterface, dbManager: Self.dbManager, displayFileActions: false, remoteSupportsTrash: true, log: FileProviderLogMock())
+        XCTAssertEqual(folderModeApp.contentType, .folder, "Other apps are still presented as folders while apps sync.")
+    }
+
     func testRestoreDownloadedBundleRemovesManifestAndRestoresLinks() throws {
         let bundle = directory.appendingPathComponent("Test.app")
         try BundleManifestTests.makeBundle(at: bundle)
