@@ -961,8 +961,10 @@ void ActivityListModel::activitiesReceived(const QJsonDocument &json, int status
     if (_refreshPending && !currentlyFetching()) {
         _refreshPending = false;
         slotRefreshActivity();
-    } else if (wasRefreshingNewest && !_refreshingNewest && !currentlyFetching() && canFetchMore({})) {
-        // The refresh came while a page was half loaded: finish that page (views ask only when rows arrive)
+    } else if (!_refreshingNewest && !_doneFetching && !currentlyFetching() && (wasRefreshingNewest || !activities.isEmpty())) {
+        // The page is not full yet (or a refresh came while it was half loaded): fetch its next part here.
+        // Views ask for more only when a new row shows up, and older activities that join groups already
+        // listed add none, so "Load older activities" looked like it did nothing.
         startFetchJob();
     }
 }

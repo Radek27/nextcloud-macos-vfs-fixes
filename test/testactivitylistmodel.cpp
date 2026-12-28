@@ -227,6 +227,30 @@ private Q_SLOTS:
         QCOMPARE(moreEntries(model), 0);
     }
 
+    // "Load older activities" fills the whole page itself: a part of it may add no new row to the view
+    // (its activities join groups already listed), and the view asks for more only when rows show up
+    void testLoadOlderFetchesTheWholePage()
+    {
+        const auto model = testingALM();
+        model->countFetchJobsOnly = true;
+        const auto now = QDateTime::currentDateTime();
+        model->ingestActivitiesForTest(fileActivitiesJson(50000, 150, now));
+        model->loadOlderActivities();
+        // (the test account is not connected, so the press itself sends nothing here)
+        model->fetchJobsStarted = 0;
+
+        // First half of the page: the next half is requested right away
+        model->receiveActivitiesForTest(QJsonDocument(QJsonObject{{u"ocs"_s, QJsonObject{{u"data"_s, fileActivitiesJson(49900, 50, now.addDays(-60))}}}}), 200);
+        QCOMPARE(model->fetchJobsStarted, 1);
+        QVERIFY(model->olderActivitiesAvailable());
+
+        // Second half: the page is full, so it stops until the next press
+        model->receiveActivitiesForTest(QJsonDocument(QJsonObject{{u"ocs"_s, QJsonObject{{u"data"_s, fileActivitiesJson(49850, 50, now.addDays(-61))}}}}), 200);
+        QCOMPARE(model->fetchJobsStarted, 1);
+        QCOMPARE(model->currentItem(), 49801);
+        QVERIFY(model->olderActivitiesAvailable());
+    }
+
     // Test receiving activity from local user action
     void testLocalSyncFileAction() {
         testActivityAdd(&TestingALM::addSyncFileItemToActivityList, testSyncFileItemActivity);

@@ -513,6 +513,10 @@ void TestingALM::startFetchJobWithNumActivities(const int numActivities)
 
 void TestingALM::startFetchJob()
 {
+    if (countFetchJobsOnly) {
+        ++fetchJobsStarted;
+        return;
+    }
     startFetchJobWithNumActivities();
 }
 

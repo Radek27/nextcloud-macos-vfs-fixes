@@ -97,6 +97,9 @@ public:
     {
         activitiesReceived(json, statusCode);
     }
+    // startFetchJob() only counts the requests instead of sending them
+    bool countFetchJobsOnly = false;
+    int fetchJobsStarted = 0;
 
 public Q_SLOTS:
     void startFetchJob() override;
