@@ -102,6 +102,7 @@ void FileProvider::configureXPC()
         // two must be injected together, not only when the user happens to
         // open the ignore-list settings UI.
         _xpc->setIgnoreList();
+        _xpc->setBundleSyncEnabled();
     } else {
         qCWarning(lcMacFileProvider) << "Could not initialise file provider XPC.";
     }

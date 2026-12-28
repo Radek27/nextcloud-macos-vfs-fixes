@@ -171,6 +171,54 @@
         </item>
        </layout>
       </item>
+      <item>
+       <widget class="QFrame" name="bundleSyncSeparator">
+        <property name="frameShape">
+         <enum>QFrame::Shape::HLine</enum>
+        </property>
+        <property name="frameShadow">
+         <enum>QFrame::Shadow::Plain</enum>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <layout class="QHBoxLayout" name="bundleSyncRow">
+        <item>
+         <widget class="QLabel" name="bundleSyncLabel">
+          <property name="text">
+           <string>Sync apps and packages</string>
+          </property>
+          <property name="buddy">
+           <cstring>bundleSyncCheckBox</cstring>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <spacer name="bundleSyncSpacer">
+          <property name="orientation">
+           <enum>Qt::Orientation::Horizontal</enum>
+          </property>
+         </spacer>
+        </item>
+        <item>
+         <widget class="OCC::SettingsSwitch" name="bundleSyncCheckBox"/>
+        </item>
+       </layout>
+      </item>
+      <item>
+       <layout class="QHBoxLayout" name="bundleSyncDescriptionRow">
+        <item>
+         <widget class="QLabel" name="bundleSyncDescriptionLabel">
+          <property name="text">
+           <string>Applications (.app) and documents that are packages (.pages, .numbers, .rtfd, …) are stored on the server as folders with a small extra file, so they keep working when downloaded to a Mac. Experimental; when off, they are not synced.</string>
+          </property>
+          <property name="wordWrap">
+           <bool>true</bool>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </item>
      </layout>
     </widget>
    </item>
@@ -341,6 +389,7 @@
   <tabstop>autostartCheckBox</tabstop>
   <tabstop>monoIconsCheckBox</tabstop>
   <tabstop>fileProviderCheckBox</tabstop>
+  <tabstop>bundleSyncCheckBox</tabstop>
   <tabstop>serverNotificationsCheckBox</tabstop>
   <tabstop>chatNotificationsCheckBox</tabstop>
   <tabstop>callNotificationsCheckBox</tabstop>

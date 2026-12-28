@@ -292,6 +292,112 @@ public extension Item {
         return (fpItem, nil)
     }
 
+    ///
+    /// Upload a new bundle (package) as a server folder plus manifest, see ``BundleSync``.
+    ///
+    private static func createBundle(
+        itemTemplate: NSFileProviderItem,
+        contents url: URL,
+        remotePath: String,
+        parentItemIdentifier: NSFileProviderItemIdentifier,
+        parentKeepDownloaded: Bool,
+        domain: NSFileProviderDomain?,
+        account: Account,
+        remoteInterface: RemoteInterface,
+        progress: Progress,
+        dbManager: FilesDatabaseManager,
+        log: any FileProviderLogging
+    ) async -> (Item?, Error?) {
+        let logger = FileProviderLogger(category: "Item", log: log)
+
+        // A folder with this name on the server is usually the same bundle synced before bundle sync was turned on:
+        // adopt it and send only the differences, instead of uploading everything only to find the name taken.
+        let (_, existing, _, lookupError) = await remoteInterface.enumerate(remotePath: remotePath, depth: .target, showHiddenFiles: true, includeHiddenFiles: [], requestBody: nil, account: account, options: .init(), taskHandler: { _ in })
+        let existsAsFolder = lookupError == .success && existing.first?.directory == true
+        if lookupError == .success, !existsAsFolder {
+            logger.error("A file already has the bundle's name on the server.", [.name: itemTemplate.filename])
+            return await (nil, NKError(errorCode: 405, errorDescription: "").fileProviderError(
+                handlingCollisionAgainstItemInRemotePath: remotePath,
+                dbManager: dbManager,
+                remoteInterface: remoteInterface,
+                log: log
+            ))
+        }
+        if existsAsFolder {
+            logger.info("Adopting the existing server folder as the bundle.", [.name: itemTemplate.filename])
+        }
+
+        let outcome = if existsAsFolder {
+            await BundleSync.adopt(bundleAt: url, to: remotePath, itemIdentifier: itemTemplate.itemIdentifier.rawValue, account: account, remoteInterface: remoteInterface, dbManager: dbManager, progress: progress, log: log)
+        } else {
+            await BundleSync.Outcome(error: BundleSync.uploadNew(bundleAt: url, to: remotePath, itemIdentifier: itemTemplate.itemIdentifier.rawValue, account: account, remoteInterface: remoteInterface, dbManager: dbManager, progress: progress, log: log))
+        }
+
+        guard outcome.error == .success else {
+            logger.error("Could not upload bundle.", [.name: itemTemplate.filename, .error: outcome.error])
+            return await (nil, outcome.error.fileProviderError(
+                handlingCollisionAgainstItemInRemotePath: remotePath,
+                dbManager: dbManager,
+                remoteInterface: remoteInterface,
+                log: log
+            ))
+        }
+
+        return await bundleItem(at: remotePath, parentItemIdentifier: parentItemIdentifier, keepDownloaded: parentKeepDownloaded, serverHasMore: outcome.serverHasMore, account: account, remoteInterface: remoteInterface, dbManager: dbManager, log: log)
+    }
+
+    ///
+    /// Read a bundle's server folder after an upload and store it as an uploaded, downloaded item.
+    ///
+    internal static func bundleItem(
+        at remotePath: String,
+        parentItemIdentifier: NSFileProviderItemIdentifier,
+        keepDownloaded: Bool,
+        serverHasMore: Bool = false,
+        account: Account,
+        remoteInterface: RemoteInterface,
+        dbManager: FilesDatabaseManager,
+        log: any FileProviderLogging
+    ) async -> (Item?, Error?) {
+        let logger = FileProviderLogger(category: "Item", log: log)
+
+        let (_, files, _, readError) = await remoteInterface.enumerate(remotePath: remotePath, depth: .target, showHiddenFiles: true, includeHiddenFiles: [], requestBody: nil, account: account, options: .init(), taskHandler: { _ in })
+
+        guard readError == .success else {
+            logger.error("Could not read uploaded bundle.", [.url: remotePath, .error: readError])
+            return (nil, readError.fileProviderError ?? NSFileProviderError(.cannotSynchronize))
+        }
+
+        guard var (bundle, _, _) = await files.toSendableDirectoryMetadata(account: account, directoryToRead: remotePath), !bundle.ocId.isEmpty else {
+            logger.error("Could not resolve metadata of uploaded bundle.", [.url: remotePath])
+            return (nil, NSFileProviderError(.cannotSynchronize))
+        }
+
+        // When the server holds files the local bundle lacks, the local copy is not the full bundle: the system is asked
+        // to fetch it again (see `Item.shouldFetchContent`).
+        bundle.downloaded = !serverHasMore
+        bundle.uploaded = true
+        bundle.keepDownloaded = keepDownloaded
+        bundle.fileProviderContentVersion = bundle.etag
+        dbManager.addItemMetadata(bundle)
+
+        let displayFileActions = await Item.typeHasApplicableContextMenuItems(account: account, remoteInterface: remoteInterface, candidate: bundle.contentType)
+
+        let item = await Item(
+            metadata: bundle,
+            parentItemIdentifier: parentItemIdentifier,
+            account: account,
+            remoteInterface: remoteInterface,
+            dbManager: dbManager,
+            displayFileActions: displayFileActions,
+            remoteSupportsTrash: remoteInterface.supportsTrash(account: account),
+            log: log,
+            shouldFetchContent: serverHasMore
+        )
+
+        return (item, nil)
+    }
+
     static func create(
         basedOn itemTemplate: NSFileProviderItem,
         fields _: NSFileProviderItemFields = NSFileProviderItemFields(),
@@ -396,6 +502,23 @@ public extension Item {
         // `NSFileProviderError(.excludedFromSync)`), and tell the user via the activity view.
         // Tracked at https://github.com/nextcloud/desktop/issues/9827.
         // A package on the ignore list is excluded here too, but without the warning.
+
+        // With bundle sync switched on, a bundle is stored on the server as a folder plus a manifest (see BundleSync).
+        if itemTemplate.isBundleOrPackage, BundleSync.isEnabled, !isOnIgnoreList, let url {
+            return await Self.createBundle(
+                itemTemplate: itemTemplate,
+                contents: url,
+                remotePath: parentItemRemotePath + "/" + itemTemplate.filename,
+                parentItemIdentifier: parentItemIdentifier,
+                parentKeepDownloaded: parentKeepDownloaded,
+                domain: domain,
+                account: account,
+                remoteInterface: remoteInterface,
+                progress: progress,
+                dbManager: dbManager,
+                log: log
+            )
+        }
 
         if itemTemplate.isBundleOrPackage {
             logger.info("Refusing to sync bundle or package because this is not supported.", [.name: itemTemplate.filename])

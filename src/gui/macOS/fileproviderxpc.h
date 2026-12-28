@@ -45,6 +45,8 @@ public Q_SLOTS:
     void unauthenticateFileProviderDomain(const QString &fileProviderDomainIdentifier) const;
 
     void setIgnoreList() const;
+    //! Send the "sync app bundles" setting to every connected domain.
+    void setBundleSyncEnabled() const;
 
 private Q_SLOTS:
     void slotAccountStateChanged(AccountState::State state) const;

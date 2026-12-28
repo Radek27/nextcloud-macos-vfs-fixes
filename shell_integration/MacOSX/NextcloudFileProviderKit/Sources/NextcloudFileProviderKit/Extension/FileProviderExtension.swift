@@ -436,7 +436,7 @@ import OSLog
             completionHandler(
                 item ?? itemTemplate,
                 NSFileProviderItemFields(),
-                false,
+                item?.shouldFetchContent ?? false,
                 error
             )
         }
@@ -588,7 +588,7 @@ import OSLog
             }
 
             logger.debug("Calling item modification completion handler.", [.item: item.itemIdentifier, .name: item.filename, .error: error])
-            completionHandler(modifiedItem ?? item, [], false, error)
+            completionHandler(modifiedItem ?? item, [], modifiedItem?.shouldFetchContent ?? false, error)
         }
 
         return progress

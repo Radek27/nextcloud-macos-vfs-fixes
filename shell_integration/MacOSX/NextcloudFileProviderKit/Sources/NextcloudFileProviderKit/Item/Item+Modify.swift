@@ -590,7 +590,11 @@ public extension Item {
             && !changedFields.contains(.contents)
             && (isUploaded || !metadata.etag.isEmpty)
 
-        if isBundleOrPackage, !isTrashingPackageOnServer {
+        // With bundle sync switched on, a bundle is handled like a folder (rename, move, trash) and its changed
+        // contents are sent with BundleSync below. A bundle on the ignore list stays excluded.
+        let syncsBundle = isBundleOrPackage && BundleSync.isEnabled && !sourceIsExcluded
+
+        if isBundleOrPackage, !isTrashingPackageOnServer, !syncsBundle {
             logger.info("Refusing to sync modification of bundle/package — feature not supported.", [.name: filename])
 
             let staysExcluded = sourceIsExcluded && changedFields.isDisjoint(with: [.filename, .parentItemIdentifier])
@@ -895,6 +899,40 @@ public extension Item {
 
                 modifiedItem = renameModifiedItem
             }
+        }
+
+        if syncsBundle, changedFields.contains(.contents), newParentItemIdentifier != .trashContainer {
+            guard let newContents else {
+                logger.error("Bundle contents changed but no contents were given.", [.item: modifiedItem])
+                return (nil, NSFileProviderError(.cannotSynchronize))
+            }
+
+            let outcome = await BundleSync.uploadChanges(
+                bundleAt: newContents,
+                to: newServerUrlFileName,
+                itemIdentifier: modifiedItem.itemIdentifier.rawValue,
+                account: account,
+                remoteInterface: remoteInterface,
+                dbManager: dbManager,
+                progress: progress,
+                log: logger.log
+            )
+
+            guard outcome.error == .success else {
+                logger.error("Could not upload bundle changes.", [.item: modifiedItem, .error: outcome.error])
+                return (nil, outcome.error.fileProviderError ?? NSFileProviderError(.cannotSynchronize))
+            }
+
+            return await Self.bundleItem(
+                at: newServerUrlFileName,
+                parentItemIdentifier: newParentItemIdentifier,
+                keepDownloaded: modifiedItem.metadata.keepDownloaded,
+                serverHasMore: outcome.serverHasMore,
+                account: account,
+                remoteInterface: remoteInterface,
+                dbManager: dbManager,
+                log: logger.log
+            )
         }
 
         guard !isFolder else {

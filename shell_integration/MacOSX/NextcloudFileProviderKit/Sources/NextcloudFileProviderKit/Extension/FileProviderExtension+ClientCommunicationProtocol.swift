@@ -57,6 +57,14 @@ extension FileProviderExtension: ClientCommunicationProtocol {
         applySyncPaused(paused)
     }
 
+    public func setBundleSyncEnabled(_ enabled: Bool) {
+        guard BundleSync.isEnabled != enabled else {
+            return
+        }
+        logger.info(enabled ? "Bundle sync turned on." : "Bundle sync turned off.")
+        UserDefaults.standard.set(enabled, forKey: BundleSync.enabledDefaultsKey)
+    }
+
     public func processFileIdsChanged(_ fileIds: [NSNumber], completionHandler: ((Bool) -> Void)?) {
         guard let completionHandler else {
             logger.error("Cannot process file ID changes, completion handler is nil.")

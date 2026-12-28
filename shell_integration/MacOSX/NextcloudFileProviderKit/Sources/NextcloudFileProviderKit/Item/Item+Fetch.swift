@@ -219,6 +219,10 @@ public extension Item {
                     domain: domain,
                     progress: progress
                 )
+                // A bundle stored by BundleSync carries a manifest: rebuild links, permissions and attributes from it.
+                if isBundleOrPackage {
+                    BundleSync.restoreDownloadedBundle(at: localPath, log: logger.log)
+                }
             } catch {
                 logger.error("Could not fetch directory contents.", [.item: ocId, .error: error])
 

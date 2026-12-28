@@ -138,6 +138,7 @@ bool FileProviderXPC::reconnectFileProviderDomain(const QString &fileProviderDom
 
     if (!clientCommConnections.isEmpty()) {
         setIgnoreList();
+        setBundleSyncEnabled();
     }
 
     return clientCommConnections.contains(fileProviderDomainIdentifier);
@@ -222,6 +223,7 @@ void FileProviderXPC::slotAccountStateChanged(const AccountState::State state) c
         // `ignoredFiles` is still `nil`, so a domain that comes online after
         // startup needs both halves of the configuration, not just the one.
         setIgnoreList();
+        setBundleSyncEnabled();
     }
     // In the other states File Provider will by itself figure out the connection issue.
 }
@@ -370,6 +372,17 @@ void FileProviderXPC::setIgnoreList() const
         const auto clientCommConnection = _clientCommConnections.value(fileProviderDomainIdentifier);
         const auto service = (__bridge NSObject<ClientCommunicationProtocol> *)clientCommConnection.clientCommunicationService;
         [service setIgnoreList:nsPatterns];
+    }
+}
+
+void FileProviderXPC::setBundleSyncEnabled() const
+{
+    const auto enabled = ConfigFile().macFileProviderSyncBundles();
+    for (const auto &fileProviderDomainIdentifier : _clientCommConnections.keys()) {
+        qCInfo(lcFileProviderXPC) << "Bundle sync" << (enabled ? "on" : "off") << "for file provider domain" << fileProviderDomainIdentifier;
+        const auto clientCommConnection = _clientCommConnections.value(fileProviderDomainIdentifier);
+        const auto service = (__bridge NSObject<ClientCommunicationProtocol> *)clientCommConnection.clientCommunicationService;
+        [service setBundleSyncEnabled:enabled];
     }
 }
 

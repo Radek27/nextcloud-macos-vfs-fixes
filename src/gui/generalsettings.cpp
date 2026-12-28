@@ -21,6 +21,7 @@
 #include "folderman.h"
 #include "macOS/fileprovider.h"
 #include "macOS/fileprovidersettingscontroller.h"
+#include "macOS/fileproviderxpc.h"
 #endif
 
 #include <QAbstractButton>
@@ -87,6 +88,10 @@ GeneralSettings::GeneralSettings(QWidget *parent)
                 this, &GeneralSettings::loadMiscSettings);
         connect(fpSettingsController, &Mac::FileProviderSettingsController::operationInProgressChanged,
                 this, &GeneralSettings::loadMiscSettings);
+        connect(_ui->bundleSyncCheckBox, &QAbstractButton::clicked, this, [](bool checked) {
+            ConfigFile().setMacFileProviderSyncBundles(checked);
+            Mac::FileProvider::instance()->xpc()->setBundleSyncEnabled();
+        });
     } else {
         // macOS 13 Ventura (feature unsupported) or branding that bans virtual files.
         _ui->fileProviderGroupBox->setVisible(false);
@@ -138,6 +143,10 @@ void GeneralSettings::loadMiscSettings()
         _ui->fileProviderCheckBox->setEnabled(!fpOperationInProgress && !enforcedOff);
         _ui->fileProviderLabel->setEnabled(!fpOperationInProgress && !enforcedOff);
         _ui->fileProviderEnforcedLabel->setVisible(enforcedOff);
+        const auto fileProviderOn = fpSettingsController->fileProviderModeEnabled();
+        _ui->bundleSyncCheckBox->setChecked(cfgFile.macFileProviderSyncBundles());
+        _ui->bundleSyncCheckBox->setEnabled(fileProviderOn && !fpOperationInProgress);
+        _ui->bundleSyncLabel->setEnabled(fileProviderOn && !fpOperationInProgress);
         if (enforcedOff) {
             SettingsPanelStyle::applyManagedLabelStyle(_ui->fileProviderEnforcedLabel);
             _ui->fileProviderEnforcedLabel->setText(cfgFile.sourceLabel(QStringLiteral("virtualFilesMode")));
@@ -326,6 +335,7 @@ void GeneralSettings::customizeStyle()
     // zero the rest. Done after apply() so it is not overwritten.
     const auto rowLeftMargin = _ui->fileProviderRow->contentsMargins().left();
     _ui->fileProviderDescriptionRow->setContentsMargins(rowLeftMargin, 0, 0, 0);
+    _ui->bundleSyncDescriptionRow->setContentsMargins(_ui->bundleSyncRow->contentsMargins().left(), 0, 0, 0);
 }
 
 } // namespace OCC

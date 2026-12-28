@@ -233,6 +233,19 @@ void ConfigFile::setShowCallNotifications(bool show)
     settings.sync();
 }
 
+bool ConfigFile::macFileProviderSyncBundles() const
+{
+    const QSettings settings(configFile(), QSettings::IniFormat);
+    return settings.value(macFileProviderSyncBundlesC, false).toBool();
+}
+
+void ConfigFile::setMacFileProviderSyncBundles(bool enabled)
+{
+    QSettings settings(configFile(), QSettings::IniFormat);
+    settings.setValue(macFileProviderSyncBundlesC, enabled);
+    settings.sync();
+}
+
 bool ConfigFile::showQuotaWarningNotifications() const
 {
     const QSettings settings(configFile(), QSettings::IniFormat);

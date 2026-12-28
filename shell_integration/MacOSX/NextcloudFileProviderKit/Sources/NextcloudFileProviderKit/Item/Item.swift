@@ -486,6 +486,12 @@ public final class Item: NSObject, NSFileProviderItem, Sendable {
 
     let logger: FileProviderLogger
 
+    ///
+    /// Passed to the system with a created or modified item: the server holds content the local copy lacks
+    /// (a bundle adopted from or kept on the server), so the system should fetch it again.
+    ///
+    public let shouldFetchContent: Bool
+
     public required init(
         metadata: SendableItemMetadata,
         parentItemIdentifier: NSFileProviderItemIdentifier,
@@ -494,8 +500,10 @@ public final class Item: NSObject, NSFileProviderItem, Sendable {
         dbManager: FilesDatabaseManager,
         displayFileActions: Bool,
         remoteSupportsTrash: Bool,
-        log: any FileProviderLogging
+        log: any FileProviderLogging,
+        shouldFetchContent: Bool = false
     ) {
+        self.shouldFetchContent = shouldFetchContent
         self.metadata = metadata
         self.parentItemIdentifier = parentItemIdentifier
         self.account = account

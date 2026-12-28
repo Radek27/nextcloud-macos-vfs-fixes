@@ -53,6 +53,13 @@
 - (void)setSyncPaused:(BOOL)paused;
 
 /**
+ * @brief Sync app bundles and packages (.app, .pages, …) as folders plus a manifest, as chosen in the app's settings.
+ *
+ * Sent on every connection and when the setting changes. While off, bundles are excluded from sync.
+ */
+- (void)setBundleSyncEnabled:(BOOL)enabled;
+
+/**
  * @brief Process numeric WebDAV file IDs received from notify-push.
  *
  * An empty array represents a legacy notification without file IDs and must trigger a refresh.

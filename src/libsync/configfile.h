@@ -190,6 +190,10 @@ public:
     [[nodiscard]] bool showCallNotifications() const;
     void setShowCallNotifications(bool show);
 
+    /// macOS File Provider: sync app bundles and packages (.app, .pages, …) as folders plus a manifest. Off by default.
+    [[nodiscard]] bool macFileProviderSyncBundles() const;
+    void setMacFileProviderSyncBundles(bool enabled);
+
     [[nodiscard]] bool showQuotaWarningNotifications() const;
     void setShowQuotaWarningNotifications(bool show);
 
@@ -345,6 +349,7 @@ public:
     static constexpr char optionalServerNotificationsC[] = "optionalServerNotifications";
     static constexpr char promptDeleteC[] = "promptDeleteAllFiles";
     static constexpr char showCallNotificationsC[] = "showCallNotifications";
+    static constexpr char macFileProviderSyncBundlesC[] = "macFileProviderSyncBundles";
     static constexpr char showQuotaWarningNotificationsC[] = "showQuotaWarningNotifications";
     static constexpr char showChatNotificationsC[] = "showChatNotifications";
     static constexpr char showInExplorerNavigationPaneC[] = "showInExplorerNavigationPane";
