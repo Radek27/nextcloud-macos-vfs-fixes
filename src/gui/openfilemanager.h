@@ -13,4 +13,10 @@ namespace OCC {
  * @ingroup gui
  */
 void showInFileManager(const QString &localPath);
+
+/**
+ * @brief The path itself if it exists, otherwise its nearest existing parent folder; empty if none exists.
+ * @ingroup gui
+ */
+QString nearestExistingPath(const QString &localPath);
 }

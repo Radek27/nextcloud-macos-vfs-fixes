@@ -6,15 +6,37 @@
 
 #include "openfilemanager.h"
 #include "common/utility.h"
+#include <QApplication>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFileInfo>
+#include <QLoggingCategory>
+#include <QOperatingSystemVersion>
 #include <QProcess>
 #include <QSettings>
-#include <QDir>
+#include <QThreadPool>
 #include <QUrl>
-#include <QDesktopServices>
-#include <QApplication>
-#include <QOperatingSystemVersion>
 
 namespace OCC {
+
+Q_LOGGING_CATEGORY(lcOpenFileManager, "nextcloud.gui.openfilemanager", QtInfoMsg)
+
+QString nearestExistingPath(const QString &localPath)
+{
+    auto path = QDir::cleanPath(localPath);
+    while (!path.isEmpty()) {
+        const QFileInfo info(path);
+        if (info.exists() || info.isSymLink()) {
+            return path;
+        }
+        const auto parent = info.path();
+        if (parent == path) {
+            break;
+        }
+        path = parent;
+    }
+    return QString();
+}
 
 // according to the QStandardDir impl from Qt5
 static QStringList xdgDataDirs()
@@ -108,7 +130,21 @@ void showInFileManager(const QString &localPath)
             p.waitForFinished(5000);
         }
     } else if (Utility::isMac()) {
-        QProcess::startDetached("/usr/bin/open", {"-R", localPath});
+        // A file from an older activity may have been moved or deleted since; "open -R" then does nothing at all.
+        // Looking up a path in a File Provider domain can wait for the extension, so this runs off the main thread.
+        QThreadPool::globalInstance()->start([localPath] {
+            const auto existingPath = nearestExistingPath(localPath);
+            if (existingPath.isEmpty()) {
+                qCWarning(lcOpenFileManager) << "Could not show the item in Finder, no part of its path exists:" << localPath;
+                return;
+            }
+            if (existingPath != QDir::cleanPath(localPath)) {
+                qCInfo(lcOpenFileManager) << "The item is no longer at its path, opening the nearest existing folder instead:" << existingPath;
+                QProcess::startDetached("/usr/bin/open", {existingPath});
+                return;
+            }
+            QProcess::startDetached("/usr/bin/open", {"-R", existingPath});
+        });
     } else {
         QString app;
         QStringList args;
