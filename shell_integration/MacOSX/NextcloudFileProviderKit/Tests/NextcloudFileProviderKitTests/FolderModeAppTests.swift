@@ -273,9 +273,11 @@ final class FolderModeAppTests: NextcloudFileProviderKitTestCase {
         XCTAssertTrue(item.contentType.conforms(to: .bundle))
     }
 
-    func testLinkOutsideAppStaysUnsupported() async {
+    func testLinkOutsideAppIsExcludedFromSync() async {
+        // Excluded, the link stays on this Mac and the system stops asking to create it.
         let (_, error) = await create(Template("Loose", parent: .rootContainer, type: .symbolicLink, target: "x"))
-        XCTAssertEqual((error as NSError?)?.code, NSFeatureUnsupportedError)
+        XCTAssertEqual((error as? NSFileProviderError)?.code, .excludedFromSync)
+        XCTAssertNil(child("Loose"))
     }
 
     func testAppIsRefusedWhenBundleSyncIsOff() async {

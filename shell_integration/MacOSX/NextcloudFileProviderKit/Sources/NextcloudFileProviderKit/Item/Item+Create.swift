@@ -564,10 +564,9 @@ public extension Item {
             if BundleSync.isEnabled, !isOnIgnoreList, BundleSync.folderModeAppRoot(of: parentItemRemotePath, account: account) != nil {
                 return await Self.createFolderModeLink(itemTemplate: itemTemplate, parentItemRemotePath: parentItemRemotePath, parentKeepDownloaded: parentKeepDownloaded, account: account, remoteInterface: remoteInterface, dbManager: dbManager, log: log)
             }
-            logger.error(
-                "Cannot create item \(tempId), symbolic links not supported."
-            )
-            return (nil, NSError(domain: NSCocoaErrorDomain, code: NSFeatureUnsupportedError))
+            // Excluded, the link stays on this Mac and the system stops asking to create it.
+            logger.info("Excluding a symbolic link from sync because links are synced only inside apps.", [.name: itemTemplate.filename])
+            return await Item.createIgnored(basedOn: itemTemplate, parentItemRemotePath: parentItemRemotePath, contents: url, account: account, remoteInterface: remoteInterface, progress: progress, dbManager: dbManager, log: log)
         }
 
         // The system creates an app as a plain folder, without contents, and then each item inside it. With bundle
