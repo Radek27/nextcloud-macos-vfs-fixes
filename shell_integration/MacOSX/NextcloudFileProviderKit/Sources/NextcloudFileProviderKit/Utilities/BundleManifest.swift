@@ -31,7 +31,7 @@ public struct BundleManifest: Codable, Equatable, Sendable {
     /// Extended attributes that are per Mac or per download and must not travel with the bundle.
     ///
     static let skippedAttributes: Set<String> = ["com.apple.quarantine", "com.apple.provenance", "com.apple.lastuseddate#PS", "com.apple.macl"]
-    static let skippedAttributePrefixes = ["com.apple.metadata:kMDLabel_"]
+    static let skippedAttributePrefixes = ["com.apple.metadata:kMDLabel_", "com.apple.fileprovider."]
 
     public enum Kind: String, Codable, Sendable {
         case file
@@ -180,7 +180,7 @@ public struct BundleManifest: Codable, Equatable, Sendable {
             }
             var value = Data(count: valueSize)
             let read = value.withUnsafeMutableBytes { getxattr(path, name, $0.baseAddress, valueSize, 0, XATTR_NOFOLLOW) }
-            if read >= 0 {
+            if read >= 0, !isSkipped(attribute: name, value: value.prefix(read)) {
                 result[name] = value.prefix(read)
             }
         }
@@ -189,6 +189,21 @@ public struct BundleManifest: Codable, Equatable, Sendable {
 
     static func isSkipped(attribute name: String) -> Bool {
         skippedAttributes.contains(name) || skippedAttributePrefixes.contains { name.hasPrefix($0) }
+    }
+
+    ///
+    /// Inside the synced folder the system marks every package folder as a bundle (the `kHasBundle` Finder flag).
+    /// Finder information that says nothing else is that mark, not part of the bundle.
+    ///
+    static func isSkipped(attribute name: String, value: Data) -> Bool {
+        if isSkipped(attribute: name) {
+            return true
+        }
+        guard name == "com.apple.FinderInfo" else {
+            return false
+        }
+        let hasBundleFlag: UInt8 = 0x20
+        return value.enumerated().allSatisfy { index, byte in byte == 0 || (index == 8 && byte == hasBundleFlag) }
     }
 
     // MARK: - Restoring a downloaded bundle
@@ -242,7 +257,8 @@ public struct BundleManifest: Codable, Equatable, Sendable {
                     }
             }
 
-            for (name, value) in entry.xattrs ?? [:] {
+            // Manifests written before these attributes were skipped may still hold them.
+            for (name, value) in entry.xattrs ?? [:] where !Self.isSkipped(attribute: name, value: value) {
                 let result = value.withUnsafeBytes { setxattr(itemPath, name, $0.baseAddress, value.count, 0, XATTR_NOFOLLOW) }
                 if result != 0 {
                     problems.append("could not set \(name) on \(relativePath)")

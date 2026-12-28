@@ -160,4 +160,40 @@ final class BundleManifestTests: XCTestCase {
 
         XCTAssertNil(BundleManifest.extendedAttributes(atPath: file.path)["com.apple.quarantine"])
     }
+
+    private static func finderInfo(flags: UInt16) -> Data {
+        var info = Data(count: 32)
+        info[8] = UInt8(flags >> 8)
+        info[9] = UInt8(flags & 0xFF)
+        return info
+    }
+
+    private static func set(_ name: String, _ value: Data, on url: URL) {
+        _ = value.withUnsafeBytes { setxattr(url.path, name, $0.baseAddress, value.count, 0, 0) }
+    }
+
+    func testMarkersTheFileProviderAddsAreSkipped() throws {
+        // Inside the synced folder the system marks every package folder as a bundle and adds its own attributes.
+        let marked = directory.appendingPathComponent("Marked.xpc")
+        try FileManager.default.createDirectory(at: marked, withIntermediateDirectories: true)
+        Self.set("com.apple.fileprovider.fpfs#P", Data([1, 0, 0, 0]), on: marked)
+        Self.set("com.apple.FinderInfo", Self.finderInfo(flags: 0x2000), on: marked)
+        XCTAssertEqual(BundleManifest.extendedAttributes(atPath: marked.path), [:])
+
+        // Finder information that says more than "bundle", such as a custom icon, travels with the bundle.
+        let custom = directory.appendingPathComponent("Custom.xpc")
+        try FileManager.default.createDirectory(at: custom, withIntermediateDirectories: true)
+        Self.set("com.apple.FinderInfo", Self.finderInfo(flags: 0x2400), on: custom)
+        XCTAssertNotNil(BundleManifest.extendedAttributes(atPath: custom.path)["com.apple.FinderInfo"])
+    }
+
+    func testMarkersInAnOlderManifestAreNotRestored() throws {
+        let root = directory.appendingPathComponent("Old.framework")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let manifest = BundleManifest(entries: ["." : .init(type: .dir, mode: 0o755, xattrs: ["com.apple.fileprovider.fpfs#P": Data([1, 0, 0, 0]), "com.apple.FinderInfo": Self.finderInfo(flags: 0x2000)])])
+
+        XCTAssertEqual(manifest.apply(to: root), [])
+        XCTAssertEqual(BundleManifest.extendedAttributes(atPath: root.path), [:])
+        XCTAssertEqual(getxattr(root.path, "com.apple.fileprovider.fpfs#P", nil, 0, 0, XATTR_NOFOLLOW), -1)
+    }
 }
