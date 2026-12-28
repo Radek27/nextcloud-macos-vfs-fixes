@@ -810,6 +810,8 @@ void User::slotFileProviderItemExcludedFromSync(const QString &domainIdentifier,
     activity._subject = tr("“%1” was not synchronized").arg(fileName);
     activity._message = reason;
     activity._link = relativePath;
+    // The item stays on this Mac; its path relative to the domain root lets the file menu open and reveal it.
+    activity._file = relativePath;
     const auto currentDateTime = QDateTime::currentDateTime();
     activity._dateTime = QDateTime::fromString(currentDateTime.toString(), Qt::ISODate);
     activity._expireAtMsecs = currentDateTime.addMSecs(activityDefaultExpirationTimeMsecs).toMSecsSinceEpoch();
