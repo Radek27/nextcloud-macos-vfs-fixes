@@ -1204,6 +1204,87 @@ final class RemoteChangePropagationTests: NextcloudFileProviderKitTestCase {
         XCTAssertEqual(Self.dbManager.itemMetadata(ocId: file.identifier)?.serverUrl, Self.account.davFilesUrl + "/A")
     }
 
+    // MARK: - Folders deleted on the server
+
+    /// A visited folder `parent` holding the visited folder `gone`, which holds the downloaded file `f.txt` and the
+    /// visited folder `sub` with the downloaded file `g.txt`. On the server `gone` is deleted, and a change
+    /// notification names `parent` and `gone`.
+    private func deleteVisitedFolderWithDownloadedFiles() -> (parent: MockRemoteItem, gone: MockRemoteItem, file: MockRemoteItem, sub: MockRemoteItem, nestedFile: MockRemoteItem) {
+        let tracker = Self.dbManager.workingSetSignals
+        _ = tracker.scanStarted()
+        _ = tracker.scanFinished()
+        _ = tracker.releaseHeldBackFolders()
+
+        let parent = makeFolder(name: "parent", parent: rootItem, etag: "parent-v1")
+        let gone = makeFolder(name: "gone", parent: parent, etag: "gone-v1")
+        let file = makeFile(name: "f.txt", parent: gone, etag: "f-v1")
+        let sub = makeFolder(name: "sub", parent: gone, etag: "sub-v1")
+        let nestedFile = makeFile(name: "g.txt", parent: sub, etag: "g-v1")
+        seed(rootItem, visitedDirectory: true)
+        seed(parent, visitedDirectory: true)
+        seed(gone, visitedDirectory: true)
+        seed(file, downloaded: true)
+        seed(sub, visitedDirectory: true)
+        seed(nestedFile, downloaded: true)
+
+        parent.children.removeAll { $0 === gone }
+        parent.versionIdentifier = "parent-v2"
+
+        tracker.recordSignal(folders: [parent.identifier, gone.identifier])
+        return (parent, gone, file, sub, nestedFile)
+    }
+
+    /// The system removes a deleted folder only once it is empty, and asks for each item it still holds in there.
+    /// Reporting the folder alone left it on the device for good, because its downloaded files still existed for
+    /// the extension and the folder's row was removed after the report.
+    func testFolderDeletedOnTheServerIsReportedWithEverythingBelowIt() async throws {
+        let (_, gone, file, sub, nestedFile) = deleteVisitedFolderWithDownloadedFiles()
+
+        let observer = try await runWorkingSetChanges(MockRemoteInterface(account: Self.account, rootItem: rootItem))
+
+        XCTAssertNil(observer.error)
+        XCTAssertEqual(
+            Set(observer.deletedItemIdentifiers.map(\.rawValue)),
+            [gone.identifier, file.identifier, sub.identifier, nestedFile.identifier]
+        )
+
+        for item in [file, sub, nestedFile] {
+            XCTAssertNotEqual(Self.dbManager.itemMetadata(ocId: item.identifier)?.deleted, false, "\(item.name) must no longer exist for the extension.")
+        }
+    }
+
+    /// An item moved out of the folder before the folder was deleted is listed at its new location by the same scan
+    /// and stays.
+    func testItemMovedOutOfAFolderDeletedOnTheServerIsNotDeleted() async throws {
+        let (parent, gone, file, _, _) = deleteVisitedFolderWithDownloadedFiles()
+        gone.children.removeAll { $0 === file }
+        file.parent = parent
+        file.remotePath = parent.remotePath + "/" + file.name
+        parent.children.append(file)
+
+        let observer = try await runWorkingSetChanges(MockRemoteInterface(account: Self.account, rootItem: rootItem))
+
+        XCTAssertNil(observer.error)
+        XCTAssertTrue(observer.deletedItemIdentifiers.map(\.rawValue).contains(gone.identifier))
+        XCTAssertFalse(observer.deletedItemIdentifiers.map(\.rawValue).contains(file.identifier), "A file the scan found elsewhere must not be reported deleted.")
+        XCTAssertEqual(Self.dbManager.itemMetadata(ocId: file.identifier)?.deleted, false)
+    }
+
+    /// A file below the deleted folder still waiting for its upload keeps its row, as local changes are not lost.
+    func testFileWithPendingUploadBelowAFolderDeletedOnTheServerIsKept() async throws {
+        let (_, gone, file, _, _) = deleteVisitedFolderWithDownloadedFiles()
+        var uploading = try XCTUnwrap(Self.dbManager.itemMetadata(ocId: file.identifier))
+        uploading.status = Status.inUpload.rawValue
+        Self.dbManager.addItemMetadata(uploading)
+
+        let observer = try await runWorkingSetChanges(MockRemoteInterface(account: Self.account, rootItem: rootItem))
+
+        XCTAssertNil(observer.error)
+        XCTAssertTrue(observer.deletedItemIdentifiers.map(\.rawValue).contains(gone.identifier))
+        XCTAssertFalse(observer.deletedItemIdentifiers.map(\.rawValue).contains(file.identifier))
+        XCTAssertEqual(Self.dbManager.itemMetadata(ocId: file.identifier)?.deleted, false)
+    }
+
     ///
     /// Benchmark: a listing with many visited subfolders in an account with many downloaded files. Checking each
     /// subfolder for materialised descendants must not search every materialised item, or a scan of a large

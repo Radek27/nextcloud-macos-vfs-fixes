@@ -406,16 +406,32 @@ extension Enumerator {
         accumulatedDeletions.removeAll { survivingOcIds.contains($0.ocId) }
 
         var reportedDeletions = [SendableItemMetadata]()
-        for deletedMetadata in accumulatedDeletions {
+        var reportedDeletionIds = Set<String>()
+        for deletedMetadata in accumulatedDeletions where !reportedDeletionIds.contains(deletedMetadata.ocId) {
             if deletedMetadata.status >= Status.inUpload.rawValue {
                 logger.info("Skipping deletion of item with pending upload.", [.item: deletedMetadata.ocId])
                 continue
             }
+
+            // The system removes a deleted folder only once it is empty, and asks for each item it still holds in
+            // there. Items below must be gone too, or the folder stays on the device and is never reported again.
+            if deletedMetadata.directory {
+                let deletedBelow = (dbManager.deleteDirectoryAndSubdirectoriesMetadata(ocId: deletedMetadata.ocId, keeping: survivingOcIds) ?? [])
+                    .filter { $0.ocId != deletedMetadata.ocId && !isInsidePackage($0) && reportedDeletionIds.insert($0.ocId).inserted }
+
+                reportedDeletions += deletedBelow.map { metadata in
+                    var deleteMarked = metadata
+                    deleteMarked.deleted = true
+                    return deleteMarked
+                }
+            }
+
             var deleteMarked = deletedMetadata
             deleteMarked.deleted = true
             deleteMarked.syncTime = Date()
             dbManager.addItemMetadata(deleteMarked)
             reportedDeletions.append(deleteMarked)
+            reportedDeletionIds.insert(deleteMarked.ocId)
         }
 
         // Deduplicate the discovered new/updated metadata by ocId, preserving order.

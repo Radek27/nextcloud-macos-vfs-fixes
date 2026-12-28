@@ -271,7 +271,8 @@ extension BlockSyncTests {
         try await observer.enumerateChanges(from: Enumerator.syncAnchor(at: fixture.anchorDate))
 
         #expect(fixture.remote.readOperationCount == 1)
-        #expect(observer.deletedItemIdentifiers == [.init(fixture.folder.identifier)])
+        // The file in the folder is gone with it; the system removes the folder only once nothing is left in it.
+        #expect(Set(observer.deletedItemIdentifiers) == [.init(fixture.folder.identifier), .init(fixture.file.identifier)])
     }
 
 }

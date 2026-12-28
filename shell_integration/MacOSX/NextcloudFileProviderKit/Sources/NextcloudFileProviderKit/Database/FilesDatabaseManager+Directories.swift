@@ -251,9 +251,21 @@ public extension FilesDatabaseManager {
         return nil
     }
 
-    /// Deletes all metadatas related to the info of the directory provided
+    ///
+    /// Mark a directory and the items below it deleted.
+    ///
+    /// Items with a pending upload and lock files of local origin are kept.
+    ///
+    /// - Parameters:
+    ///   - ocId: The directory.
+    ///   - keeping: Items below the directory to keep as well, such as ones found at another location meanwhile.
+    ///
+    /// - Returns: The rows as they were before they were marked deleted, the directory first; `nil` when the directory
+    ///   is not known.
+    ///
     func deleteDirectoryAndSubdirectoriesMetadata(
-        ocId: String
+        ocId: String,
+        keeping: Set<String> = []
     ) -> [SendableItemMetadata]? {
         guard let directoryMetadata = itemMetadatas
             .where({ $0.ocId == ocId && $0.directory })
@@ -289,7 +301,7 @@ public extension FilesDatabaseManager {
         // TODO: Parent is deleted even when a child upload is pending. The child will
         // orphan after upload. Follow-up: defer parent deletion or re-parent after upload.
         var childrenToDelete: [RealmItemMetadata] = []
-        for result in results {
+        for result in results where !keeping.contains(result.ocId) {
             if result.status >= Status.inUpload.rawValue {
                 // Preserve the child metadata and its resumable chunks. Item deletion applies
                 // the same status boundary when deciding which descendant chunks to clean up.
