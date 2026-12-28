@@ -341,4 +341,33 @@ final class BundleSyncTests: NextcloudFileProviderKitTestCase {
         XCTAssertEqual(after, before, "Same file under another Unicode form must not be uploaded again")
         XCTAssertEqual(child("Test.app/Contents/Resources")?.children.count, 1, "No second copy of the file")
     }
+
+    func testProgressCountsParallelFilesAndKeepsLastUnitForManifest() {
+        let progress = Progress(totalUnitCount: 301)
+        let sent = BundleSync.SentBytes(progress: progress)
+        sent.update("a", sent: 50)
+        sent.update("b", sent: 30)
+        XCTAssertEqual(progress.completedUnitCount, 80, "Files on their way count together")
+        sent.update("a", sent: 20)
+        XCTAssertEqual(progress.completedUnitCount, 80, "A file's count never goes back")
+        sent.finish("a", size: 100)
+        XCTAssertEqual(progress.completedUnitCount, 130)
+        sent.finish("b", size: 200)
+        XCTAssertEqual(progress.completedUnitCount, 300, "The manifest's unit stays open until it is written")
+    }
+
+    func testUploadSizeIsKnownBeforeTheUploadAndFillsAtTheEnd() async throws {
+        let bundle = directory.appendingPathComponent("Test.app")
+        try BundleManifestTests.makeBundle(at: bundle)
+        let early = Progress()
+        BundleSync.expectUpload(of: bundle, progress: early)
+        XCTAssertGreaterThan(early.totalUnitCount, 1, "Determinate before checksumming starts")
+
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem, rootTrashItem: MockRemoteItem.rootTrashItem(account: Self.account))
+        let progress = Progress()
+        let error = await BundleSync.uploadNew(bundleAt: bundle, to: remotePath, itemIdentifier: "bundle-id", account: Self.account, remoteInterface: remoteInterface, dbManager: Self.dbManager, progress: progress, log: FileProviderLogMock())
+        XCTAssertEqual(error, .success)
+        XCTAssertGreaterThan(progress.totalUnitCount, 1)
+        XCTAssertEqual(progress.completedUnitCount, progress.totalUnitCount)
+    }
 }

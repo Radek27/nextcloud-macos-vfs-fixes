@@ -349,11 +349,19 @@ public extension Item {
 
         dbManager.recordBundleCreate(itemIdentifier: itemIdentifier, remotePath: remotePath)
 
-        let outcome = if existsAsFolder {
-            await BundleSync.adopt(bundleAt: url, to: remotePath, itemIdentifier: itemIdentifier, account: account, remoteInterface: remoteInterface, dbManager: dbManager, progress: progress, log: log)
-        } else {
-            await BundleSync.Outcome(error: BundleSync.uploadNew(bundleAt: url, to: remotePath, itemIdentifier: itemIdentifier, account: account, remoteInterface: remoteInterface, dbManager: dbManager, progress: progress, log: log))
+        // The bundle's file uploads count for the bundle item, so Finder shows their progress on it.
+        let registerTask: @Sendable (URLSessionTask) -> Void = { task in
+            if let domain {
+                NSFileProviderManager(for: domain)?.register(task, forItemWithIdentifier: itemTemplate.itemIdentifier, completionHandler: { _ in })
+            }
         }
+        let outcome = if existsAsFolder {
+            await BundleSync.adopt(bundleAt: url, to: remotePath, itemIdentifier: itemIdentifier, account: account, remoteInterface: remoteInterface, dbManager: dbManager, progress: progress, taskHandler: registerTask, log: log)
+        } else {
+            await BundleSync.Outcome(error: BundleSync.uploadNew(bundleAt: url, to: remotePath, itemIdentifier: itemIdentifier, account: account, remoteInterface: remoteInterface, dbManager: dbManager, progress: progress, taskHandler: registerTask, log: log))
+        }
+        // Also after an error or when nothing had to go up, so the system's global upload progress doesn't stay short.
+        progress.completedUnitCount = progress.totalUnitCount
 
         guard outcome.error == .success else {
             logger.error("Could not upload bundle.", [.name: itemTemplate.filename, .error: outcome.error])

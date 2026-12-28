@@ -911,16 +911,25 @@ public extension Item {
                 return (nil, NSFileProviderError(.cannotSynchronize))
             }
 
+            // The bundle's file uploads count for the bundle item, so Finder shows their progress on it.
+            let bundleItemIdentifier = modifiedItem.itemIdentifier
             let outcome = await BundleSync.uploadChanges(
                 bundleAt: newContents,
                 to: newServerUrlFileName,
-                itemIdentifier: modifiedItem.itemIdentifier.rawValue,
+                itemIdentifier: bundleItemIdentifier.rawValue,
                 account: account,
                 remoteInterface: remoteInterface,
                 dbManager: dbManager,
                 progress: progress,
+                taskHandler: { task in
+                    if let domain {
+                        NSFileProviderManager(for: domain)?.register(task, forItemWithIdentifier: bundleItemIdentifier, completionHandler: { _ in })
+                    }
+                },
                 log: logger.log
             )
+            // Also after an error or when nothing had to go up, so the system's global upload progress doesn't stay short.
+            progress.completedUnitCount = progress.totalUnitCount
 
             guard outcome.error == .success else {
                 logger.error("Could not upload bundle changes.", [.item: modifiedItem, .error: outcome.error])

@@ -49,10 +49,12 @@ public enum BundleSync {
         remoteInterface: RemoteInterface,
         dbManager: FilesDatabaseManager,
         progress: Progress,
+        taskHandler: @Sendable @escaping (URLSessionTask) -> Void = { _ in },
         log: any FileProviderLogging
     ) async -> NKError {
         let logger = FileProviderLogger(category: "BundleSync", log: log)
 
+        expectUpload(of: localURL, progress: progress)
         let manifest: BundleManifest
         do {
             manifest = try BundleManifest.scan(localURL)
@@ -84,6 +86,7 @@ public enum BundleSync {
             remoteInterface: remoteInterface,
             dbManager: dbManager,
             progress: progress,
+            taskHandler: taskHandler,
             log: log
         )
 
@@ -118,9 +121,11 @@ public enum BundleSync {
         remoteInterface: RemoteInterface,
         dbManager: FilesDatabaseManager,
         progress: Progress,
+        taskHandler: @Sendable @escaping (URLSessionTask) -> Void = { _ in },
         log: any FileProviderLogging
     ) async -> Outcome {
         let logger = FileProviderLogger(category: "BundleSync", log: log)
+        expectUpload(of: localURL, progress: progress)
 
         let (serverManifest, readError) = await readManifest(at: remotePath, account: account, remoteInterface: remoteInterface)
         guard readError == .success else {
@@ -151,13 +156,13 @@ public enum BundleSync {
             if serverManifest != nil {
                 logger.error("The change would delete \(deletedFiles) of \(serverFiles.count) files of the server copy: merging instead, nothing deleted.", [.url: remotePath])
             }
-            return await adopt(bundleAt: localURL, to: remotePath, itemIdentifier: itemIdentifier, account: account, remoteInterface: remoteInterface, dbManager: dbManager, progress: progress, log: log)
+            return await adopt(bundleAt: localURL, to: remotePath, itemIdentifier: itemIdentifier, account: account, remoteInterface: remoteInterface, dbManager: dbManager, progress: progress, taskHandler: taskHandler, log: log)
         }
 
         let changes = BundleManifest.changes(from: serverManifest, to: manifest)
         logger.info("Updating bundle: \(changes.uploads.count) uploads, \(changes.deletions.count) deletions, \(changes.folders.count) new folders.", [.url: remotePath])
 
-        let error = await send(changes, manifest: manifest, from: localURL, to: remotePath, itemIdentifier: itemIdentifier, account: account, remoteInterface: remoteInterface, dbManager: dbManager, progress: progress, log: log)
+        let error = await send(changes, manifest: manifest, from: localURL, to: remotePath, itemIdentifier: itemIdentifier, account: account, remoteInterface: remoteInterface, dbManager: dbManager, progress: progress, taskHandler: taskHandler, log: log)
         return Outcome(error: error)
     }
 
@@ -206,9 +211,11 @@ public enum BundleSync {
         remoteInterface: RemoteInterface,
         dbManager: FilesDatabaseManager,
         progress: Progress,
+        taskHandler: @Sendable @escaping (URLSessionTask) -> Void = { _ in },
         log: any FileProviderLogging
     ) async -> Outcome {
         let logger = FileProviderLogger(category: "BundleSync", log: log)
+        expectUpload(of: localURL, progress: progress)
 
         let (serverManifest, readError) = await readManifest(at: remotePath, account: account, remoteInterface: remoteInterface)
         guard readError == .success else {
@@ -282,8 +289,66 @@ public enum BundleSync {
         guard !changes.isEmpty || merged != serverManifest else {
             return Outcome(error: .success, serverHasMore: serverHasMore)
         }
-        let error = await send(changes, manifest: merged, from: localURL, to: remotePath, itemIdentifier: itemIdentifier, account: account, remoteInterface: remoteInterface, dbManager: dbManager, progress: progress, log: log)
+        let error = await send(changes, manifest: merged, from: localURL, to: remotePath, itemIdentifier: itemIdentifier, account: account, remoteInterface: remoteInterface, dbManager: dbManager, progress: progress, taskHandler: taskHandler, log: log)
         return Outcome(error: error, serverHasMore: error == .success && serverHasMore)
+    }
+
+    ///
+    /// Give the system a size for the bundle's upload before the slow part (checksumming every file), so Finder can
+    /// show a pie at once instead of nothing. ``send`` later sets the real size of what goes up.
+    ///
+    static func expectUpload(of localURL: URL, progress: Progress) {
+        guard progress.totalUnitCount <= 0 else {
+            return
+        }
+        var bytes: Int64 = 0
+        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey]
+        if let enumerator = FileManager.default.enumerator(at: localURL, includingPropertiesForKeys: keys) {
+            for case let url as URL in enumerator {
+                if let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true {
+                    bytes += Int64(values.fileSize ?? 0)
+                }
+            }
+        }
+        progress.totalUnitCount = max(bytes, 1) + 1
+        progress.completedUnitCount = 0
+    }
+
+    ///
+    /// Bytes sent so far for one bundle upload: files done plus the files still on their way, which upload in
+    /// parallel and report from other threads.
+    ///
+    final class SentBytes: @unchecked Sendable {
+        private let lock = NSLock()
+        private let progress: Progress
+        private var finished: Int64
+        private var inFlight: [String: Int64] = [:]
+
+        init(progress: Progress) {
+            self.progress = progress
+            finished = progress.completedUnitCount
+        }
+
+        func update(_ path: String, sent: Int64) {
+            lock.withLock {
+                inFlight[path] = max(sent, inFlight[path] ?? 0)
+                publish()
+            }
+        }
+
+        func finish(_ path: String, size: Int64) {
+            lock.withLock {
+                inFlight[path] = nil
+                finished += size
+                publish()
+            }
+        }
+
+        private func publish() {
+            // Never the last unit: that one is the manifest.
+            let sent = finished + inFlight.values.reduce(0, +)
+            progress.completedUnitCount = min(sent, max(progress.totalUnitCount - 1, 0))
+        }
     }
 
     ///
@@ -319,11 +384,15 @@ public enum BundleSync {
         remoteInterface: RemoteInterface,
         dbManager: FilesDatabaseManager,
         progress: Progress,
+        taskHandler: @Sendable @escaping (URLSessionTask) -> Void = { _ in },
         log: any FileProviderLogging
     ) async -> NKError {
         let logger = FileProviderLogger(category: "BundleSync", log: log)
         let uploadBytes = changes.uploads.reduce(Int64(0)) { $0 + (manifest.entries[$1]?.size ?? 0) }
+        // The last unit stands for the manifest, so the pie fills only when the bundle is complete on the server.
         progress.totalUnitCount = max(uploadBytes, 1) + 1
+        progress.completedUnitCount = 0
+        let sentBytes = SentBytes(progress: progress)
 
         for path in changes.deletions {
             let (_, _, error) = await remoteInterface.delete(remotePath: remoteRoot + "/" + path, account: account, options: .init(), taskHandler: { _ in })
@@ -357,7 +426,7 @@ public enum BundleSync {
                     return false
                 }
                 group.addTask {
-                    let (_, _, _, _, _, _, error) = await remoteInterface.upload(remotePath: remoteRoot + "/" + path, localPath: localURL.path + "/" + path, creationDate: nil, modificationDate: modificationDate(path), account: account, options: .init(), requestHandler: { _ in }, taskHandler: { _ in }, progressHandler: { _ in })
+                    let (_, _, _, _, _, _, error) = await remoteInterface.upload(remotePath: remoteRoot + "/" + path, localPath: localURL.path + "/" + path, creationDate: nil, modificationDate: modificationDate(path), account: account, options: .init(), requestHandler: { _ in }, taskHandler: taskHandler, progressHandler: { sentBytes.update(path, sent: $0.completedUnitCount) })
                     return (path, error)
                 }
                 return true
@@ -373,7 +442,7 @@ public enum BundleSync {
                     }
                     continue
                 }
-                progress.completedUnitCount += manifest.entries[path]?.size ?? 0
+                sentBytes.finish(path, size: manifest.entries[path]?.size ?? 0)
                 if firstError == .success {
                     _ = addNext()
                 }
@@ -393,13 +462,15 @@ public enum BundleSync {
                 forItemWithIdentifier: itemIdentifier + "/" + path,
                 dbManager: dbManager,
                 modificationDate: modificationDate(path),
-                log: log
+                log: log,
+                taskHandler: taskHandler,
+                progressHandler: { sentBytes.update(path, sent: $0.completedUnitCount) }
             )
             guard error == .success else {
                 logger.error("Could not upload a large file of the bundle.", [.url: path, .error: error])
                 return error
             }
-            progress.completedUnitCount += manifest.entries[path]?.size ?? 0
+            sentBytes.finish(path, size: manifest.entries[path]?.size ?? 0)
         }
 
         // The manifest last: once it is there, the server copy is complete.
