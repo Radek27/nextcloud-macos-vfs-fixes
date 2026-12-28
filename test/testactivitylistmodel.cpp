@@ -578,6 +578,33 @@ private Q_SLOTS:
         QVERIFY2(durationMsecs < maximumDurationMsecs, qPrintable(u"took %1 ms"_s.arg(durationMsecs)));
     }
 
+    // A bundle kept on this Mac has only its local path as link; there is nothing to show on the server
+    void testActivityFileInfo_localPathLink_hasNoServerLink()
+    {
+        const auto model = testingALM();
+        auto excluded = exampleFileIgnoredActivity(accountState->account()->displayName());
+        excluded._objectType.clear();
+        excluded._objectId = 0;
+        excluded._link = QUrl(u"Downloads/Adobe Activation Tool.app"_s);
+        model->addErrorToActivityList(excluded, OCC::ActivityListModel::ErrorType::SyncError);
+
+        QCOMPARE(model->activityFileInfo(0).value(u"hasLink"_s).toBool(), false);
+
+        auto withWebLink = excluded;
+        withWebLink._id = excluded._id + 1;
+        withWebLink._file = u"other.txt"_s;
+        withWebLink._link = QUrl(u"https://example.com/f/1"_s);
+        model->addErrorToActivityList(withWebLink, OCC::ActivityListModel::ErrorType::SyncError);
+
+        auto webLinkRow = -1;
+        for (auto row = 0; row < model->rowCount(); ++row) {
+            if (model->activityFileInfo(row).value(u"hasLink"_s).toBool()) {
+                webLinkRow = row;
+            }
+        }
+        QVERIFY(webLinkRow >= 0);
+    }
+
     void testDeletedItemForFile_findsFileOrContainingFolder()
     {
         using Entry = OCC::ActivityListModel::TrashEntry;

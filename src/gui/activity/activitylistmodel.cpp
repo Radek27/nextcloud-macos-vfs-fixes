@@ -1705,7 +1705,8 @@ ActivityListModel::FileTarget ActivityListModel::fileTarget(const int activityIn
     target.deleted = changeKindForActivity(activity) == u"deleted"_s;
     // The link of a deleted file says "not found"; it is in the deleted files (trash bin) now
     target.link = target.deleted && account ? deletedFilesUrl(target.fileId) : internalLinkForActivity(activity);
-    if (target.link.isEmpty()) {
+    // Errors about local items keep their path in the link; only a web address can be opened on the server
+    if (target.link.isEmpty() && (activity._link.scheme() == u"http"_s || activity._link.scheme() == u"https"_s)) {
         target.link = activity._link;
     }
     return target;
