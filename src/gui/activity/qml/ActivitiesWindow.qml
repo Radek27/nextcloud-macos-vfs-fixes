@@ -56,7 +56,8 @@ WizardStyledWindow {
 
     onActiveChanged: {
         if (active) {
-            resetActivityList()
+            // Keep the scroll position: switching to Finder and back must not lose the place in older pages
+            activityList.sortedModel.refreshTimes()
             // The downloaded files may have changed while the window was in the background
             if (showOnThisMac) {
                 downloadedModel.refresh()

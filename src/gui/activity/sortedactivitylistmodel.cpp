@@ -57,7 +57,8 @@ SortedActivityListModel::SortedActivityListModel(QObject *parent)
     _relativeTimeTimer.setInterval(60 * 1000);
     connect(&_relativeTimeTimer, &QTimer::timeout, this, [this] {
         if (rowCount() > 0) {
-            Q_EMIT dataChanged(index(0, 0), index(rowCount() - 1, 0), {ActivityListModel::RelativeTimeRole});
+            // Sections too, so "Today" becomes "Yesterday" at midnight while the window stays open
+            Q_EMIT dataChanged(index(0, 0), index(rowCount() - 1, 0), {ActivityListModel::RelativeTimeRole, ActivityListModel::TimeSectionRole});
         }
     });
 
@@ -435,6 +436,10 @@ void SortedActivityListModel::toggleGroup(const QString &groupKey)
 void SortedActivityListModel::refreshTimes()
 {
     rebuild();
+    // Views keep the section of a row until its data changes
+    if (rowCount() > 0) {
+        Q_EMIT dataChanged(index(0, 0), index(rowCount() - 1, 0), {ActivityListModel::RelativeTimeRole, ActivityListModel::TimeSectionRole});
+    }
 }
 
 void SortedActivityListModel::markGroupsStale()
@@ -452,6 +457,9 @@ void SortedActivityListModel::scheduleRebuild()
 
 void SortedActivityListModel::rebuild()
 {
+    // Only which rows are shown changes here: invalidate() would emit a layout change without a sort hint, which
+    // QML views handle as a model reset, so the list would jump back to the top whenever activities arrive
+    beginFilterChange();
     _groupKeyForRow.clear();
     _groups.clear();
     auto unread = 0;
@@ -538,7 +546,8 @@ void SortedActivityListModel::rebuild()
         Q_EMIT countsChanged();
     }
 
-    invalidate();
+    // Visible rows keep their order: a group's head row is its newest change, so it sorts by its own time
+    endFilterChange(Direction::Rows);
 }
 
 const SortedActivityListModel::GroupInfo *SortedActivityListModel::groupForSourceRow(const int sourceRow) const
@@ -566,8 +575,8 @@ bool SortedActivityListModel::filterAcceptsRow(const int sourceRow, const QModel
     const auto sourceIndex = sourceModel()->index(sourceRow, 0, sourceParent);
     const auto activity = sourceIndex.data(ActivityListModel::ActivityRole).value<Activity>();
     if (isDummy(activity)) {
-        // "Fetching…" and "more in the Activity app" only make sense for the unfiltered list
-        return _searchText.isEmpty() && categoryForFilter(_categoryFilter).isEmpty();
+        // The window shows loading and "Load older activities" in the list's footer
+        return false;
     }
 
     const auto wantedCategory = categoryForFilter(_categoryFilter);

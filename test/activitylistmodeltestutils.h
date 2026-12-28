@@ -81,6 +81,22 @@ public:
     {
         ingestActivities(activities);
     }
+    // What slotRefreshActivity() does before its request
+    void beginRefreshForTest()
+    {
+        _refreshingNewest = true;
+        _refreshPages = 0;
+        _refreshOldestId = 0;
+        _currentItem = 0;
+    }
+    [[nodiscard]] bool refreshingForTest() const
+    {
+        return _refreshingNewest;
+    }
+    void receiveActivitiesForTest(const QJsonDocument &json, const int statusCode)
+    {
+        activitiesReceived(json, statusCode);
+    }
 
 public Q_SLOTS:
     void startFetchJob() override;

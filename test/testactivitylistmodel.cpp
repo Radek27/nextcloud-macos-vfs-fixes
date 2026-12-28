@@ -168,6 +168,65 @@ private Q_SLOTS:
         QCOMPARE(moreEntries(model), 1);
     }
 
+    // A refresh adds the new activities on top and leaves the paging position alone, so "Load older" goes on
+    // below the oldest listed activity instead of fetching the newest ones again
+    void testRefreshKeepsPagingPosition()
+    {
+        const auto model = testingALM();
+        const auto now = QDateTime::currentDateTime();
+        model->ingestActivitiesForTest(fileActivitiesJson(50000, 150, now));
+        QCOMPARE(model->currentItem(), 49901);
+        QVERIFY(model->olderActivitiesAvailable());
+
+        model->beginRefreshForTest();
+        // Five new activities, then ones already listed
+        model->ingestActivitiesForTest(fileActivitiesJson(50005, 50, now.addSecs(5 * 3600)));
+        QVERIFY(!model->refreshingForTest());
+        QCOMPARE(model->currentItem(), 49901);
+        QCOMPARE(model->rowCount(), model->maxActivities() + 5 + 1);
+        // The new rows come after the "more" entry in the list, which must not add a second one
+        QCOMPARE(moreEntries(model), 1);
+        QVERIFY(model->olderActivitiesAvailable());
+
+        model->loadOlderActivities();
+        QCOMPARE(model->currentItem(), 49901);
+        model->ingestActivitiesForTest(fileActivitiesJson(49900, 150, now.addDays(-60)));
+        QCOMPARE(model->rowCount(), 2 * model->maxActivities() + 5 + 1);
+        QCOMPARE(model->currentItem(), 49801);
+        QCOMPARE(model->oldestLoadedActivityTime().toSecsSinceEpoch(), now.addDays(-60).addSecs(-3600 * 99).toSecsSinceEpoch());
+    }
+
+    // A failed request shows "try again" instead of ending the list for good
+    void testFailedFetchCanBeRetried()
+    {
+        const auto model = testingALM();
+        model->ingestActivitiesForTest(fileActivitiesJson(50000, 150, QDateTime::currentDateTime()));
+        model->loadOlderActivities();
+
+        model->receiveActivitiesForTest(QJsonDocument(), 0);
+        QVERIFY(model->activityLoadFailed());
+        QVERIFY(!model->allActivitiesLoaded());
+        QVERIFY(!model->olderActivitiesAvailable());
+
+        model->loadOlderActivities();
+        QVERIFY(!model->activityLoadFailed());
+        QCOMPARE(model->currentItem(), 49901);
+    }
+
+    // 304 Not Modified: nothing older on the server
+    void testEndOfActivities()
+    {
+        const auto model = testingALM();
+        model->ingestActivitiesForTest(fileActivitiesJson(50000, 150, QDateTime::currentDateTime()));
+        model->loadOlderActivities();
+
+        model->receiveActivitiesForTest(QJsonDocument(), 304);
+        QVERIFY(model->allActivitiesLoaded());
+        QVERIFY(!model->activityLoadFailed());
+        QVERIFY(!model->olderActivitiesAvailable());
+        QCOMPARE(moreEntries(model), 0);
+    }
+
     // Test receiving activity from local user action
     void testLocalSyncFileAction() {
         testActivityAdd(&TestingALM::addSyncFileItemToActivityList, testSyncFileItemActivity);

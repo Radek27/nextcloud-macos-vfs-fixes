@@ -129,6 +129,14 @@ ScrollView {
                     anchors.bottom: parent.bottom
                     anchors.bottomMargin: Style.smallSpacing
                     text: {
+                        // One section per month for activity older than 30 days: "older:2026-11"
+                        if (parent.section.startsWith("older:")) {
+                            const year = parseInt(parent.section.substring(6, 10))
+                            const month = parseInt(parent.section.substring(11, 13))
+                            const monthName = Qt.locale().standaloneMonthName(month - 1, Locale.LongFormat)
+                            //: %1 is a month name, %2 a year, e.g. "November 2025"
+                            return year === new Date().getFullYear() ? monthName : qsTr("%1 %2").arg(monthName).arg(year)
+                        }
                         switch (parent.section) {
                         case "attention": return qsTr("Needs attention")
                         case "today": return qsTr("Today")
@@ -149,6 +157,92 @@ ScrollView {
         }
 
         delegate: controlRoot.timeline ? timelineDelegate : classicDelegate
+
+        // Activity window: loading, "Load older activities", retry, end of the list
+        footer: controlRoot.timeline ? timelineFooter : null
+
+        // Scrolling to the end loads the next page. Only when the rows changed since the last time, so a page
+        // with nothing for the current filter does not load the next one and the next one on its own.
+        property int autoLoadedAtCount: -1
+        onAtYEndChanged: {
+            const source = controlRoot.model
+            if (!controlRoot.timeline || !atYEnd || !source || count === 0 || contentHeight <= height
+                    || count === autoLoadedAtCount
+                    || !source.olderActivitiesAvailable || source.loadingActivities) {
+                return
+            }
+            autoLoadedAtCount = count
+            source.loadOlderActivities()
+        }
+
+        Component {
+            id: timelineFooter
+
+            Item {
+                id: pagingFooter
+                readonly property var source: controlRoot.model
+                readonly property bool loading: source !== null && source.loadingActivities
+                readonly property bool failed: source !== null && !loading && source.activityLoadFailed
+                readonly property bool canLoadOlder: source !== null && !loading && !failed && source.olderActivitiesAvailable
+                readonly property bool allLoaded: source !== null && !loading && !failed && source.allActivitiesLoaded
+                readonly property string sinceText: {
+                    const oldest = source ? source.oldestLoadedActivityTime : undefined
+                    if (!oldest || isNaN(oldest.getTime())) {
+                        return ""
+                    }
+                    //: %1 is the date of the oldest activity in the list
+                    return qsTr("Showing activity since %1").arg(Qt.formatDate(oldest, "d MMM yyyy"))
+                }
+
+                width: activityList.width
+                height: activityList.count > 0 ? Style.activityListFooterHeight : 0
+                visible: activityList.count > 0
+
+                Column {
+                    anchors.centerIn: parent
+                    spacing: Style.extraSmallSpacing
+
+                    Row {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: Style.smallSpacing
+                        visible: pagingFooter.loading
+
+                        BusyIndicator {
+                            width: Style.activityListButtonIconSize
+                            height: Style.activityListButtonIconSize
+                            running: parent.visible
+                        }
+
+                        EnforcedPlainTextLabel {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: qsTr("Loading activities …")
+                            font.pixelSize: Style.subLinePixelSize
+                            color: palette.placeholderText
+                        }
+                    }
+
+                    Button {
+                        objectName: "loadOlderActivitiesButton"
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        visible: pagingFooter.canLoadOlder || pagingFooter.failed
+                        flat: true
+                        text: pagingFooter.failed ? qsTr("Could not load activities. Try again") : qsTr("Load older activities")
+                        font.pixelSize: Style.subLinePixelSize
+                        palette.buttonText: pagingFooter.failed ? Style.errorBoxBackgroundColor : controlRoot.accentColor
+                        Accessible.name: text
+                        onClicked: pagingFooter.source.loadOlderActivities()
+                    }
+
+                    EnforcedPlainTextLabel {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        visible: text !== "" && !pagingFooter.loading
+                        text: pagingFooter.allLoaded ? qsTr("No older activity") : pagingFooter.sinceText
+                        font.pixelSize: Style.subLinePixelSize
+                        color: palette.placeholderText
+                    }
+                }
+            }
+        }
 
         Component {
             id: timelineDelegate
@@ -241,12 +335,29 @@ ScrollView {
 
             EnforcedPlainTextLabel {
                width: parent.width
-               text: controlRoot.timeline && (sortedActivityList.searchText !== "" || sortedActivityList.categoryFilter !== "all")
-                     ? qsTr("Nothing matches") : qsTr("No activities yet")
+               text: {
+                   if (controlRoot.timeline && controlRoot.model && controlRoot.model.loadingActivities) {
+                       return qsTr("Loading activities …")
+                   }
+                   if (controlRoot.timeline && (sortedActivityList.searchText !== "" || sortedActivityList.categoryFilter !== "all")) {
+                       return qsTr("Nothing matches")
+                   }
+                   return qsTr("No activities yet")
+               }
                font.bold: true
                wrapMode: Text.Wrap
                horizontalAlignment: Text.AlignHCenter
                verticalAlignment: Text.AlignVCenter
+            }
+
+            // The first page could not be loaded
+            Button {
+                anchors.horizontalCenter: parent.horizontalCenter
+                visible: controlRoot.timeline && controlRoot.model !== null && controlRoot.model.activityLoadFailed
+                         && !controlRoot.model.loadingActivities
+                text: qsTr("Could not load activities. Try again")
+                Accessible.name: text
+                onClicked: controlRoot.model.loadOlderActivities()
             }
         }
     }

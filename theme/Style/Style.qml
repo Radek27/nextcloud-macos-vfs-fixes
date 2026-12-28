@@ -226,6 +226,8 @@ QtObject {
     readonly property real activityRowIdleButtonOpacity: 0.0
     readonly property color activityAttentionTint: darkMode ? Qt.rgba(1, 0.65, 0.15, 0.12) : Qt.rgba(1, 0.6, 0.1, 0.10)
     readonly property color activityAttentionLabel: darkMode ? "#ffb340" : "#c26a00"
+    // Fixed, so the list's end does not move while a page loads (that would trigger loading again)
+    readonly property int activityListFooterHeight: 64
     property int minimumActivityItemHeight: 24
 
     property int talkReplyTextFieldPreferredHeight: 34

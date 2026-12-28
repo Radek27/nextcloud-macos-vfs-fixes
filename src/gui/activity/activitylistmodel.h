@@ -43,6 +43,12 @@ class ActivityListModel : public QAbstractListModel
     Q_PROPERTY(bool hasSyncConflicts READ hasSyncConflicts NOTIFY hasSyncConflictsChanged)
     Q_PROPERTY(OCC::ActivityList allConflicts READ allConflicts NOTIFY allConflictsChanged)
     Q_PROPERTY(QDateTime lastReadTime READ lastReadTime NOTIFY lastReadTimeChanged)
+    // Paging of server activity, for the footer of the activity window
+    Q_PROPERTY(bool loadingActivities READ loadingActivities NOTIFY pagingStateChanged)
+    Q_PROPERTY(bool olderActivitiesAvailable READ olderActivitiesAvailable NOTIFY pagingStateChanged)
+    Q_PROPERTY(bool activityLoadFailed READ activityLoadFailed NOTIFY pagingStateChanged)
+    Q_PROPERTY(bool allActivitiesLoaded READ allActivitiesLoaded NOTIFY pagingStateChanged)
+    Q_PROPERTY(QDateTime oldestLoadedActivityTime READ oldestLoadedActivityTime NOTIFY pagingStateChanged)
 
 public:
     enum DataRole {
@@ -81,7 +87,7 @@ public:
         FileNameRole, // Base name of the file the activity is about, empty if it is not about one file
         ActivitySummaryRole, // Short description of what happened, e.g. "Edited by you" or "Moved to Photos"
         RelativeTimeRole, // e.g. "2 hours ago", a date for activities older than 30 days
-        TimeSectionRole, // "attention", "today", "yesterday", "week", "month" or "older"
+        TimeSectionRole, // "attention", "today", "yesterday", "week", "month", "older:<yyyy-MM>" (one per month) or "older"
         CategoryRole, // "file", "share", "message", "issue" or "other"
         NeedsAttentionRole,
         IsDeletableMessageRole, // Server notification that can be deleted on the server
@@ -121,6 +127,16 @@ public:
     [[nodiscard]] AccountState *accountState() const;
 
     [[nodiscard]] int currentItem() const;
+
+    /// A request for server activity is running (a page of older ones or a check for new ones)
+    [[nodiscard]] bool loadingActivities() const;
+    /// The list stopped at its limit; loadOlderActivities() continues with the next page
+    [[nodiscard]] bool olderActivitiesAvailable() const;
+    /// The last request failed; loadOlderActivities() tries again
+    [[nodiscard]] bool activityLoadFailed() const;
+    /// The server has no activity older than the oldest one listed
+    [[nodiscard]] bool allActivitiesLoaded() const;
+    [[nodiscard]] QDateTime oldestLoadedActivityTime() const;
 
     static constexpr quint32 maxActionButtons()
     {
@@ -163,7 +179,8 @@ public:
     Q_INVOKABLE void deleteMessage(int activityIndex);
     Q_INVOKABLE void deleteAllMessages();
     Q_INVOKABLE void markAllRead();
-    /// The list stops after _maxActivities (or _maxActivitiesDays); this fetches the next _maxActivities, of any age
+    /// The list stops after _maxActivities (or _maxActivitiesDays); this fetches the next _maxActivities, of any age.
+    /// Also retries after a failed request.
     Q_INVOKABLE void loadOlderActivities();
     Q_INVOKABLE void openActivityAppInBrowser();
     /// "unknown" for File Provider files that may be downloaded or removed locally, empty otherwise
@@ -249,6 +266,7 @@ Q_SIGNALS:
     void recentActivityPreviewDataChanged();
     void notificationPreviewDataChanged();
     void activityListChanged();
+    void pagingStateChanged();
 
     void activityJobStatusCode(int statusCode);
     void sendNotificationRequest(const QString &accountName, const QString &link, const QByteArray &verb, int row);
@@ -287,6 +305,8 @@ private Q_SLOTS:
     void ingestActivities(const QJsonArray &activities);
     void appendMoreActivitiesAvailableEntry();
     void insertOrRemoveDummyFetchingActivity();
+    void removeMoreActivitiesAvailableEntries();
+    void finishRefreshingNewest();
     void triggerCaseClashAction(OCC::Activity activity);
 
 private:
@@ -363,10 +383,24 @@ private:
 
     bool _displayActions = true;
 
-    qint64 _currentItem = 0;
+    // Paging. Server activity ids grow over time and a request returns the ones below `since`, newest first.
+    // Pages of older activities continue below _oldestActivityId. A refresh starts again at the newest
+    // activity and stops at the first one already listed, so it never moves the paging position.
+    qint64 _currentItem = 0; // `since` of the next request
+    qint64 _oldestActivityId = 0; // 0 while no server activity was received
+    QDateTime _oldestActivityTime;
     static constexpr int _maxActivities = 100;
     static constexpr int _maxActivitiesDays = 30;
-    int _activityLimit = _maxActivities; // Raised by loadOlderActivities()
+    /// A refresh that finds this many new activities in a row stops; the rest come with the next refresh
+    static constexpr int _maxRefreshPages = 10;
+    int _activitiesInPage = 0; // Received since the list was (re)started or loadOlderActivities()
+    bool _refreshingNewest = false;
+    int _refreshPages = 0;
+    qint64 _refreshOldestId = 0;
+    QDateTime _refreshOldestTime;
+    bool _refreshPending = false; // Asked for while another request was running
+    bool _activityLoadFailed = false;
+    bool _allActivitiesLoaded = false;
     bool _showMoreActivitiesAvailableEntry = false;
 
     QPointer<ConflictDialog> _currentConflictDialog;

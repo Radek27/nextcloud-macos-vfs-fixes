@@ -259,7 +259,9 @@ private Q_SLOTS:
         QTest::newRow("six days ago") << 6 << u"week"_s;
         QTest::newRow("seven days ago") << 7 << u"month"_s;
         QTest::newRow("29 days ago") << 29 << u"month"_s;
-        QTest::newRow("30 days ago") << 30 << u"older"_s;
+        QTest::newRow("30 days ago") << 30 << u"older:2026-11"_s;
+        QTest::newRow("38 days ago") << 38 << u"older:2026-10"_s;
+        QTest::newRow("last year") << 400 << u"older:2025-11"_s;
     }
 
     void testTimeSections()
@@ -474,7 +476,8 @@ private Q_SLOTS:
         QVERIFY(timelineModel()->grouping());
     }
 
-    void testTimelineHidesPlaceholdersWhenFiltered()
+    // The window's footer shows loading and "Load older activities", with or without filters
+    void testTimelineHidesPlaceholders()
     {
         const auto model = timelineModel();
         const auto sourceModel = dynamic_cast<TestingALM *>(model->sourceModel());
@@ -497,9 +500,43 @@ private Q_SLOTS:
             }
             return false;
         };
-        QVERIFY(hasMoreEntry());
+        QVERIFY(!hasMoreEntry());
+        QCOMPARE(model->rowCount(), 1);
         model->setCategoryFilter(u"messages"_s);
         QVERIFY(!hasMoreEntry());
+    }
+
+    void testTimelineKeepsViewPositionWhenActivitiesArrive()
+    {
+        const auto model = timelineModel();
+        const auto sourceModel = dynamic_cast<TestingALM *>(model->sourceModel());
+        const auto now = QDateTime::currentDateTime();
+
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"Trip/a.jpg"_s, u"file_created"_s, now.addSecs(-30), 9501));
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"Trip/b.jpg"_s, u"file_created"_s, now.addSecs(-25), 9505));
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"Other/b.jpg"_s, u"file_changed"_s, now.addSecs(-3600), 9502));
+        model->refreshTimes();
+        QCOMPARE(model->rowCount(), 3);
+
+        // QML views reset (and scroll to the top) on a model reset or on a layout change without a sort hint
+        QSignalSpy resetSpy(model.get(), &QAbstractItemModel::modelReset);
+        QSignalSpy layoutSpy(model.get(), &QAbstractItemModel::layoutChanged);
+        const auto layoutChangesWithoutHint = [&layoutSpy] {
+            return std::count_if(layoutSpy.cbegin(), layoutSpy.cend(), [](const QList<QVariant> &arguments) {
+                return arguments.at(1).value<QAbstractItemModel::LayoutChangeHint>() == QAbstractItemModel::NoLayoutChangeHint;
+            });
+        };
+
+        // An older page arrives, with a change that joins an existing group, and the window is focused again
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"Trip/c.jpg"_s, u"file_created"_s, now.addSecs(-20), 9503));
+        sourceModel->addSyncFileItemToActivityList(fileActivity(u"Old/d.jpg"_s, u"file_changed"_s, now.addDays(-40), 9504));
+        QTRY_COMPARE(model->rowCount(), 3);
+        model->refreshTimes();
+
+        QCOMPARE(model->rowCount(), 3);
+        QCOMPARE(model->index(0, 0).data(OCC::SortedActivityListModel::GroupCountRole).toInt(), 3);
+        QCOMPARE(resetSpy.count(), 0);
+        QCOMPARE(layoutChangesWithoutHint(), 0);
     }
 
     void testRemoveAllServerNotifications()

@@ -192,6 +192,7 @@ void ActivityListModel::setAndRefreshCurrentlyFetching(bool value)
     }
     _currentlyFetching = value;
     insertOrRemoveDummyFetchingActivity();
+    Q_EMIT pagingStateChanged();
 }
 
 bool ActivityListModel::currentlyFetching() const
@@ -714,6 +715,31 @@ int ActivityListModel::currentItem() const
     return _currentItem;
 }
 
+bool ActivityListModel::loadingActivities() const
+{
+    return _currentlyFetching;
+}
+
+bool ActivityListModel::olderActivitiesAvailable() const
+{
+    return _oldestActivityId > 0 && !_allActivitiesLoaded && !_activityLoadFailed && (_showMoreActivitiesAvailableEntry || !_doneFetching);
+}
+
+bool ActivityListModel::activityLoadFailed() const
+{
+    return _activityLoadFailed;
+}
+
+bool ActivityListModel::allActivitiesLoaded() const
+{
+    return _allActivitiesLoaded;
+}
+
+QDateTime ActivityListModel::oldestLoadedActivityTime() const
+{
+    return _oldestActivityTime;
+}
+
 void ActivityListModel::ingestActivities(const QJsonArray &activities)
 {
     ActivityList list;
@@ -721,12 +747,21 @@ void ActivityListModel::ingestActivities(const QJsonArray &activities)
     QDateTime oldestDate = QDateTime::currentDateTime();
     oldestDate = oldestDate.addDays(static_cast<qint64>(_maxActivitiesDays) * -1);
 
+    // A refresh is done once it reaches activities that are already listed (or older ones, which paging fetches)
+    auto reachedListedActivities = false;
+
     for (const auto &activity : activities) {
         const auto json = activity.toObject();
 
         auto a = Activity::fromActivityJson(json, _accountState->account());
 
+        if (_refreshingNewest && _oldestActivityId > 0 && a._id < _oldestActivityId) {
+            reachedListedActivities = true;
+            continue;
+        }
+
         if(_presentedActivities.contains(a._id)) {
+            reachedListedActivities = true;
             continue;
         }
 
@@ -737,7 +772,22 @@ void ActivityListModel::ingestActivities(const QJsonArray &activities)
         _presentedActivities.insert(a._id);
         _currentItem = a._id;
 
-        if (_presentedActivities.count() >= _activityLimit || (_hideOldActivities && a._dateTime < oldestDate)) {
+        if (_refreshingNewest) {
+            // New activities on top: they neither move the paging position nor count towards the page
+            if (_refreshOldestId == 0 || a._id < _refreshOldestId) {
+                _refreshOldestId = a._id;
+                _refreshOldestTime = a._dateTime;
+            }
+            continue;
+        }
+
+        if (_oldestActivityId == 0 || a._id < _oldestActivityId) {
+            _oldestActivityId = a._id;
+            _oldestActivityTime = a._dateTime;
+        }
+        ++_activitiesInPage;
+
+        if (_activitiesInPage >= _maxActivities || (_hideOldActivities && a._dateTime < oldestDate)) {
             _showMoreActivitiesAvailableEntry = true;
             _doneFetching = true;
             break;
@@ -746,8 +796,61 @@ void ActivityListModel::ingestActivities(const QJsonArray &activities)
 
     if (list.size() > 0) {
         addEntriesToActivityList(list);
-        appendMoreActivitiesAvailableEntry();
         _activityLists.append(list);
+    }
+
+    if (_refreshingNewest) {
+        if (reachedListedActivities || activities.isEmpty()) {
+            finishRefreshingNewest();
+        } else if (++_refreshPages >= _maxRefreshPages) {
+            // So many new activities that the gap to the listed ones is not worth closing: the list starts
+            // again with the new ones, and older ones come page by page as usual
+            qCInfo(lcActivity) << "Over" << _refreshPages << "pages of new activities, restarting the list with them";
+            ActivityList olderActivities;
+            for (const auto &listed : std::as_const(_finalList)) {
+                if (listed._type == Activity::ActivityType && listed._id < _refreshOldestId) {
+                    olderActivities.append(listed);
+                    _presentedActivities.remove(listed._id);
+                }
+            }
+            removeActivitiesFromActivityList(olderActivities);
+            _oldestActivityId = _refreshOldestId;
+            _oldestActivityTime = _refreshOldestTime;
+            _activitiesInPage = _maxActivities;
+            _allActivitiesLoaded = false;
+            _showMoreActivitiesAvailableEntry = true;
+            _doneFetching = true;
+            finishRefreshingNewest();
+        } else {
+            // Every activity of the page was new: the next page may hold more new ones
+            startFetchJob();
+        }
+    }
+
+    appendMoreActivitiesAvailableEntry();
+}
+
+void ActivityListModel::finishRefreshingNewest()
+{
+    _refreshingNewest = false;
+    _refreshPages = 0;
+    _refreshOldestId = 0;
+    _refreshOldestTime = {};
+    // Back to where paging stopped
+    _currentItem = _oldestActivityId;
+    Q_EMIT pagingStateChanged();
+}
+
+void ActivityListModel::removeMoreActivitiesAvailableEntries()
+{
+    ActivityList moreEntries;
+    for (const auto &activity : std::as_const(_finalList)) {
+        if (activity._type == Activity::DummyMoreActivitiesAvailableType) {
+            moreEntries.append(activity);
+        }
+    }
+    if (!moreEntries.isEmpty()) {
+        removeActivitiesFromActivityList(moreEntries);
     }
 }
 
@@ -756,29 +859,33 @@ void ActivityListModel::loadOlderActivities()
     if (!_accountState || currentlyFetching()) {
         return;
     }
-    _activityLimit = static_cast<int>(_presentedActivities.count()) + _maxActivities;
+    if (_refreshingNewest) {
+        // Left over from a refresh that failed
+        finishRefreshingNewest();
+    }
+    _activitiesInPage = 0;
     _hideOldActivities = false;
     _showMoreActivitiesAvailableEntry = false;
     _doneFetching = false;
+    _activityLoadFailed = false;
+    removeMoreActivitiesAvailableEntries();
 
-    ActivityList moreEntries;
-    for (const auto &activity : std::as_const(_finalList)) {
-        if (activity._type == Activity::DummyMoreActivitiesAvailableType) {
-            moreEntries.append(activity);
-        }
+    // Continues below the oldest activity fetched so far (the newest ones when nothing was fetched yet)
+    _currentItem = _oldestActivityId;
+    Q_EMIT pagingStateChanged();
+    if (canFetchActivities()) {
+        startFetchJob();
     }
-    removeActivitiesFromActivityList(moreEntries);
-
-    // Continues after the oldest activity fetched so far (_currentItem)
-    startFetchJob();
 }
 
 void ActivityListModel::appendMoreActivitiesAvailableEntry()
 {
     const QString moreActivitiesEntryObjectType = QLatin1String("activity_fetch_more_activities");
+    // New activities are appended after the entry, so look at the whole list
     if (_showMoreActivitiesAvailableEntry && !_finalList.isEmpty()
-        && _finalList.last()._objectType != moreActivitiesEntryObjectType) {
-
+        && std::ranges::none_of(_finalList, [&moreActivitiesEntryObjectType](const Activity &activity) {
+               return activity._objectType == moreActivitiesEntryObjectType;
+           })) {
         Activity a;
         a._type = Activity::DummyMoreActivitiesAvailableType;
         a._accName = _accountState->account()->displayName();
@@ -822,15 +929,42 @@ void ActivityListModel::activitiesReceived(const QJsonDocument &json, int status
         return;
     }
 
-    if (activities.empty()) {
-        _doneFetching = true;
-    }
-
+    const auto wasRefreshingNewest = _refreshingNewest;
     setAndRefreshCurrentlyFetching(false);
 
+    // No answer (network error, server error page). 304 Not Modified has no body either but means "no more activities".
+    constexpr auto notModifiedStatusCode = 304;
+    if (json.isNull() && statusCode != notModifiedStatusCode) {
+        qCWarning(lcActivity) << "Fetching activities failed with status" << statusCode;
+        _activityLoadFailed = true;
+        // No automatic retries: loadOlderActivities() continues where the list stopped
+        _doneFetching = true;
+        if (_refreshingNewest) {
+            _refreshPending = true;
+            finishRefreshingNewest();
+        }
+        Q_EMIT pagingStateChanged();
+        Q_EMIT activityJobStatusCode(statusCode);
+        return;
+    }
+
+    if (activities.empty() && !_refreshingNewest) {
+        _doneFetching = true;
+        _allActivitiesLoaded = true;
+    }
+
     ingestActivities(activities);
+    Q_EMIT pagingStateChanged();
 
     Q_EMIT activityJobStatusCode(statusCode);
+
+    if (_refreshPending && !currentlyFetching()) {
+        _refreshPending = false;
+        slotRefreshActivity();
+    } else if (wasRefreshingNewest && !_refreshingNewest && !currentlyFetching() && canFetchMore({})) {
+        // The refresh came while a page was half loaded: finish that page (views ask only when rows arrive)
+        startFetchJob();
+    }
 }
 
 void ActivityListModel::addEntriesToActivityList(const ActivityList &activityList)
@@ -1358,14 +1492,39 @@ void ActivityListModel::fetchMore(const QModelIndex &)
 
 void ActivityListModel::slotRefreshActivity()
 {
-    _doneFetching = false;
-    _currentItem = 0;
-    _showMoreActivitiesAvailableEntry = false;
+    if (!canFetchActivities()) {
+        if (_oldestActivityId == 0) {
+            _doneFetching = true;
+        }
+        return;
+    }
 
-    if (canFetchActivities()) {
+    if (currentlyFetching()) {
+        // Runs when the current request is done
+        _refreshPending = true;
+        return;
+    }
+
+    if (_oldestActivityId == 0) {
+        // Nothing listed yet: the first page
+        _doneFetching = false;
+        _currentItem = 0;
+        _activitiesInPage = 0;
+        _showMoreActivitiesAvailableEntry = false;
+        _allActivitiesLoaded = false;
+        _activityLoadFailed = false;
         startFetchJob();
-    } else {
-        _doneFetching = true;
+        return;
+    }
+
+    // Look for new activities above the listed ones; paging keeps its position
+    _refreshingNewest = true;
+    _refreshPages = 0;
+    _refreshOldestId = 0;
+    _currentItem = 0;
+    startFetchJob();
+    if (!currentlyFetching()) {
+        finishRefreshingNewest();
     }
 }
 
@@ -1386,8 +1545,19 @@ void ActivityListModel::slotRemoveAccount()
     setAndRefreshCurrentlyFetching(false);
     _doneFetching = false;
     _currentItem = 0;
+    _oldestActivityId = 0;
+    _oldestActivityTime = {};
+    _activitiesInPage = 0;
+    _refreshingNewest = false;
+    _refreshPages = 0;
+    _refreshOldestId = 0;
+    _refreshOldestTime = {};
+    _refreshPending = false;
+    _activityLoadFailed = false;
+    _allActivitiesLoaded = false;
     _showMoreActivitiesAvailableEntry = false;
     setHasSyncConflicts(false);
+    Q_EMIT pagingStateChanged();
     refreshPreviewData();
     Q_EMIT activityListChanged();
 }
@@ -1526,7 +1696,8 @@ QString ActivityListModel::timeSectionForDateTime(const QDateTime &dateTime, con
     if (days < 30) {
         return u"month"_s;
     }
-    return u"older"_s;
+    // One section per calendar month, e.g. "older:2026-11"
+    return u"older:"_s + dateTime.toLocalTime().date().toString(u"yyyy-MM"_s);
 }
 
 QString ActivityListModel::relativeTimeText(const QDateTime &dateTime, const QDateTime &now)
