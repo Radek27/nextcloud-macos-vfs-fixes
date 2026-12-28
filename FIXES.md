@@ -13,7 +13,7 @@ The fixes are on branch [`vfs-fixes-35.0`](https://github.com/Radek27/nextcloud-
 on top of the official `stable-35.0` branch (35.0.7 plus a few later upstream commits).
 To build it yourself, see [HOW-TO-BUILD.md](HOW-TO-BUILD.md).
 
-**Not released yet:** sections 26–30, "New: sync apps and packages" and the Activities window changes below (no release tag yet).
+**Not released yet:** nothing — everything on the branch is in v35.0.7-vfs.2.
 
 ---
 
