@@ -9,6 +9,43 @@ import UniformTypeIdentifiers
 
 public extension Item {
     ///
+    /// The error to report when the server refused to create an item.
+    ///
+    /// For a parent folder missing on the server the system expects "no such item" and then creates the folder again,
+    /// followed by the item. The server answers 404 to a file and 409 to a folder there, but both can have other
+    /// causes, so the parent is looked up. Any other error for it would leave the item on this Mac only, for good.
+    ///
+    private static func creationError(
+        _ error: NKError,
+        remotePath: String,
+        parentItemIdentifier: NSFileProviderItemIdentifier,
+        account: Account,
+        remoteInterface: RemoteInterface,
+        dbManager: FilesDatabaseManager,
+        logger: FileProviderLogger
+    ) async -> Error? {
+        if error.isNotFoundError || error.isConflictError, parentItemIdentifier != .rootContainer {
+            let parentRemotePath = remotePath.lastIndex(of: "/").map { String(remotePath[..<$0]) } ?? remotePath
+            switch await lookUpServerFile(at: parentRemotePath, account: account, remoteInterface: remoteInterface, logger: logger) {
+                case .missing:
+                    logger.info("The parent folder is gone from the server; the system creates it again.", [.item: parentItemIdentifier, .url: parentRemotePath])
+                    return NSError.fileProviderErrorForNonExistentItem(withIdentifier: parentItemIdentifier)
+                case let .failed(lookupError):
+                    return lookupError
+                case .folder, .found:
+                    break
+            }
+        }
+
+        return await error.fileProviderError(
+            handlingCollisionAgainstItemInRemotePath: remotePath,
+            dbManager: dbManager,
+            remoteInterface: remoteInterface,
+            log: logger.log
+        )
+    }
+
+    ///
     /// Create a new folder on the server.
     ///
     private static func createNewFolder(
@@ -86,11 +123,14 @@ public extension Item {
                     \(createError.errorDescription)
                 """
             )
-            return await (nil, createError.fileProviderError(
-                handlingCollisionAgainstItemInRemotePath: remotePath,
-                dbManager: dbManager,
+            return await (nil, Self.creationError(
+                createError,
+                remotePath: remotePath,
+                parentItemIdentifier: parentItemIdentifier,
+                account: account,
                 remoteInterface: remoteInterface,
-                log: log
+                dbManager: dbManager,
+                logger: logger
             ))
         }
 
@@ -282,7 +322,7 @@ public extension Item {
                 await InsufficientQuotaReporter.reportSummary(domainIdentifier: domain?.identifier, appProxy: appProxy, log: log)
             }
 
-            return await (nil, error.fileProviderError(handlingCollisionAgainstItemInRemotePath: remotePath, dbManager: dbManager, remoteInterface: remoteInterface, log: log) ?? NSFileProviderError(.cannotSynchronize))
+            return await (nil, Self.creationError(error, remotePath: remotePath, parentItemIdentifier: itemTemplate.parentItemIdentifier, account: account, remoteInterface: remoteInterface, dbManager: dbManager, logger: logger) ?? NSFileProviderError(.cannotSynchronize))
         }
 
         // Re-arm the per-domain dedup so a future quota event can surface a fresh summary.
@@ -433,11 +473,14 @@ public extension Item {
 
         guard outcome.error == .success else {
             logger.error("Could not upload bundle.", [.name: itemTemplate.filename, .error: outcome.error])
-            return await (nil, outcome.error.fileProviderError(
-                handlingCollisionAgainstItemInRemotePath: remotePath,
-                dbManager: dbManager,
+            return await (nil, Self.creationError(
+                outcome.error,
+                remotePath: remotePath,
+                parentItemIdentifier: parentItemIdentifier,
+                account: account,
                 remoteInterface: remoteInterface,
-                log: log
+                dbManager: dbManager,
+                logger: logger
             ))
         }
 
@@ -629,7 +672,9 @@ public extension Item {
                         \(parentItemIdentifier.rawValue)
                     """
                 )
-                return (nil, NSFileProviderError(.cannotSynchronize))
+                // Its row is gone once its deletion on the server was noticed. This makes the system create the folder
+                // again and then the item; if the server still has the folder, that one is used.
+                return (nil, NSError.fileProviderErrorForNonExistentItem(withIdentifier: parentItemIdentifier))
             }
             parentKeepDownloaded = parentItemMetadata.keepDownloaded
             parentItemRemotePath = parentItemMetadata.remotePath()

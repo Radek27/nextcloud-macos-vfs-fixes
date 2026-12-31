@@ -837,7 +837,8 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
             serverUrl: account.serverUrl
         )
         guard let parent = parentItem(path: remotePath, account: account) else {
-            return (account.ncKitAccount, nil, nil, .urlError)
+            // Like the server: "Parent node does not exist".
+            return (account.ncKitAccount, nil, nil, NKError(statusCode: 409, fallbackDescription: "Conflict"))
         }
 
         // Like the server: MKCOL on an existing name answers 405.
@@ -921,7 +922,7 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
         }
 
         guard let parent = parentItem(path: remotePath, account: account) else {
-            return (account.ncKitAccount, nil, nil, nil, 0, nil, .urlError)
+            return (account.ncKitAccount, nil, nil, nil, 0, nil, NKError(statusCode: 404, fallbackDescription: "Not found"))
         }
         debugPrint("Parent is:", parent.remotePath)
 

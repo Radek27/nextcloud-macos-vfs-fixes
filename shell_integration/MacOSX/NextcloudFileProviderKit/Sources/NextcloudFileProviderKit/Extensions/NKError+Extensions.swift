@@ -78,6 +78,11 @@ extension NKError {
         errorCode == 404
     }
 
+    /// Among others the answer to creating a folder, or moving an item, into a folder that does not exist.
+    var isConflictError: Bool {
+        errorCode == 409
+    }
+
     var isPreconditionFailedError: Bool {
         errorCode == 412
     }

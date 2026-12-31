@@ -136,7 +136,7 @@ final class ReportCurrentSyncStateTests: NextcloudFileProviderKitTestCase {
     }
 
     /// A folder moved to the trash while files were still being copied into it leaves creates that are refused until
-    /// the folder is restored. They must not be listed as failed uploads, unlike a create with an unknown parent.
+    /// the folder is restored. They must not be listed as failed uploads.
     func testCreateInTrashedFolderIsNotReportedAsFailure() async {
         let account = Account(user: "user", id: "user", serverUrl: "https://example.invalid", password: "test")
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -170,7 +170,10 @@ final class ReportCurrentSyncStateTests: NextcloudFileProviderKitTestCase {
         }
 
         let unknownParentError = await createError(parent: "unknown-id")
-        XCTAssertEqual((unknownParentError as? NSFileProviderError)?.code, .cannotSynchronize)
+        XCTAssertEqual((unknownParentError as? NSFileProviderError)?.code, .noSuchItem, "The system creates the folder again")
+        XCTAssertEqual(ext.itemSyncErrors.snapshot().totalCount, 0, "The system resolves it by itself")
+
+        ext.recordItemSyncError(identifier: NSFileProviderItemIdentifier("template-id"), relativePath: "photo.jpg", fileName: "photo.jpg", operation: .createFile, error: NSFileProviderError(.cannotSynchronize))
         XCTAssertEqual(ext.itemSyncErrors.snapshot().totalCount, 1, "A real failure is listed")
         XCTAssertEqual(proxy.reportedSyncStatuses.last, "SYNC_FAILED")
 
