@@ -24,9 +24,10 @@ final class BundleUploadTracker: @unchecked Sendable {
     static let defaultsKey = "uploadingBundles"
 
     ///
-    /// The progress is presented in steps of this many percent. There is one badge per step, from 0 to 90.
+    /// The progress is presented in steps of this many percent. There is one badge per step, from 0 to 98,
+    /// each with an entry in the property lists of the app and of the extension and an icon.
     ///
-    static let percentStep = 10
+    static let percentStep = 2
 
     struct Status: Equatable {
         /// A multiple of ``percentStep`` below 100, or `nil` while the total is not known.

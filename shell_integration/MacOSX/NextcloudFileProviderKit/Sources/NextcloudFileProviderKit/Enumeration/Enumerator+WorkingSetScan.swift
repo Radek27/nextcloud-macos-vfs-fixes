@@ -159,20 +159,22 @@ extension Enumerator {
         // This way we ensure we visit parent folders before their children.
         // The system never lists what is inside a package, so rows in there (left over from when it was a plain
         // folder) are not part of its working set: reading them only reports items the system does not know.
-        var insidePackageByFolderUrl = [String: Bool]()
-        func isInsidePackage(_ metadata: SendableItemMetadata) -> Bool {
-            if let known = insidePackageByFolderUrl[metadata.serverUrl] {
-                return known
-            }
-            let inside = dbManager.isPresentedPackageOrInsideOne(folderUrl: metadata.serverUrl, homeUrl: account.davFilesUrl)
-            insidePackageByFolderUrl[metadata.serverUrl] = inside
-            return inside
-        }
+        var packages = PresentedPackages(dbManager: dbManager, homeUrl: account.davFilesUrl)
 
+        // The length of a path is computed once per item, as comparing whole paths takes seconds in a large account.
         let materialisedItems = dbManager
             .materialisedItemMetadatas(account: account.ncKitAccount)
-            .filter { !$0.deleted && !$0.isTrashed && !isInsidePackage($0) }
-            .sorted { $0.remotePath().count < $1.remotePath().count }
+            .filter { !$0.deleted && !$0.isTrashed && !packages.containsOrIs(folderUrl: $0.serverUrl) }
+            .map { (item: $0, pathLength: $0.remotePath().utf8.count) }
+            .sorted { $0.pathLength < $1.pathLength }
+            .map(\.item)
+
+        /// Those of `items` the system can know. The marks are read again, as reading folders during the scan adds some.
+        func outsidePackages(_ items: [SendableItemMetadata]) -> [SendableItemMetadata] {
+            guard !items.isEmpty else { return [] }
+            var packages = PresentedPackages(dbManager: dbManager, homeUrl: account.davFilesUrl)
+            return items.filter { !packages.containsOrIs(folderUrl: $0.serverUrl) }
+        }
 
         var accumulatedCreations = [SendableItemMetadata]()
         var accumulatedUpdates = [SendableItemMetadata]()
@@ -290,7 +292,7 @@ extension Enumerator {
                 }
 
                 // Like at the start of the scan, neither trashed items nor the contents of packages are read.
-                guard !current.isTrashed, !isInsidePackage(current) else { continue }
+                guard !current.isTrashed, !dbManager.isPresentedPackageOrInsideOne(folderUrl: current.serverUrl, homeUrl: account.davFilesUrl) else { continue }
 
                 logger.info("Item not found on the server was moved during the scan; checking its new location.", [.item: item.ocId, .url: current.remotePath()])
                 scannedItemIds.remove(item.ocId)
@@ -354,9 +356,9 @@ extension Enumerator {
                     scannedItemIds.insert(itemToScan.ocId)
                     return
                 } else {
-                    accumulatedDeletions += changes.deleted.filter { !isInsidePackage($0) }
-                    accumulatedUpdates += changes.updated.filter { !isInsidePackage($0) }
-                    accumulatedCreations += changes.created.filter { !isInsidePackage($0) }
+                    accumulatedDeletions += outsidePackages(changes.deleted)
+                    accumulatedUpdates += outsidePackages(changes.updated)
+                    accumulatedCreations += outsidePackages(changes.created)
 
                     // Reading a directory's children does not by itself require scanning each child's own
                     // children. Track which children this read has already accounted for.
@@ -459,8 +461,8 @@ extension Enumerator {
             // The system removes a deleted folder only once it is empty, and asks for each item it still holds in
             // there. Items below must be gone too, or the folder stays on the device and is never reported again.
             if deletedMetadata.directory {
-                let deletedBelow = (dbManager.deleteDirectoryAndSubdirectoriesMetadata(ocId: deletedMetadata.ocId, keeping: survivingOcIds) ?? [])
-                    .filter { $0.ocId != deletedMetadata.ocId && !isInsidePackage($0) && reportedDeletionIds.insert($0.ocId).inserted }
+                let deletedBelow = outsidePackages(dbManager.deleteDirectoryAndSubdirectoriesMetadata(ocId: deletedMetadata.ocId, keeping: survivingOcIds) ?? [])
+                    .filter { $0.ocId != deletedMetadata.ocId && reportedDeletionIds.insert($0.ocId).inserted }
 
                 reportedDeletions += deletedBelow.map { metadata in
                     var deleteMarked = metadata

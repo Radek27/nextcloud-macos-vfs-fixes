@@ -149,7 +149,7 @@ public extension FilesDatabaseManager {
         var chains = [(urls: [String], reachesRoot: Bool)]()
         var parentUrls = Set<String>()
         var names = Set<String>()
-        var insidePackageByFolderUrl = [String: Bool]()
+        var packagesByHomeUrl = [String: PresentedPackages]()
 
         for (urlBase, userId, serverUrl) in locations {
             let homeUrl = urlBase + Account.webDavFilesUrlSuffix + userId
@@ -157,8 +157,8 @@ public extension FilesDatabaseManager {
             guard serverUrl != trashUrl else { continue }
 
             // The system knows nothing inside a package, so there is nothing there to refresh.
-            let insidePackage = insidePackageByFolderUrl[serverUrl] ?? isPresentedPackageOrInsideOne(folderUrl: serverUrl, homeUrl: homeUrl)
-            insidePackageByFolderUrl[serverUrl] = insidePackage
+            let insidePackage = packagesByHomeUrl[homeUrl, default: PresentedPackages(dbManager: self, homeUrl: homeUrl)]
+                .containsOrIs(folderUrl: serverUrl)
             guard !insidePackage else { continue }
 
             var urls = [String]()
@@ -214,31 +214,12 @@ public extension FilesDatabaseManager {
     }
 
     ///
-    /// Whether the folder at `folderUrl`, or one of its ancestors below the account root `homeUrl`, is held by the
-    /// system as a package (see ``BundleSync/isPresentedAsPackage(folderNamed:isAppHeldAsPackage:isServerBundle:isHeldAsPlainFolder:)``). Rows below such
-    /// a folder are left over from when it was a plain folder: the system knows none of them.
+    /// Whether the folder at `folderUrl` is held by the system as a package or is inside one, see ``PresentedPackages``,
+    /// which is the one to use for many folders.
     ///
     func isPresentedPackageOrInsideOne(folderUrl: String, homeUrl: String) -> Bool {
-        var url = folderUrl
-
-        while url.count > homeUrl.count, url.hasPrefix(homeUrl + "/"), let slash = url.lastIndex(of: "/") {
-            let name = String(url[url.index(after: slash)...])
-            let folderAtUrl = url
-
-            let folderId = { self.itemMetadata(account: "", locatedAtRemoteUrl: folderAtUrl)?.ocId }
-            if BundleSync.isPresentedAsPackage(
-                folderNamed: name,
-                isAppHeldAsPackage: { folderId().map { isAppHeldAsPackage(ocId: $0) } ?? false },
-                isServerBundle: { folderId().map { isServerBundle(ocId: $0) } ?? false },
-                isHeldAsPlainFolder: { folderId().map { isPackageHeldAsPlainFolder(ocId: $0) } ?? false }
-            ) {
-                return true
-            }
-
-            url = String(url[..<slash])
-        }
-
-        return false
+        var packages = PresentedPackages(dbManager: self, homeUrl: homeUrl)
+        return packages.containsOrIs(folderUrl: folderUrl)
     }
 
     func parentDirectoryMetadataForItem(_ itemMetadata: SendableItemMetadata) -> SendableItemMetadata? {

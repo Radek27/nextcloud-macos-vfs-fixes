@@ -122,6 +122,54 @@
         </dict>
         <dict>
             <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-2</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 2%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-2.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-4</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 4%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-4.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-6</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 6%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-6.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-8</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 8%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-8.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
             <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-10</string>
             <key>UTTypeDescription</key>
             <string>Uploading, 10%</string>
@@ -131,6 +179,54 @@
             </array>
             <key>UTTypeIconFile</key>
             <string>Uploading-10.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-12</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 12%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-12.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-14</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 14%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-14.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-16</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 16%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-16.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-18</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 18%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-18.icns</string>
         </dict>
         <dict>
             <key>UTTypeIdentifier</key>
@@ -146,6 +242,54 @@
         </dict>
         <dict>
             <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-22</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 22%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-22.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-24</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 24%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-24.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-26</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 26%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-26.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-28</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 28%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-28.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
             <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-30</string>
             <key>UTTypeDescription</key>
             <string>Uploading, 30%</string>
@@ -155,6 +299,54 @@
             </array>
             <key>UTTypeIconFile</key>
             <string>Uploading-30.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-32</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 32%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-32.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-34</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 34%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-34.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-36</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 36%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-36.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-38</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 38%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-38.icns</string>
         </dict>
         <dict>
             <key>UTTypeIdentifier</key>
@@ -170,6 +362,54 @@
         </dict>
         <dict>
             <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-42</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 42%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-42.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-44</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 44%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-44.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-46</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 46%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-46.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-48</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 48%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-48.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
             <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-50</string>
             <key>UTTypeDescription</key>
             <string>Uploading, 50%</string>
@@ -179,6 +419,54 @@
             </array>
             <key>UTTypeIconFile</key>
             <string>Uploading-50.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-52</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 52%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-52.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-54</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 54%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-54.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-56</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 56%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-56.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-58</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 58%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-58.icns</string>
         </dict>
         <dict>
             <key>UTTypeIdentifier</key>
@@ -194,6 +482,54 @@
         </dict>
         <dict>
             <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-62</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 62%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-62.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-64</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 64%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-64.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-66</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 66%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-66.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-68</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 68%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-68.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
             <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-70</string>
             <key>UTTypeDescription</key>
             <string>Uploading, 70%</string>
@@ -203,6 +539,54 @@
             </array>
             <key>UTTypeIconFile</key>
             <string>Uploading-70.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-72</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 72%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-72.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-74</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 74%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-74.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-76</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 76%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-76.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-78</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 78%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-78.icns</string>
         </dict>
         <dict>
             <key>UTTypeIdentifier</key>
@@ -218,6 +602,54 @@
         </dict>
         <dict>
             <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-82</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 82%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-82.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-84</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 84%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-84.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-86</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 86%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-86.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-88</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 88%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-88.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
             <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-90</string>
             <key>UTTypeDescription</key>
             <string>Uploading, 90%</string>
@@ -227,6 +659,54 @@
             </array>
             <key>UTTypeIconFile</key>
             <string>Uploading-90.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-92</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 92%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-92.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-94</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 94%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-94.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-96</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 96%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-96.icns</string>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading-98</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading, 98%</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading-98.icns</string>
         </dict>
     </array>
     <key>CFBundleDocumentTypes</key>

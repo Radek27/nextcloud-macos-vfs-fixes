@@ -75,6 +75,58 @@
 			</dict>
 			<dict>
 				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-2</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-2</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 2 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-4</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-4</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 4 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-6</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-6</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 6 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-8</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-8</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 8 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
 				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-10</string>
 				<key>BadgeImageType</key>
 				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-10</string>
@@ -84,6 +136,58 @@
 				<dict>
 					<key>NSStringFormat</key>
 					<string>Uploading, 10 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-12</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-12</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 12 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-14</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-14</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 14 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-16</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-16</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 16 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-18</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-18</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 18 percent</string>
 				</dict>
 			</dict>
 			<dict>
@@ -101,6 +205,58 @@
 			</dict>
 			<dict>
 				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-22</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-22</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 22 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-24</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-24</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 24 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-26</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-26</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 26 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-28</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-28</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 28 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
 				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-30</string>
 				<key>BadgeImageType</key>
 				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-30</string>
@@ -110,6 +266,58 @@
 				<dict>
 					<key>NSStringFormat</key>
 					<string>Uploading, 30 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-32</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-32</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 32 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-34</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-34</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 34 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-36</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-36</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 36 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-38</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-38</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 38 percent</string>
 				</dict>
 			</dict>
 			<dict>
@@ -127,6 +335,58 @@
 			</dict>
 			<dict>
 				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-42</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-42</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 42 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-44</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-44</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 44 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-46</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-46</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 46 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-48</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-48</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 48 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
 				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-50</string>
 				<key>BadgeImageType</key>
 				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-50</string>
@@ -136,6 +396,58 @@
 				<dict>
 					<key>NSStringFormat</key>
 					<string>Uploading, 50 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-52</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-52</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 52 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-54</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-54</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 54 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-56</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-56</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 56 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-58</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-58</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 58 percent</string>
 				</dict>
 			</dict>
 			<dict>
@@ -153,6 +465,58 @@
 			</dict>
 			<dict>
 				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-62</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-62</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 62 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-64</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-64</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 64 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-66</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-66</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 66 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-68</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-68</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 68 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
 				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-70</string>
 				<key>BadgeImageType</key>
 				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-70</string>
@@ -162,6 +526,58 @@
 				<dict>
 					<key>NSStringFormat</key>
 					<string>Uploading, 70 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-72</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-72</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 72 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-74</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-74</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 74 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-76</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-76</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 76 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-78</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-78</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 78 percent</string>
 				</dict>
 			</dict>
 			<dict>
@@ -179,6 +595,58 @@
 			</dict>
 			<dict>
 				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-82</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-82</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 82 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-84</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-84</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 84 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-86</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-86</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 86 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-88</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-88</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 88 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
 				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-90</string>
 				<key>BadgeImageType</key>
 				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-90</string>
@@ -188,6 +656,58 @@
 				<dict>
 					<key>NSStringFormat</key>
 					<string>Uploading, 90 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-92</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-92</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 92 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-94</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-94</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 94 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-96</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-96</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 96 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-98</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-98</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 98 percent</string>
 				</dict>
 			</dict>
 		</array>

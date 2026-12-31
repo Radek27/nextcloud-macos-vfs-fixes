@@ -151,7 +151,7 @@ final class BundleUploadTrackerTests: NextcloudFileProviderKitTestCase {
         let progress = Progress(totalUnitCount: 100)
         progress.completedUnitCount = 100
         let token = begin(tracker, bytes: 500, progress: progress, remaining: 100)
-        let isCapped = await wait { tracker.status(ocId: "bundle")?.percent == 90 }
+        let isCapped = await wait { tracker.status(ocId: "bundle")?.percent == 98 }
         XCTAssertTrue(isCapped)
         tracker.end(ocId: "bundle", token: token, succeeded: true)
     }
@@ -220,7 +220,7 @@ final class BundleUploadTrackerTests: NextcloudFileProviderKitTestCase {
         defer { BundleUploadTracker.shared.end(ocId: ocId, token: token, succeeded: true) }
 
         let during = try item(ocId)
-        let isShown = await wait { during.decorations?.first?.rawValue.hasSuffix(".uploading-40") == true }
+        let isShown = await wait { during.decorations?.first?.rawValue.hasSuffix(".uploading-44") == true }
         XCTAssertTrue(isShown)
         XCTAssertEqual(during.decorations?.count, 1)
         XCTAssertNotEqual(during.itemVersion.metadataVersion, versionBefore.metadataVersion)
