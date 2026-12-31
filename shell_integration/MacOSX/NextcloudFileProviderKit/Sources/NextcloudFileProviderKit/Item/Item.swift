@@ -177,6 +177,11 @@ public final class Item: NSObject, NSFileProviderItem, Sendable {
             metadataVersionString += "|\(hasEvictableDescendantFile)"
         }
 
+        // Uploads inside a bundle held as a plain folder do not change the bundle's own etag.
+        if isUploadingBundle {
+            metadataVersionString += "|uploading"
+        }
+
         let contentVersion = isPlainFolder ? Self.plainFolderContentVersion : metadata.fileProviderContentVersion ?? metadata.etag
         return NSFileProviderItemVersion(contentVersion: Data(contentVersion.utf8), metadataVersion: Data(metadataVersionString.utf8))
     }
@@ -275,6 +280,13 @@ public final class Item: NSObject, NSFileProviderItem, Sendable {
             return FileProviderItemTransferError.downloadError
         }
         return nil
+    }
+
+    ///
+    /// Whether this is a bundle the system holds as a plain folder, with files being uploaded inside it.
+    ///
+    var isUploadingBundle: Bool {
+        metadata.directory && BundleUploadTracker.shared.isUploading(ocId: metadata.ocId)
     }
 
     public var isUploaded: Bool {

@@ -23,6 +23,11 @@ extension Item: NSFileProviderItemDecorating {
             decorations.append(NSFileProviderItemDecorationIdentifier(rawValue: "\(identifier).locked"))
         }
 
+        // Finder shows no progress on a bundle whose files are uploaded one by one.
+        if isUploadingBundle {
+            decorations.append(NSFileProviderItemDecorationIdentifier(rawValue: "\(identifier).uploading"))
+        }
+
         return decorations.isEmpty ? nil : decorations
     }
 }

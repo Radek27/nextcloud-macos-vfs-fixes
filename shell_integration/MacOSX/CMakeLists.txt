@@ -196,6 +196,10 @@ if(APPLE)
             # File provider badge icon asset for items locked on the server so that they cannot be edited here
             install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/Locked.icns
                 DESTINATION ${OWNCLOUD_OSX_BUNDLE}/Contents/Resources)
+
+            # File provider badge icon asset for bundles whose files are being uploaded one by one
+            install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/Uploading.icns
+                DESTINATION ${OWNCLOUD_OSX_BUNDLE}/Contents/Resources)
         endif()
     endif()
 endif()

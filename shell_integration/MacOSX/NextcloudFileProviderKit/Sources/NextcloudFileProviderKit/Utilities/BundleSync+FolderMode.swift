@@ -116,6 +116,21 @@ public extension BundleSync {
     }
 
     ///
+    /// The item identifier of the outermost app, or package held as a plain folder, that `remotePath` is or is inside
+    /// of, or `nil`. An app the system holds as a package is uploaded as a whole and is left out.
+    ///
+    static func folderModeAppIdentifier(of remotePath: String, account: Account, dbManager: FilesDatabaseManager) -> String? {
+        guard isEnabled,
+              let root = folderModeAppRoot(of: remotePath, account: account, dbManager: dbManager),
+              let ocId = dbManager.itemMetadata(account: account.ncKitAccount, locatedAtRemoteUrl: root)?.ocId,
+              !dbManager.isAppHeldAsPackage(ocId: ocId)
+        else {
+            return nil
+        }
+        return ocId
+    }
+
+    ///
     /// The path of `remotePath` relative to the app at `appRoot`, as used in the manifest; `"."` for the app itself.
     ///
     static func manifestPath(of remotePath: String, inAppRoot appRoot: String) -> String? {

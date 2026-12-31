@@ -47,6 +47,19 @@
 					<string>Locked</string>
 				</dict>
 			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading</string>
+				</dict>
+			</dict>
 		</array>
 		<key>NSExtensionFileProviderActions</key>
 		<array>

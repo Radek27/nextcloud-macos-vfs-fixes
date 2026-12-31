@@ -889,6 +889,33 @@ public final class FilesDatabaseManager: Sendable {
     }
 
     ///
+    /// Include these items in the next report of changes to the system, although nothing changed on the server.
+    ///
+    /// - Returns: Whether there is anything to report.
+    ///
+    func markForReporting(ocIds: [String]) -> Bool {
+        let database = ncDatabase()
+        let isKnown = { (ocId: String) in
+            database.object(ofType: RealmItemMetadata.self, forPrimaryKey: ocId).map { !$0.deleted } ?? false
+        }
+        guard ocIds.contains(where: isKnown) else {
+            return false
+        }
+
+        do {
+            try database.write {
+                for ocId in ocIds where isKnown(ocId) {
+                    database.object(ofType: RealmItemMetadata.self, forPrimaryKey: ocId)?.syncTime = Date()
+                }
+            }
+            return true
+        } catch {
+            logger.error("Could not mark items to be reported again.", [.error: error])
+            return false
+        }
+    }
+
+    ///
     /// Note that the system holds the package with this identifier as a plain folder, see ``RealmPlainFolderPackage``.
     ///
     func markPackageAsPlainFolder(ocId: String) {

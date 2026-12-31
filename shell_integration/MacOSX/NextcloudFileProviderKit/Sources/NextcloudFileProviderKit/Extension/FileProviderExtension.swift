@@ -413,6 +413,9 @@ import OSLog
                 progress: progress
             )
 
+            let uploadingBundle = transfer == nil ? nil : beginBundleUpload(parent: itemTemplate.parentItemIdentifier, account: ncAccount, dbManager: dbManager)
+            defer { endBundleUpload(uploadingBundle) }
+
             let (item, error) = await Item.create(
                 basedOn: itemTemplate,
                 fields: fields,
@@ -556,6 +559,9 @@ import OSLog
                 expectedBytes: item.documentSize??.int64Value ?? 0,
                 progress: progress
             )
+
+            let uploadingBundle = transfer == nil ? nil : beginBundleUpload(parent: existingItem.parentItemIdentifier, account: ncAccount, dbManager: dbManager)
+            defer { endBundleUpload(uploadingBundle) }
 
             let movesToTrash = changedFields.contains(.parentItemIdentifier) && item.parentItemIdentifier == .trashContainer
             let restoresFromTrash = changedFields.contains(.parentItemIdentifier) && item.parentItemIdentifier != .trashContainer && existingItem.metadata.isTrashed
@@ -819,6 +825,46 @@ import OSLog
         manager.signalEnumerator(for: .workingSet, completionHandler: completionHandler)
     }
 
+    ///
+    /// Note that an upload starts inside the folder `parent`. If the system holds a bundle around it as a plain folder,
+    /// the bundle is presented as uploading, see ``BundleUploadTracker``.
+    ///
+    /// - Returns: The identifier of that bundle, to pass to ``endBundleUpload(_:)``.
+    ///
+    private func beginBundleUpload(parent: NSFileProviderItemIdentifier, account: Account, dbManager: FilesDatabaseManager) -> String? {
+        guard parent != .rootContainer, let parentPath = dbManager.itemMetadata(parent)?.remotePath() else {
+            return nil
+        }
+        guard let ocId = BundleSync.folderModeAppIdentifier(of: parentPath, account: account, dbManager: dbManager) else {
+            return nil
+        }
+
+        BundleUploadTracker.shared.begin(ocId: ocId) { [weak self] ocId in
+            self?.presentAgain(ocIds: [ocId], dbManager: dbManager)
+        }
+        return ocId
+    }
+
+    private func endBundleUpload(_ ocId: String?) {
+        if let ocId {
+            BundleUploadTracker.shared.end(ocId: ocId)
+        }
+    }
+
+    ///
+    /// Report items to the system again whose presentation changed although nothing changed on the server.
+    ///
+    private func presentAgain(ocIds: [String], dbManager: FilesDatabaseManager) {
+        guard dbManager.markForReporting(ocIds: ocIds) else {
+            return
+        }
+        signalEnumerator { [weak self] error in
+            if let error {
+                self?.logger.error("Could not report the upload state of a bundle.", [.error: error])
+            }
+        }
+    }
+
     private func signalEnumeratorAfterAccountSetup() {
         guard let manager else {
             logger.error("Could not get manager for domain. Cannot signal enumerator after account setup.")
@@ -831,6 +877,10 @@ import OSLog
             if error != nil {
                 self.logger.error("Cannot resolve .notAuthenticated error.", [.error: error?.localizedDescription])
             }
+        }
+
+        if let dbManager {
+            _ = dbManager.markForReporting(ocIds: BundleUploadTracker.shared.takeLeftovers())
         }
 
         logger.debug("Signalling enumerators.")

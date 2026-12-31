@@ -96,6 +96,18 @@
             <key>UTTypeIconFile</key>
             <string>Locked.icns</string>
         </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>@APPLICATION_REV_DOMAIN@.decoration.uploading</string>
+            <key>UTTypeDescription</key>
+            <string>Uploading</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>com.apple.icon-decoration.badge</string>
+            </array>
+            <key>UTTypeIconFile</key>
+            <string>Uploading.icns</string>
+        </dict>
     </array>
     <key>CFBundleDocumentTypes</key>
     <array>
