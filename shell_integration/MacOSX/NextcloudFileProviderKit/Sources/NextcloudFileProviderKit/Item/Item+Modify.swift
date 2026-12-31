@@ -452,7 +452,7 @@ public extension Item {
                     metadata.status = Status.uploadError.rawValue
                     metadata.sessionError = error.localizedDescription
                     dbManager.addItemMetadata(metadata)
-                    signalWorkingSet(domain: domain)
+                    Self.signalWorkingSet(domain: domain)
                     return (nil, error)
             }
         }
@@ -484,7 +484,7 @@ public extension Item {
                 metadata.status = Status.uploadError.rawValue
                 metadata.sessionError = error.errorDescription
                 dbManager.addItemMetadata(metadata)
-                signalWorkingSet(domain: domain)
+                Self.signalWorkingSet(domain: domain)
                 return (nil, NSFileProviderError(.localVersionConflictingWithServer))
             }
 

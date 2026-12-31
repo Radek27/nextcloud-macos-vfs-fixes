@@ -317,6 +317,87 @@ final class ItemConflictTests: NextcloudFileProviderKitTestCase {
         XCTAssertTrue(copies.isEmpty)
     }
 
+    // MARK: - New files
+
+    private func createFile(named name: String = "report.txt", chunkSize: Int? = nil) async -> (Item?, Error?) {
+        var metadata = SendableItemMetadata(ocId: "template", fileName: name, account: Self.account)
+        metadata.contentType = "text/plain"
+        metadata.date = editDate
+        metadata.size = Int64(macEdit.count)
+        let template = Item(metadata: metadata, parentItemIdentifier: .rootContainer, account: Self.account, remoteInterface: remoteInterface, dbManager: Self.dbManager)
+        return await Item.create(
+            basedOn: template, contents: editedFile, account: Self.account, remoteInterface: remoteInterface,
+            forcedChunkSize: chunkSize, progress: Progress(), dbManager: Self.dbManager, log: FileProviderLogMock()
+        )
+    }
+
+    /// Both files exist afterwards, and the created item is the copy.
+    private func assertBothKept(_ created: (Item?, Error?), serverData: Data?, line: UInt = #line) throws {
+        XCTAssertNil(created.1, line: line)
+        let item = try XCTUnwrap(created.0, line: line)
+        XCTAssertEqual(remoteItem.data, serverData, line: line)
+        XCTAssertEqual(copies.map(\.data), [macEdit], line: line)
+        XCTAssertEqual(item.filename, copies.first?.name, line: line)
+        XCTAssertEqual(item.itemIdentifier.rawValue, copies.first?.identifier, line: line)
+        XCTAssertFalse(item.shouldFetchContent, line: line)
+        XCTAssertNil(Self.dbManager.itemMetadata(ocId: remoteItem.identifier), "The server's file must still be reported as new", line: line)
+    }
+
+    func testNewFileWithAFreeNameIsUploadedOnce() async throws {
+        remoteInterface.uploadIdentifierOverride = "01717451ocxsqlzozdwk"
+        let (item, error) = await createFile(named: "new.txt")
+
+        XCTAssertNil(error)
+        XCTAssertEqual(item?.filename, "new.txt")
+        XCTAssertEqual(item?.metadata.fileId, "1717451")
+        XCTAssertEqual(remoteInterface.uploadCalls.map { $0.headers["If-None-Match"] }, ["*"])
+    }
+
+    func testNewFileDoesNotReplaceAnUnknownServerFile() async throws {
+        try await assertBothKept(createFile(), serverData: original)
+    }
+
+    func testNewChunkedFileDoesNotReplaceAnUnknownServerFile() async throws {
+        try await assertBothKept(createFile(chunkSize: 5), serverData: original)
+    }
+
+    func testNewFileOfTheSameSizeIsComparedByContent() async throws {
+        remoteItem.data = Data(macEdit.reversed())
+        try await assertBothKept(createFile(), serverData: Data(macEdit.reversed()))
+    }
+
+    func testNewFileDoesNotFailOnAFolderOfItsName() async throws {
+        remoteItem = makeRemoteItem(name: "notes", in: rootItem, directory: true)
+        try await assertBothKept(createFile(named: "notes"), serverData: nil)
+    }
+
+    func testRetriedCreationFindsItsOwnFile() async throws {
+        remoteItem.data = macEdit
+        let (item, error) = await createFile()
+
+        XCTAssertNil(error)
+        XCTAssertEqual(item?.itemIdentifier.rawValue, remoteItem.identifier)
+        XCTAssertEqual(item?.filename, "report.txt")
+        XCTAssertEqual(rootItem.children.count, 1)
+    }
+
+    func testRetriedCreationFindsItsOwnCopy() async throws {
+        let first = await createFile()
+        let second = await createFile()
+
+        try assertBothKept(second, serverData: original)
+        XCTAssertEqual(first.0?.itemIdentifier, second.0?.itemIdentifier)
+    }
+
+    func testFailedCopyOfANewFileIsReported() async throws {
+        remoteInterface.uploadInterceptor = { $0.contains("(conflict from Mac ") ? NKError(statusCode: 507, fallbackDescription: "Full") : nil }
+        let (item, error) = await createFile()
+
+        XCTAssertNil(item)
+        XCTAssertEqual((error as? NSFileProviderError)?.code, .insufficientQuota)
+        XCTAssertEqual(remoteItem.data, original)
+    }
+
     func testExecutableChangeKeepsTheFetchRequest() async throws {
         let metadata = addRow(for: remoteItem)
         changeOnServer(remoteItem, to: serverEdit)

@@ -193,33 +193,71 @@ public extension Item {
         log: any FileProviderLogging
     ) async -> (Item?, Error?) {
         let logger = FileProviderLogger(category: "Item", log: log)
-        let (ocId, etag, date, size, error) = await upload(
-            fileLocatedAt: localPath,
-            toRemotePath: remotePath,
-            usingRemoteInterface: remoteInterface,
-            withAccount: account,
-            inChunksSized: forcedChunkSize,
-            forItemWithIdentifier: itemTemplate.itemIdentifier.rawValue,
-            dbManager: dbManager,
-            creationDate: itemTemplate.creationDate as? Date,
-            modificationDate: itemTemplate.contentModificationDate as? Date,
-            log: log,
-            requestHandler: { progress.setHandlersFromAfRequest($0) },
-            taskHandler: { task in
-                if let domain {
-                    NSFileProviderManager(for: domain)?.register(
-                        task,
-                        forItemWithIdentifier: itemTemplate.itemIdentifier,
-                        completionHandler: { _ in }
-                    )
+
+        func performUpload(to uploadPath: String, headers: [String: String], uploadIdentifier: String) async -> UploadOutcome {
+            let (ocId, etag, date, size, error) = await upload(
+                fileLocatedAt: localPath,
+                toRemotePath: uploadPath,
+                usingRemoteInterface: remoteInterface,
+                withAccount: account,
+                inChunksSized: forcedChunkSize,
+                forItemWithIdentifier: uploadIdentifier,
+                dbManager: dbManager,
+                creationDate: itemTemplate.creationDate as? Date,
+                modificationDate: itemTemplate.contentModificationDate as? Date,
+                options: NKRequestOptions(customHeader: headers, queue: .global(qos: .utility)),
+                log: log,
+                requestHandler: { progress.setHandlersFromAfRequest($0) },
+                taskHandler: { task in
+                    if let domain {
+                        NSFileProviderManager(for: domain)?.register(
+                            task,
+                            forItemWithIdentifier: itemTemplate.itemIdentifier,
+                            completionHandler: { _ in }
+                        )
+                    }
+                },
+                progressHandler: { uploadProgress in
+                    // Only the byte counts: copying the whole state would also clear the file details Finder uses.
+                    progress.totalUnitCount = uploadProgress.totalUnitCount
+                    progress.completedUnitCount = uploadProgress.completedUnitCount
                 }
-            },
-            progressHandler: { uploadProgress in
-                // Only the byte counts: copying the whole state would also clear the file details Finder uses.
-                progress.totalUnitCount = uploadProgress.totalUnitCount
-                progress.completedUnitCount = uploadProgress.completedUnitCount
+            )
+            return UploadOutcome(ocId: ocId, etag: etag, date: date, size: size, error: error)
+        }
+
+        // A new file must not replace one of the same name that this Mac does not know yet.
+        var outcome = await performUpload(to: remotePath, headers: ["If-None-Match": "*"], uploadIdentifier: itemTemplate.itemIdentifier.rawValue)
+        var fileName = itemTemplate.filename
+
+        if outcome.error.isPreconditionFailedError {
+            logger.info("Something on the server already has the name of the new file.", [.item: itemTemplate.itemIdentifier, .url: remotePath])
+            switch await resolveCreateConflict(
+                localFile: URL(fileURLWithPath: localPath),
+                remotePath: remotePath,
+                itemIdentifier: itemTemplate.itemIdentifier,
+                modificationDate: itemTemplate.contentModificationDate as? Date,
+                domain: domain,
+                progress: progress,
+                account: account,
+                remoteInterface: remoteInterface,
+                logger: logger,
+                upload: performUpload
+            ) {
+                case let .success(settled):
+                    outcome = settled.outcome
+                    if settled.remotePath != remotePath {
+                        fileName = (settled.remotePath as NSString).lastPathComponent
+                    }
+
+                case let .failure(error):
+                    logger.error("Could not settle the conflict with the server's file.", [.item: itemTemplate.itemIdentifier, .url: remotePath, .error: error])
+                    progress.completedUnitCount = progress.totalUnitCount
+                    return (nil, error)
             }
-        )
+        }
+
+        let (ocId, etag, date, size, error) = (outcome.ocId, outcome.etag, outcome.date, outcome.size, outcome.error)
         // Also after an error or cancellation, so the system's global upload progress doesn't stay short for good.
         progress.completedUnitCount = progress.totalUnitCount
 
@@ -253,7 +291,7 @@ public extension Item {
         logger.info(
             """
             Successfully uploaded item with identifier: \(ocId)
-            filename: \(itemTemplate.filename)
+            filename: \(fileName)
             ocId: \(ocId)
             etag: \(etag ?? "")
             date: \(date ?? Date())
@@ -283,9 +321,10 @@ public extension Item {
             directory: false,
             e2eEncrypted: false, // Default as not set in original code
             etag: etag ?? "",
-            fileId: "", // Placeholder as not set in original code
-            fileName: itemTemplate.filename,
-            fileNameView: itemTemplate.filename,
+            // Without it, the item is not found in the server's trash, which lists only this number.
+            fileId: TrashEntryMatching.fileId(ofOcId: ocId) ?? "",
+            fileName: fileName,
+            fileNameView: fileName,
             hasPreview: false, // Default as not set in original code
             iconName: "", // Placeholder as not set in original code
             mountType: "", // Placeholder as not set in original code
