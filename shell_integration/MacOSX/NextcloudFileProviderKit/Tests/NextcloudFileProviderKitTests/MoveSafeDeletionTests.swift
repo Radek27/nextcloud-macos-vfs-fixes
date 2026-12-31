@@ -78,6 +78,42 @@ final class MoveSafeDeletionTests: NextcloudFileProviderKitTestCase {
         XCTAssertLessThan(elapsed, .seconds(1))
     }
 
+    /// The system purges a trashed folder item by item, so every subfolder of it comes here.
+    func testDeleteDirectorySavesOnce() throws {
+        let realm = Self.dbManager.ncDatabase()
+        try realm.write {
+            for name in ["empty", "full"] {
+                let dir = RealmItemMetadata()
+                dir.ocId = name
+                dir.account = "TestAccount"
+                dir.updateLocation(serverUrl: "https://cloud.example.com/files", fileName: name)
+                dir.directory = true
+                realm.add(dir)
+            }
+
+            let child = RealmItemMetadata()
+            child.ocId = "child"
+            child.account = "TestAccount"
+            child.updateLocation(serverUrl: "https://cloud.example.com/files/full", fileName: "child.txt")
+            realm.add(child)
+        }
+
+        for (name, count) in [("empty", 1), ("full", 2)] {
+            // The database of a thread is shared, so this is called during each commit of the deletion.
+            var commits = 0
+            let token = realm.observe { notification, _ in
+                if notification == .didChange { commits += 1 }
+            }
+            let deleted = Self.dbManager.deleteDirectoryAndSubdirectoriesMetadata(ocId: name)
+            token.invalidate()
+
+            XCTAssertEqual(deleted?.count, count)
+            XCTAssertEqual(commits, 1, name)
+        }
+
+        XCTAssertEqual(realm.objects(RealmItemMetadata.self).where { $0.deleted }.count, 3)
+    }
+
     func testDeleteDirectorySkipsChildrenWithPendingUpload() throws {
         let dir = RealmItemMetadata()
         dir.ocId = "upload-dir"

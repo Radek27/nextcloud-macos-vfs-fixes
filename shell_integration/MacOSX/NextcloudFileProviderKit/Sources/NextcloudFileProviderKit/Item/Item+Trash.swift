@@ -94,7 +94,7 @@ extension Item {
         )
 
         // Now we can directly update info on the child items
-        var (_, childFiles, _, childError) = await modifiedItem.remoteInterface.enumerate(
+        let (_, childFiles, _, childError) = await modifiedItem.remoteInterface.enumerate(
             remotePath: postDeleteMetadata.serverUrl + "/" + postDeleteMetadata.fileName,
             depth: EnumerateDepth.targetAndAllChildren, // Just do it in one go
             showHiddenFiles: true,
@@ -113,19 +113,16 @@ extension Item {
             }
         )
 
-        guard error == .success else {
-            logger.error("Received error or files from post-trashing child items remote scan.", [.error: error])
+        guard childError == .success else {
+            logger.error("Received error or files from post-trashing child items remote scan.", [.error: childError])
             return (postDeleteItem, childError.fileProviderError)
         }
 
-        // Update state of child files
-        childFiles.removeFirst() // This is the target path, already scanned
-
-        // Saved in one write below: each commit costs time in proportion to the size of the database, so a commit per
-        // child keeps the write lock busy for a long time when a large folder is trashed.
+        // Update state of child files, saved in one write below: each commit costs time in proportion to the size of the
+        // database, so a commit per child keeps the write lock busy for a long time when a large folder is trashed.
         var childMetadatas: [SendableItemMetadata] = []
 
-        for file in childFiles {
+        for file in childFiles.dropFirst() { // The first is the target path, already scanned
             var metadata = file.toItemMetadata()
 
             guard let original = dirtyChildren

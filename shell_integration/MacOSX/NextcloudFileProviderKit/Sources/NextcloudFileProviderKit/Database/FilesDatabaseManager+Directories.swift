@@ -284,13 +284,6 @@ public extension FilesDatabaseManager {
         logger.debug("Deleting root directory metadata in recursive delete.", [.eTag: directoryEtag, .item: directoryMetadata.ocId, .url: directoryUrlPath])
 
         let database = ncDatabase()
-        do {
-            try database.write { directoryMetadata.deleted = true }
-        } catch {
-            logger.error("Failure to delete root directory metadata in recursive delete.", [.error: error, .eTag: directoryEtag, .item: directoryOcId, .url: directoryUrlPath])
-            return nil
-        }
-
         var deletedMetadatas: [SendableItemMetadata] = [directoryMetadataCopy]
 
         let results = itemMetadatas.where { item in
@@ -315,11 +308,15 @@ public extension FilesDatabaseManager {
             childrenToDelete.append(result)
         }
 
-        // One transaction for all children: each commit costs time in proportion to the size of the database, so a
-        // commit per child keeps the write lock busy for minutes when a large folder is deleted.
+        // One transaction for the directory and all children: each commit costs time in proportion to the size of the
+        // database, so a commit per item keeps the write lock busy for minutes when a large folder is deleted.
         do {
             var inactiveItemMetadatas: [SendableItemMetadata] = []
             try database.write {
+                if !directoryMetadata.isInvalidated {
+                    directoryMetadata.deleted = true
+                }
+
                 // A child removed from the database meanwhile can no longer be written to.
                 for child in childrenToDelete where !child.isInvalidated {
                     inactiveItemMetadatas.append(SendableItemMetadata(value: child))
@@ -328,7 +325,8 @@ public extension FilesDatabaseManager {
             }
             deletedMetadatas.append(contentsOf: inactiveItemMetadatas)
         } catch {
-            logger.error("Failure to delete directory metadata children in recursive delete", [.error: error, .eTag: directoryEtag, .item: directoryOcId, .url: directoryUrlPath])
+            logger.error("Failure to delete directory metadata in recursive delete.", [.error: error, .eTag: directoryEtag, .item: directoryOcId, .url: directoryUrlPath])
+            return nil
         }
 
         logger.debug("Completed deletions in directory recursive delete.", [.eTag: directoryEtag, .item: directoryOcId, .url: directoryUrlPath])

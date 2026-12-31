@@ -2301,6 +2301,40 @@ final class ItemModifyTests: NextcloudFileProviderKitTestCase {
         }
     }
 
+    /// The folder is in the trash by then. The missing list of its children must be reported and not end the extension.
+    func testMoveFolderToTrashReportsFailedListingOfChildren() async throws {
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem, rootTrashItem: rootTrashItem)
+        let remoteFolder = MockRemoteItem(
+            identifier: "unlisted",
+            name: "unlisted",
+            remotePath: Self.account.davFilesUrl + "/unlisted",
+            directory: true,
+            account: Self.account.ncKitAccount,
+            username: Self.account.username,
+            userId: Self.account.id,
+            serverUrl: Self.account.serverUrl
+        )
+        remoteFolder.parent = rootItem
+        rootItem.children = [remoteFolder]
+        let metadata = remoteFolder.toItemMetadata(account: Self.account)
+        Self.dbManager.addItemMetadata(metadata)
+        remoteInterface.enumerateErrorBySuffix = ["unlisted (trashed)": NKError(statusCode: 503, fallbackDescription: "Unavailable")]
+
+        func item(in parent: NSFileProviderItemIdentifier) -> Item {
+            Item(metadata: metadata, parentItemIdentifier: parent, account: Self.account, remoteInterface: remoteInterface, dbManager: Self.dbManager)
+        }
+
+        let (_, error) = await item(in: .rootContainer).modify(
+            itemTarget: item(in: .trashContainer),
+            changedFields: [.parentItemIdentifier],
+            contents: nil,
+            dbManager: Self.dbManager
+        )
+
+        XCTAssertNotNil(error)
+        XCTAssertEqual(Self.dbManager.itemMetadata(ocId: "unlisted")?.isTrashed, true)
+    }
+
     func testMoveFolderToTrashWithRenameOntoExistingNameStillTrashes() async throws {
         let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem, rootTrashItem: rootTrashItem)
         remoteInterface.rejectsMoveOntoExistingName = true
