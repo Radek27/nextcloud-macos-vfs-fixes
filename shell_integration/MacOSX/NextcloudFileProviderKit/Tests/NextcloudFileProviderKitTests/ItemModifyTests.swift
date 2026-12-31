@@ -2179,7 +2179,8 @@ final class ItemModifyTests: NextcloudFileProviderKitTestCase {
         let folderMetadata = remoteFolder.toItemMetadata(account: Self.account)
         Self.dbManager.addItemMetadata(folderMetadata)
 
-        let itemMetadata = remoteItem.toItemMetadata(account: Self.account)
+        var itemMetadata = remoteItem.toItemMetadata(account: Self.account)
+        itemMetadata.isExecutable = true
         Self.dbManager.addItemMetadata(itemMetadata)
 
         let folderItem = Item(
@@ -2229,6 +2230,7 @@ final class ItemModifyTests: NextcloudFileProviderKitTestCase {
         let trashChildItemMetadata = Self.dbManager.itemMetadata(ocId: itemMetadata.ocId)
         XCTAssertNotNil(trashChildItemMetadata)
         XCTAssertEqual(trashChildItemMetadata?.isTrashed, true)
+        XCTAssertEqual(trashChildItemMetadata?.isExecutable, true)
         XCTAssertEqual(
             trashChildItemMetadata?.serverUrl,
             trashedFolderItem.metadata.serverUrl + "/" + trashedFolderItem.metadata.fileName

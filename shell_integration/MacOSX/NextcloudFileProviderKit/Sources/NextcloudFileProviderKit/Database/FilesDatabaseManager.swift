@@ -454,6 +454,7 @@ public final class FilesDatabaseManager: Sendable {
 
                     updatedMetadata.visitedDirectory = existingMetadata.visitedDirectory
                     updatedMetadata.keepDownloaded = existingMetadata.keepDownloaded
+                    updatedMetadata.isExecutable = mergedExecutableBit(received: updatedMetadata, stored: existingMetadata.isExecutable)
                     updatedMetadata.lockToken = pathChanged ? nil : existingMetadata.lockToken
 
                     returningUpdatedMetadatas.append(updatedMetadata)
@@ -937,9 +938,22 @@ public final class FilesDatabaseManager: Sendable {
     }
 
     ///
+    /// The executable bit to store for an item just read from the server.
+    ///
+    /// The server does not know the bit, so `received` lacks it and the stored one is kept. Inside an app synced in
+    /// folder mode the app's manifest already set it on `received` and decides alone, also that a file is not executable.
+    ///
+    func mergedExecutableBit(received: SendableItemMetadata, stored: Bool) -> Bool {
+        guard stored, !received.isExecutable, !received.directory else {
+            return received.isExecutable
+        }
+        return BundleSync.folderModeAppRoot(of: received.remotePath(), account: account, dbManager: self) == nil
+    }
+
+    ///
     /// Add or replace `metadata` while carrying over local-only fields the
     /// server payload cannot know about: ``keepDownloaded``, ``downloaded``,
-    /// ``visitedDirectory``, ``lockToken``, and the content version File Provider has already seen.
+    /// ``visitedDirectory``, ``lockToken``, ``isExecutable``, and the content version File Provider has already seen.
     ///
     /// Mirrors the preservation set applied by
     /// ``processItemMetadatasToUpdate`` for non-paginated reads. Use this from
@@ -972,6 +986,7 @@ public final class FilesDatabaseManager: Sendable {
         if let existing = metadatas.where({ $0.ocId == metadata.ocId }).first {
             toWrite.downloaded = existing.downloaded
             toWrite.keepDownloaded = existing.keepDownloaded
+            toWrite.isExecutable = mergedExecutableBit(received: metadata, stored: existing.isExecutable)
 
             if preserveVisitedDirectory {
                 toWrite.visitedDirectory = existing.visitedDirectory
@@ -1018,6 +1033,7 @@ public final class FilesDatabaseManager: Sendable {
             if logicalCandidates.count == 1, let existing = logicalCandidates.first {
                 toWrite.downloaded = existing.downloaded
                 toWrite.keepDownloaded = existing.keepDownloaded
+                toWrite.isExecutable = mergedExecutableBit(received: metadata, stored: existing.isExecutable)
 
                 if preserveVisitedDirectory {
                     toWrite.visitedDirectory = existing.visitedDirectory

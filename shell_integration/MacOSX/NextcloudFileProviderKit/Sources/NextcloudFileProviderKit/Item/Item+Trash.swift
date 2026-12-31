@@ -146,6 +146,7 @@ extension Item {
             }
 
             metadata.ocId = original.ocId // Give original id back
+            metadata.isExecutable = original.isExecutable
             if metadata.fileId.isEmpty {
                 metadata.fileId = original.fileId
             }

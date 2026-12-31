@@ -333,17 +333,15 @@ extension Enumerator {
                     dbManager -> (SendableItemMetadata, [SendableItemMetadata], [SendableItemMetadata]) in
                     var metadata = received
                     let existing = dbManager.itemMetadata(ocId: metadata.ocId)
-                    let isNew = existing == nil
-                    let newItems: [SendableItemMetadata] = isNew ? [metadata] : []
                     metadata.lockToken = existing?.lockToken
                     if metadata.etag == existing?.etag {
                         metadata.fileProviderContentVersion = existing?.fileProviderContentVersion
                     }
-                    let updatedItems: [SendableItemMetadata] = isNew ? [] : [metadata]
                     metadata.downloaded = existing?.downloaded == true
 
                     if let existing {
                         metadata.keepDownloaded = existing.keepDownloaded
+                        metadata.isExecutable = dbManager.mergedExecutableBit(received: metadata, stored: existing.isExecutable)
                     } else {
                         // Genuinely new item: inherit the parent's pin so the
                         // overlay and `contentPolicy` match its siblings (#10054).
@@ -352,7 +350,8 @@ extension Enumerator {
 
                     dbManager.addItemMetadata(metadata)
 
-                    return (metadata, newItems, updatedItems)
+                    // The merged item, as the system would otherwise be told that local state such as the pin is gone.
+                    return existing == nil ? (metadata, [metadata], []) : (metadata, [], [metadata])
                 }
 
                 return RemoteReadResult(
@@ -371,11 +370,11 @@ extension Enumerator {
                 dbManager -> (SendableItemMetadata, [SendableItemMetadata], [SendableItemMetadata]) in
                 var metadata = received
                 let existing = dbManager.itemMetadata(ocId: metadata.ocId)
-                let isNew = existing == nil
-                let updatedMetadatas = isNew ? [] : [metadata]
-                let newMetadatas = isNew ? [metadata] : []
 
                 metadata.lockToken = existing?.lockToken
+                if metadata.etag == existing?.etag {
+                    metadata.fileProviderContentVersion = existing?.fileProviderContentVersion
+                }
                 metadata.visitedDirectory = existing?.visitedDirectory == true
                 metadata.downloaded = existing?.downloaded == true
 
@@ -389,7 +388,7 @@ extension Enumerator {
 
                 dbManager.addItemMetadata(metadata)
 
-                return (metadata, newMetadatas, updatedMetadatas)
+                return existing == nil ? (metadata, [metadata], []) : (metadata, [], [metadata])
             }
 
             return RemoteReadResult(
