@@ -148,7 +148,7 @@ public extension Item {
         logger.info("Successfully deleted item.", [.item: ocId, .url: serverFileNameUrl])
         deletionCompleted = true
 
-        if isTrashbinPurge {
+        if isTrashbinPurge, metadata.serverUrl == account.trashUrl {
             await TrashbinListingCache.shared.remove(ocId: metadata.ocId, fileId: metadata.fileId, account: account.ncKitAccount, remoteInterface: remoteInterface)
         }
 
@@ -212,11 +212,12 @@ public extension Item {
             dbManager.renameItemMetadata(ocId: ocId, newServerUrl: account.trashUrl, newFileName: filename)
         }
 
-        guard var metadata = dbManager.itemMetadata(ocId: ocId) else {
-            logger.error("Could not find item metadata! Cannot finish trashing procedure!", [.item: itemIdentifier, .name: filename])
-            return NSFileProviderError(.cannotSynchronize)
-        }
-
+        // A scan running meanwhile finds the item missing at its old location and marks its row deleted or removes it.
+        // The item is in the trash though, so it is stored there in any case.
+        var metadata = dbManager.itemMetadata(ocId: ocId) ?? self.metadata
+        metadata.serverUrl = account.trashUrl
+        metadata.fileName = filename
+        metadata.deleted = false
         metadata.trashbinFileName = filename
         metadata.trashbinDeletionTime = Date()
         metadata.trashbinOriginalLocation = String(self.metadata.serverUrl + "/" + filename).replacingOccurrences(of: account.davFilesUrl + "/", with: "")
@@ -242,6 +243,8 @@ public extension Item {
     /// but the server names collided trash entries `"<name>.d<deletion-timestamp>"`. Matching the fresh
     /// listing by `ocId`/`fileId` (the server sometimes returns the `fileId` as the trash `ocId`, mirroring
     /// ``Item/trash(_:account:dbManager:domain:log:)``) yields the real on-server name.
+    ///
+    /// The listing holds only the items directly in the trash, so an item inside a trashed folder is found through that folder.
     private func resolveTrashbinItemRemotePath(
         domain: NSFileProviderDomain?
     ) async -> TrashbinItemRemotePathResolution {
@@ -268,6 +271,10 @@ public extension Item {
             return error == .success ? (items ?? []) : nil
         }
 
+        let topLevelEntry = TrashEntryMatching.topLevelEntry(ofServerUrl: metadata.serverUrl, account: account)
+        let topLevelMetadata = topLevelEntry.map { entry in
+            dbManager.itemMetadata(account: account.ncKitAccount, locatedAtRemoteUrl: account.trashUrl + "/" + entry.name)
+        } ?? metadata
         var fresh = false
 
         while true {
@@ -275,8 +282,12 @@ public extension Item {
                 return .unresolved
             }
 
-            if let match = listing.items.first(where: { $0.ocId == metadata.ocId || $0.fileId == metadata.fileId }) {
-                return .resolved(account.trashUrl + "/" + match.fileName)
+            let match = listing.items.first { item in topLevelMetadata.map { TrashEntryMatching.isSame(item, $0) } ?? false }
+                ?? topLevelEntry.flatMap { entry in listing.items.first { $0.fileName == entry.name } }
+
+            if let match {
+                let pathInside = topLevelEntry.map { $0.rest + "/" + metadata.fileName } ?? ""
+                return .resolved(account.trashUrl + "/" + match.fileName + pathInside)
             }
 
             // Only a fresh listing can tell that the item is gone: a shared one predates items trashed since.

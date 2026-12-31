@@ -41,6 +41,29 @@ extension Enumerator {
     }
 
     ///
+    /// The local trash rows the server no longer has.
+    ///
+    /// The listing holds only the items directly in the trash. What is inside a trashed folder is there as long as that folder is.
+    ///
+    static func orphans(among rows: [SendableItemMetadata], remoteItems: [NKTrash], account: Account) -> [SendableItemMetadata] {
+        let remoteIds = Set(remoteItems.flatMap { [$0.ocId, $0.fileId] }).subtracting([""])
+
+        func isListed(_ row: SendableItemMetadata) -> Bool {
+            remoteIds.contains(row.ocId) || remoteIds.contains(row.fileId)
+        }
+
+        let topLevelRows = rows.filter { $0.serverUrl == account.trashUrl }
+        let presentNames = Set(remoteItems.map(\.fileName)).union(topLevelRows.filter(isListed).map(\.fileName))
+
+        return rows.filter { row in
+            if let entry = TrashEntryMatching.topLevelEntry(ofServerUrl: row.serverUrl, account: account) {
+                return !presentNames.contains(entry.name)
+            }
+            return !isListed(row)
+        }
+    }
+
+    ///
     /// Full enumeration of the trash container.
     ///
     /// The trash only ever lists items deleted on this device, which cannot exist before the initial
@@ -144,9 +167,7 @@ extension Enumerator {
 
             // Orphans = local trash rows absent from the remote trash listing = permanently deleted
             // remotely. Derive once, then drain in batches.
-            let remoteSet = Set((trashedItems ?? []).map(\.ocId))
-            let orphans = dbManager.trashedItemMetadatas(account: account)
-                .filter { !remoteSet.contains($0.ocId) }
+            let orphans = Self.orphans(among: dbManager.trashedItemMetadatas(account: account), remoteItems: trashedItems ?? [], account: account)
 
             for orphan in orphans {
                 logger.info("Permanently deleting remote trash item which could not be matched with a local one.", [.item: orphan.ocId])

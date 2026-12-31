@@ -215,7 +215,8 @@ public final class FilesDatabaseManager: Sendable {
 
     /// The item and its parent's identifier, read from one Realm snapshot: each `ncDatabase()` call
     /// refreshes the Realm, which waits on a lock shared by every thread. The parent is `nil` when it
-    /// is not in the database. Trashed items report the trash container.
+    /// is not in the database. Items directly in the trash report the trash container, and items inside a
+    /// trashed folder that folder: the system would otherwise move them out of it, right into the trash.
     func itemMetadataWithLocalParent(
         _ identifier: NSFileProviderItemIdentifier
     ) -> (metadata: SendableItemMetadata, parent: NSFileProviderItemIdentifier?)? {
@@ -224,9 +225,8 @@ public final class FilesDatabaseManager: Sendable {
             return nil
         }
         let metadata = SendableItemMetadata(value: row)
-        let parent: NSFileProviderItemIdentifier? = metadata.isTrashed
-            ? .trashContainer
-            : parentItemIdentifierFromMetadata(metadata, in: metadatas)
+        let parent: NSFileProviderItemIdentifier? = parentItemIdentifierFromMetadata(metadata, in: metadatas)
+            ?? (metadata.isTrashed ? .trashContainer : nil)
         return (metadata, parent)
     }
 
@@ -537,7 +537,7 @@ public final class FilesDatabaseManager: Sendable {
                 nil
             }
 
-            let metadatasToDelete = processItemMetadatasToDelete(
+            var metadatasToDelete = processItemMetadatasToDelete(
                 existingMetadatas: existingMetadatas,
                 updatedMetadatas: updatedChildMetadatas
             ).map {
@@ -612,6 +612,14 @@ public final class FilesDatabaseManager: Sendable {
             }
 
             try database.write {
+                // An item moved since the rows were read, for example to the trash, is not gone.
+                metadatasToDelete.removeAll { metadata in
+                    guard let row = database.objects(RealmItemMetadata.self).where({ $0.ocId == metadata.ocId }).first else {
+                        return false
+                    }
+                    return !row.hasSameRemotePath(as: metadata.remotePath())
+                }
+
                 // Evict any logical-address duplicates before persisting fresh
                 // payloads, so an ocId rotation (or rename whose target collides
                 // with a third row) does not leave two non-deleted siblings at

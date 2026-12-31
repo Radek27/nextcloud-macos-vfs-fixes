@@ -83,15 +83,13 @@ actor TrashbinListingCache {
         return items.map { Listing(items: $0, isFresh: true) }
     }
 
-    ///
-    /// Forget a permanently deleted item so later deletions do not resolve it from the shared listing.
-    ///
     /// Forgets every cached and running listing. Meant for tests.
     func reset() {
         entries.removeAll()
         inFlight.removeAll()
     }
 
+    /// Forget a permanently deleted item so later deletions do not resolve it from the shared listing.
     func remove(ocId: String, fileId: String, account: String, remoteInterface: any RemoteInterface) {
         let key = Key(remoteInterface: ObjectIdentifier(remoteInterface as AnyObject), account: account)
 
@@ -99,6 +97,6 @@ actor TrashbinListingCache {
             return
         }
 
-        entries[key] = Entry(items: entry.items.filter { $0.ocId != ocId && $0.fileId != fileId }, fetchedAt: entry.fetchedAt, owner: entry.owner)
+        entries[key] = Entry(items: entry.items.filter { !TrashEntryMatching.isSame(remoteOcId: $0.ocId, remoteFileId: $0.fileId, localOcId: ocId, localFileId: fileId) }, fetchedAt: entry.fetchedAt, owner: entry.owner)
     }
 }

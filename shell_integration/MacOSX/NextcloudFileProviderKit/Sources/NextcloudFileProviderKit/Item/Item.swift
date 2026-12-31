@@ -52,7 +52,10 @@ public final class Item: NSObject, NSFileProviderItem, Sendable {
 
     public var capabilities: NSFileProviderItemCapabilities {
         var capabilities: NSFileProviderItemCapabilities = []
-        let permissions = metadata.permissions.uppercased()
+        // For what is inside a trashed folder the server tells only "GD". The system locks items that may not be renamed or
+        // moved, and then refuses to delete the folder they are in. So all trashed items get the default that items
+        // directly in the trash have, for which the server tells no permissions at all.
+        let permissions = metadata.isTrashed ? "RGDNVW" : metadata.permissions.uppercased()
 
         if permissions.contains("G"), metadata.directory { // Readable
             capabilities.insert(.allowsContentEnumerating)
@@ -130,6 +133,11 @@ public final class Item: NSObject, NSFileProviderItem, Sendable {
         // Include the resulting capability state so File Provider re-reads the item as writable.
         if metadata.lock {
             metadataVersionString += "|\(lockStateAllowsModifications)"
+        }
+
+        // Makes the system unlock trashed items it got with fewer capabilities from older builds.
+        if metadata.isTrashed {
+            metadataVersionString += "|trashed"
         }
 
         // A directory's `displayEvictDescendants` ("Remove downloaded items")

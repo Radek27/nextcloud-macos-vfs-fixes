@@ -294,10 +294,14 @@ extension Enumerator {
             logger.error("Could not read the manifest of the app being listed.", [.error: readError, .url: serverUrl])
             return RemoteReadResult(error: readError)
         }
-        let files = folderMode?.filter(receivedFiles) ?? receivedFiles
-        await recordBundleMarks(
-            serverUrl: serverUrl, files: receivedFiles, data: data, account: account, remoteInterface: remoteInterface, dbManager: dbManager, log: log
-        )
+        var files = folderMode?.filter(receivedFiles) ?? receivedFiles
+        if isInTrash(serverUrl, account: account) {
+            files = await filesOfTrashedFolder(files, serverUrl: serverUrl, account: account, dbManager: dbManager)
+        } else {
+            await recordBundleMarks(
+                serverUrl: serverUrl, files: receivedFiles, data: data, account: account, remoteInterface: remoteInterface, dbManager: dbManager, log: log
+            )
+        }
 
         // This will be nil if the page settings were also nil, as the server will not give us the
         // pagination-related headers.

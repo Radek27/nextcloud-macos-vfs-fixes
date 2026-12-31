@@ -15,6 +15,12 @@ extension Item {
     ) async -> (Item, Error?) {
         let logger = FileProviderLogger(category: "Item", log: log)
 
+        // Read before the server moves the folder: from then on a scan of its old location finds it missing, and the rows
+        // of its contents can be removed at any time.
+        let children = modifiedItem.metadata.directory
+            ? dbManager.childItems(directoryMetadata: modifiedItem.metadata).filter { !$0.deleted }
+            : []
+
         let deleteError = await modifiedItem.delete(trashing: true, domain: domain, dbManager: dbManager)
 
         guard deleteError == nil else {
@@ -29,7 +35,7 @@ extension Item {
             return (modifiedItem, NSFileProviderError(.cannotSynchronize))
         }
 
-        let dirtyChildren = dbManager.childItems(directoryMetadata: dirtyMetadata)
+        dbManager.restoreContents(children, ofFolderMovedFrom: modifiedItem.metadata.remotePath(), to: dirtyMetadata.remotePath())
         let displayFileActions = await Item.typeHasApplicableContextMenuItems(account: account, remoteInterface: modifiedItem.remoteInterface, candidate: dirtyMetadata.contentType)
 
         let dirtyItem = await Item(
@@ -67,11 +73,7 @@ extension Item {
         }
 
         guard let targetItemNKTrash = files?.first(
-            // It seems the server likes to return a fileId as the ocId for trash files, so let's
-            // check for the fileId too
-            where: { $0.ocId == modifiedItem.metadata.ocId ||
-                $0.fileId == modifiedItem.metadata.fileId
-            }
+            where: { TrashEntryMatching.isSame($0, modifiedItem.metadata) }
         )
         else {
             logger.error("Did not find trashed item in trash, asking for a rescan.", [.item: modifiedItem])
@@ -80,7 +82,18 @@ extension Item {
 
         var postDeleteMetadata = targetItemNKTrash.toItemMetadata(account: account)
         postDeleteMetadata.ocId = modifiedItem.itemIdentifier.rawValue
+        if postDeleteMetadata.fileId.isEmpty {
+            postDeleteMetadata.fileId = modifiedItem.metadata.fileId
+        }
+
+        // The server names trashed items anew. What is inside a folder has to follow, also what the listing below does
+        // not match or when it fails: its stored location would otherwise not exist on the server.
+        if dirtyMetadata.directory, dirtyMetadata.fileName != postDeleteMetadata.fileName {
+            _ = dbManager.renameDirectoryAndPropagateToChildren(ocId: ocId, newServerUrl: postDeleteMetadata.serverUrl, newFileName: postDeleteMetadata.fileName)
+        }
+
         dbManager.addItemMetadata(postDeleteMetadata)
+        dbManager.restoreContents(children, ofFolderMovedFrom: modifiedItem.metadata.remotePath(), to: postDeleteMetadata.remotePath())
 
         let postDeleteItem = await Item(
             metadata: postDeleteMetadata,
@@ -125,15 +138,17 @@ extension Item {
         for file in childFiles.dropFirst() { // The first is the target path, already scanned
             var metadata = file.toItemMetadata()
 
-            guard let original = dirtyChildren
-                .filter({ $0.ocId == metadata.ocId || $0.fileId == metadata.fileId })
-                .first
+            guard let original = children
+                .first(where: { TrashEntryMatching.isSame(remoteOcId: metadata.ocId, remoteFileId: metadata.fileId, localOcId: $0.ocId, localFileId: $0.fileId) })
             else {
                 logger.info("Skipping post-trash child item metadata. Could not find matching existing item in database, cannot do ocId correction.", [.name: metadata.fileName])
                 continue
             }
 
             metadata.ocId = original.ocId // Give original id back
+            if metadata.fileId.isEmpty {
+                metadata.fileId = original.fileId
+            }
             childMetadatas.append(metadata)
         }
 
