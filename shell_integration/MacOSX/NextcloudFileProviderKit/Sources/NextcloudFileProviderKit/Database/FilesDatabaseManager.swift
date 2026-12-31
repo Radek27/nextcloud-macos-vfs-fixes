@@ -386,9 +386,9 @@ public final class FilesDatabaseManager: Sendable {
     }
 
     ///
-    /// The children of a folder which the database has as being on the server.
+    /// The children the database has for a folder.
     ///
-    private func uploadedChildren(ofServerUrl serverUrl: String, account: String, in database: Realm) -> Results<RealmItemMetadata> {
+    private func children(ofServerUrl serverUrl: String, account: String, in database: Realm) -> Results<RealmItemMetadata> {
         var cleanServerUrl = serverUrl
         if cleanServerUrl.last == "/" {
             cleanServerUrl.removeLast()
@@ -399,25 +399,51 @@ public final class FilesDatabaseManager: Sendable {
                 // The root is handled as the read target.
                 item.ocId != NSFileProviderItemIdentifier.rootContainer.rawValue &&
                     RealmItemMetadata.hasServerUrl(item, equalTo: cleanServerUrl, includingDescendants: false) &&
-                    item.account == account &&
-                    item.uploaded
+                    item.account == account
             }
     }
 
     ///
-    /// The `ocId`s of the children of a folder which the database has as being on the server.
+    /// What the database had for a child of a folder before a listing of the folder was requested.
     ///
-    /// Take them before requesting a listing of the folder: only these can be missing from it because they were deleted.
-    /// An item uploaded or moved into the folder afterwards may be missing because the server made the listing earlier.
+    public struct ChildBeforeListing: Sendable {
+        let etag: String
+        let uploaded: Bool
+    }
+
     ///
-    func uploadedChildOcIds(ofServerUrl serverUrl: String, account: String) -> Set<String> {
-        Set(uploadedChildren(ofServerUrl: serverUrl, account: account, in: ncDatabase()).map(\.ocId))
+    /// The children of a folder by `ocId`, to be taken before requesting a listing of the folder.
+    ///
+    /// The server may make the listing before an upload or move of ours is finished, and we may process it afterwards:
+    /// - Only a child uploaded before the request can be missing from the listing because it was deleted.
+    /// - A file that got another etag since the request may be listed with an outdated one.
+    ///
+    func childrenBeforeListing(ofServerUrl serverUrl: String, account: String) -> [String: ChildBeforeListing] {
+        Dictionary(
+            children(ofServerUrl: serverUrl, account: account, in: ncDatabase()).map {
+                ($0.ocId, ChildBeforeListing(etag: $0.etag, uploaded: $0.uploaded))
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+    }
+
+    ///
+    /// Whether a file was uploaded after the listing was requested and the listing has another version of it.
+    ///
+    /// Folders are left out: their etag also changes when another read of the same scan is stored, and keeping it could
+    /// hide a change below them.
+    ///
+    private func isOutdated(_ listed: SendableItemMetadata, comparedTo existing: RealmItemMetadata, knownBeforeListing: [String: ChildBeforeListing]?) -> Bool {
+        guard let knownBeforeListing, !existing.directory, !existing.deleted, existing.uploaded else {
+            return false
+        }
+        return listed.etag != existing.etag && knownBeforeListing[existing.ocId]?.etag != existing.etag
     }
 
     private func processItemMetadatasToDelete(
         existingMetadatas: Results<RealmItemMetadata>,
         updatedMetadatas: [SendableItemMetadata],
-        knownBeforeListing: Set<String>?
+        knownBeforeListing: [String: ChildBeforeListing]?
     ) -> [RealmItemMetadata] {
         // O(1) membership test instead of a per-existing linear scan of `updatedMetadatas`. The previous
         // `updatedMetadatas.contains(where:)` made this loop O(existing × updated) — with the linear scan
@@ -430,7 +456,7 @@ public final class FilesDatabaseManager: Sendable {
         var deletedMetadatas: [RealmItemMetadata] = []
 
         for existingMetadata in existingMetadatas where !updatedOcIds.contains(existingMetadata.ocId) {
-            if let knownBeforeListing, !knownBeforeListing.contains(existingMetadata.ocId) {
+            if let knownBeforeListing, knownBeforeListing[existingMetadata.ocId]?.uploaded != true {
                 logger.info("Keeping item missing from the listing because it arrived after the listing was requested.", [.item: existingMetadata.ocId])
                 continue
             }
@@ -443,7 +469,7 @@ public final class FilesDatabaseManager: Sendable {
         return deletedMetadatas
     }
 
-    private func processItemMetadatasToUpdate(existingMetadatas: Results<RealmItemMetadata>, updatedMetadatas: [SendableItemMetadata], keepExistingDownloadState: Bool) -> (newMetadatas: [SendableItemMetadata], updatedMetadatas: [SendableItemMetadata], directoriesNeedingRename: [SendableItemMetadata]) {
+    private func processItemMetadatasToUpdate(existingMetadatas: Results<RealmItemMetadata>, updatedMetadatas: [SendableItemMetadata], keepExistingDownloadState: Bool, knownBeforeListing: [String: ChildBeforeListing]?) -> (newMetadatas: [SendableItemMetadata], updatedMetadatas: [SendableItemMetadata], directoriesNeedingRename: [SendableItemMetadata]) {
         var returningNewMetadatas: [SendableItemMetadata] = []
         var returningUpdatedMetadatas: [SendableItemMetadata] = []
         var directoriesNeedingRename: [SendableItemMetadata] = []
@@ -473,6 +499,15 @@ public final class FilesDatabaseManager: Sendable {
                 .flatMap { !$0.deleted && $0.hasSameLocation(as: updatedMetadata) ? $0 : nil }
 
             if let existingMetadata = existingRow {
+                if isOutdated(updatedMetadata, comparedTo: existingMetadata, knownBeforeListing: knownBeforeListing) {
+                    logger.info("Ignoring the listed version of a file uploaded after the listing was requested.", [
+                        .item: updatedMetadata.ocId,
+                        .eTag: updatedMetadata.etag,
+                        .name: updatedMetadata.fileName
+                    ])
+                    continue
+                }
+
                 if updatedMetadata.etag == existingMetadata.etag {
                     updatedMetadata.fileProviderContentVersion = existingMetadata.fileProviderContentVersion
                 }
@@ -532,14 +567,15 @@ public final class FilesDatabaseManager: Sendable {
     /// ONLY HANDLES UPDATES FOR IMMEDIATE CHILDREN
     /// (in case of directory renames/moves, the changes are recursed down)
     ///
-    /// - Parameter knownBeforeListing: The ``uploadedChildOcIds(ofServerUrl:account:)`` from before the listing was
-    ///   requested. Other children missing from the listing are kept. With `nil`, every missing child is deleted.
+    /// - Parameter knownBeforeListing: The ``childrenBeforeListing(ofServerUrl:account:)`` from before the listing was
+    ///   requested. Files uploaded since are neither deleted nor set back to an older version. With `nil`, the listing
+    ///   is taken as it is.
     public func depth1ReadUpdateItemMetadatas(
         account: String,
         serverUrl: String,
         updatedMetadatas: [SendableItemMetadata],
         keepExistingDownloadState: Bool,
-        knownBeforeListing: Set<String>? = nil
+        knownBeforeListing: [String: ChildBeforeListing]? = nil
     ) -> ChangeSet? {
         let database = ncDatabase()
 
@@ -553,7 +589,7 @@ public final class FilesDatabaseManager: Sendable {
             if cleanServerUrl.last == "/" {
                 cleanServerUrl.removeLast()
             }
-            let existingMetadatas = uploadedChildren(ofServerUrl: cleanServerUrl, account: account, in: database)
+            let existingMetadatas = children(ofServerUrl: cleanServerUrl, account: account, in: database).where { $0.uploaded }
 
             var updatedChildMetadatas = updatedMetadatas
 
@@ -583,7 +619,8 @@ public final class FilesDatabaseManager: Sendable {
             let metadatasToChange = processItemMetadatasToUpdate(
                 existingMetadatas: existingMetadatas,
                 updatedMetadatas: updatedChildMetadatas,
-                keepExistingDownloadState: keepExistingDownloadState
+                keepExistingDownloadState: keepExistingDownloadState,
+                knownBeforeListing: knownBeforeListing
             )
 
             var metadatasToUpdate = metadatasToChange.updatedMetadatas

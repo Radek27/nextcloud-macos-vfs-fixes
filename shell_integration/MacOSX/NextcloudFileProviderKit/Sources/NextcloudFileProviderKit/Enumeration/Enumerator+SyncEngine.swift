@@ -100,7 +100,7 @@ extension Enumerator {
         pageIndex: Int?,
         folderMode: FolderModeListing? = nil,
         links: [SendableItemMetadata] = [],
-        knownBeforeListing: Set<String>? = nil,
+        knownBeforeListing: [String: FilesDatabaseManager.ChildBeforeListing]? = nil,
         log: any FileProviderLogging
     ) async -> (
         metadatas: [SendableItemMetadata]?,
@@ -234,9 +234,9 @@ extension Enumerator {
             .init()
         }
 
-        // Must be read before the request, see `uploadedChildOcIds(ofServerUrl:account:)`. Paged reads delete nothing.
-        let knownBeforeListing: Set<String>? = if pageSettings == nil, depth == .targetAndDirectChildren {
-            await dbManager.perform { $0.uploadedChildOcIds(ofServerUrl: serverUrl, account: account.ncKitAccount) }
+        // Must be read before the request, see `childrenBeforeListing(ofServerUrl:account:)`. Not used by paged reads.
+        let knownBeforeListing: [String: FilesDatabaseManager.ChildBeforeListing]? = if pageSettings == nil, depth == .targetAndDirectChildren {
+            await dbManager.perform { $0.childrenBeforeListing(ofServerUrl: serverUrl, account: account.ncKitAccount) }
         } else {
             nil
         }

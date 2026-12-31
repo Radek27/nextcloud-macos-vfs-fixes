@@ -1251,6 +1251,57 @@ final class RemoteChangePropagationTests: NextcloudFileProviderKitTestCase {
         XCTAssertEqual(Set(laterObserver.deletedItemIdentifiers.map(\.rawValue)), [uploaded.identifier, movedIn.identifier])
     }
 
+    /// The listing can be made while the server still stores a file, with a temporary etag, or before an edit is uploaded.
+    /// Processed after the upload, it replaced the right version, so the system downloaded the file just uploaded.
+    func testOutdatedListingDoesNotReplaceFileUploadedMeanwhile() async throws {
+        let database = Self.dbManager.ncDatabase()
+        defer { withExtendedLifetime(database) {} }
+        let dbManager = Self.dbManager
+        let folder = makeFolder(name: "A", parent: rootItem, etag: "A-v1")
+        let created = makeFile(name: "created", parent: folder, etag: "created-final")
+        let edited = makeFile(name: "edited", parent: folder, etag: "edited-v2")
+        let changedOnServer = makeFile(name: "changedOnServer", parent: folder, etag: "changedOnServer-v1")
+        var uploadedRows = [created, edited].map { $0.toItemMetadata(account: Self.account) }
+        for index in uploadedRows.indices {
+            uploadedRows[index].downloaded = true
+        }
+        let rowsToWrite = uploadedRows
+
+        // The listing has a temporary version of the new file and the old one of the edited file.
+        created.versionIdentifier = "created-temporary"
+        edited.versionIdentifier = "edited-v1"
+        seed(folder, visitedDirectory: true)
+        seed(edited, downloaded: true)
+        seed(changedOnServer, downloaded: true)
+        folder.versionIdentifier = "A-v2"
+        changedOnServer.versionIdentifier = "changedOnServer-v2"
+
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
+        remoteInterface.enumerateCallHandler = { remotePath, _, _, _, _, _, _, _ in
+            guard remotePath.hasSuffix("/A") else { return }
+            rowsToWrite.forEach { dbManager.addItemMetadata($0) }
+        }
+
+        let observer = try await runWorkingSetChanges(remoteInterface)
+
+        XCTAssertNil(observer.error)
+        XCTAssertTrue(observer.deletedItemIdentifiers.isEmpty)
+        XCTAssertEqual(dbManager.itemMetadata(ocId: created.identifier)?.etag, "created-final")
+        XCTAssertEqual(dbManager.itemMetadata(ocId: edited.identifier)?.etag, "edited-v2")
+        XCTAssertEqual(dbManager.itemMetadata(ocId: changedOnServer.identifier)?.etag, "changedOnServer-v2", "A real change is taken over.")
+
+        // A version from a later listing is a change made on the server.
+        remoteInterface.enumerateCallHandler = nil
+        folder.versionIdentifier = "A-v3"
+        created.versionIdentifier = "created-v2"
+        edited.versionIdentifier = "edited-v3"
+        let laterObserver = try await runFollowingWorkingSetChanges(remoteInterface, after: observer)
+
+        XCTAssertNil(laterObserver.error)
+        XCTAssertEqual(dbManager.itemMetadata(ocId: created.identifier)?.etag, "created-v2")
+        XCTAssertEqual(dbManager.itemMetadata(ocId: edited.identifier)?.etag, "edited-v3")
+    }
+
     // MARK: - Folders renamed during the scan
 
     /// A visited folder `old` holding the downloaded file `f.txt` and the visited folder `sub` with the downloaded
