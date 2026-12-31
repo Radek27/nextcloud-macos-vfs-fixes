@@ -1355,22 +1355,4 @@ public final class FilesDatabaseManager: Sendable {
 
         return (updatedItems, deletedItems)
     }
-
-    public func itemsMetadataByFileNameSuffix(suffix: String) -> [SendableItemMetadata] {
-        logger.debug("Trying to find files matching pattern \"\(suffix)\".")
-
-        let results = itemMetadatas.where {
-            $0.fileName.ends(with: suffix) && !$0.directory
-        }
-
-        guard !results.isEmpty else {
-            logger.debug("Could not find files matching pattern \"\(suffix)\".")
-            return []
-        }
-
-        let filesMetadata = results.toUnmanagedResults()
-        logger.debug("Found \(filesMetadata.count) file(s) that match \"\(suffix)\" metadata: \(filesMetadata)")
-
-        return filesMetadata
-    }
 }

@@ -265,6 +265,25 @@ extension Item {
         return (modifiedItem, nil)
     }
 
+    ///
+    /// The name of the document that was locked when this lock file was created, as stored in its metadata by `createLockFile`.
+    ///
+    /// Looking it up again by the lock file name could give another answer once files were added to the folder, and the
+    /// document would stay locked.
+    ///
+    private func lockedFileName(dbManager: FilesDatabaseManager) -> String? {
+        let name = (metadata.path as NSString).lastPathComponent
+
+        guard metadata.path == metadata.serverUrl + "/" + name,
+              name != metadata.fileName,
+              dbManager.itemMetadatas.where({ $0.serverUrl.equals(metadata.serverUrl) }).where({ $0.fileName.equals(name) }).first != nil
+        else {
+            return nil
+        }
+
+        return name
+    }
+
     func deleteLockFile(domain: NSFileProviderDomain? = nil, dbManager: FilesDatabaseManager) async -> Error? {
         // Always drop the local lock metadata first so it is never orphaned, even when the
         // server lacks the locking capability or the guarded document cannot be determined.
@@ -275,7 +294,7 @@ extension Item {
             return nil
         }
 
-        guard let originalFileName = lockFileTargetName(forLockFileName: metadata.fileName, parentServerUrl: metadata.serverUrl, dbManager: dbManager) else {
+        guard let originalFileName = lockedFileName(dbManager: dbManager) ?? lockFileTargetName(forLockFileName: metadata.fileName, parentServerUrl: metadata.serverUrl, dbManager: dbManager) else {
             logger.error("Could not get original filename from lock file filename so will not unlock target file.", [.name: metadata.fileName])
             return nil
         }

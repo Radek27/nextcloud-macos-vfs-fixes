@@ -4,6 +4,7 @@
 @preconcurrency import FileProvider
 import Foundation
 import OSLog
+import RealmSwift
 
 /// Lock file extensions created by Adobe applications, mapped to the document extension(s)
 /// the lock file may guard.
@@ -77,51 +78,68 @@ public func isLockFileName(_ filename: String) -> Bool {
 }
 
 ///
-/// Parse the original file name contained in a lock filename.
+/// Find the document guarded by a Microsoft Office or LibreOffice lock file among the files in the same folder.
 ///
-/// - Example for Microsoft Office: `MyDoc.docx` is extracted from `~$MyDoc.docx`.
-/// - Example for LibreOffice: `MyDoc.odt` is extracted from `.~lock.MyDoc.odt#`.
-/// - Filename with less than 8 characters like `Test.docx` will result in a lock file named `~$Test.docx`.
-/// - Filename with more than 8 characters like `Document.docx` will result in a lock file named `~$cument.docx`.
-/// - Filename sandbox-style temporary naming like `Welcome123456.doc.sb-d215eb53-IBAwfU`.
+/// - LibreOffice: `.~lock.MyDoc.odt#` guards `MyDoc.odt`.
+/// - Microsoft Office: `~$MyDoc.docx` guards `MyDoc.docx`.
+/// - Microsoft Word replaces the start of longer names instead of adding to them. Not counting the extension, a name of
+///   7 characters loses its first one (`Reports.docx`: `~$eports.docx`), a longer one its first two
+///   (`Document.docx`: `~$cument.docx`).
+/// - A sandbox suffix as in `~$MyDoc.docx.sb-d215eb53-IBAwfU` is ignored.
 ///
-/// - Returns: Either the original file name parsed from the given lock file name or `nil`, if it is not a recognized lock file format.
+/// A document with exactly the name in the lock file is preferred. If only shortened names fit and more than one does,
+/// there is no telling which document is open, so none is returned.
 ///
-public func originalFileName(fromLockFileName lockFilename: String, dbManager: FilesDatabaseManager) -> String? {
+/// - Parameters:
+///     - lockFilename: The lock file name.
+///     - parentServerUrl: The server URL of the directory containing the lock file.
+///     - dbManager: The database manager to use for looking up sibling files.
+///
+/// - Returns: The guarded document's file name, or `nil` if it cannot be determined.
+///
+func officeLockFileTargetName(lockFilename: String, parentServerUrl: String, dbManager: FilesDatabaseManager) -> String? {
     let logger = FileProviderLogger(category: "LocalFiles", log: dbManager.logger.log)
-    var targetFileSuffix = lockFilename
+    var encodedName = lockFilename
 
-    if lockFilename.hasPrefix("~$") {
-        let index = lockFilename.index(lockFilename.startIndex, offsetBy: 2)
-        targetFileSuffix = String(lockFilename[index...])
+    if let sandboxSuffix = encodedName.range(of: ".sb-", options: .backwards) {
+        encodedName = String(encodedName[..<sandboxSuffix.lowerBound])
     }
 
-    if lockFilename.hasPrefix(".~lock."), lockFilename.hasSuffix("#") {
-        let start = lockFilename.index(lockFilename.startIndex, offsetBy: 7)
-        let end = lockFilename.index(before: lockFilename.endIndex)
-        targetFileSuffix = String(lockFilename[start ..< end])
+    let mayBeShortened = encodedName.hasPrefix("~$")
+
+    if mayBeShortened {
+        encodedName.removeFirst(2)
+    } else if encodedName.hasPrefix(".~lock."), encodedName.hasSuffix("#") {
+        encodedName = String(encodedName.dropFirst(7).dropLast())
+    } else {
+        return nil
     }
 
-    if let sbRange = lockFilename.range(of: ".sb-") {
-        targetFileSuffix = String(lockFilename[..<sbRange.lowerBound])
+    guard !encodedName.isEmpty else { return nil }
+
+    // Compared in Swift, because the database would tell composed and decomposed accents apart.
+    let siblings = dbManager.itemMetadatas
+        .where { $0.serverUrl == parentServerUrl && !$0.directory && !$0.deleted }
+        .map(\.fileName)
+        .filter { !isLockFileName($0) }
+
+    if let exactMatch = siblings.first(where: { $0 == encodedName }) {
+        return exactMatch
     }
 
-    logger.debug("Target suffix is \"\(targetFileSuffix)\".")
-    let itemsMatchingMetadata = dbManager.itemsMetadataByFileNameSuffix(suffix: targetFileSuffix)
+    guard mayBeShortened else { return nil }
 
-    for file in itemsMatchingMetadata {
-        let potentialOriginalFile = file.fileName
-
-        if lockFilename == potentialOriginalFile {
-            logger.debug("Lock filename \"\(lockFilename)\" is the same as filename found in database: \"\(potentialOriginalFile)\".")
-            continue
-        }
-
-        logger.debug("Matched lock filename \"\(lockFilename)\" to original filename \"\(potentialOriginalFile)\".")
-        return potentialOriginalFile
+    let shortenedMatches = siblings.filter { sibling in
+        let baseNameLength = (sibling as NSString).deletingPathExtension.count
+        guard baseNameLength > 6 else { return false }
+        return sibling.dropFirst(baseNameLength == 7 ? 1 : 2) == encodedName
     }
 
-    return nil
+    if shortenedMatches.count > 1 {
+        logger.info("More than one document fits the lock file, so none is chosen.", [.name: lockFilename])
+    }
+
+    return shortenedMatches.count == 1 ? shortenedMatches.first : nil
 }
 
 ///
@@ -257,8 +275,9 @@ func autoCADSiblingLockFileExists(lockFilename: String, parentServerUrl: String,
 ///
 /// Resolve the document guarded by a lock file, regardless of the application that created it.
 ///
-/// Office and LibreOffice lock file names fully encode the document name, so it is decoded
-/// directly via ``originalFileName(fromLockFileName:dbManager:)``. Adobe lock file names only
+/// Office and LibreOffice lock file names encode the document name, which Word may shorten, so
+/// the document is looked up among the sibling files via
+/// ``officeLockFileTargetName(lockFilename:parentServerUrl:dbManager:)``. Adobe lock file names only
 /// encode the base name, so the document is resolved by matching a sibling file via
 /// ``adobeLockFileTargetName(lockFilename:parentServerUrl:dbManager:)``. AutoCAD lock files
 /// share the document's base name, so the document is resolved by replacing the extension
@@ -280,5 +299,5 @@ public func lockFileTargetName(forLockFileName lockFilename: String, parentServe
         return autoCADLockFileTargetName(lockFilename)
     }
 
-    return originalFileName(fromLockFileName: lockFilename, dbManager: dbManager)
+    return officeLockFileTargetName(lockFilename: lockFilename, parentServerUrl: parentServerUrl, dbManager: dbManager)
 }
