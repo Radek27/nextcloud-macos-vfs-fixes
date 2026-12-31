@@ -14,6 +14,15 @@ if(APPLE)
         set(XCODE_TARGET_CONFIGURATION "Release")
     endif()
 
+    # Realm's debug configuration walks the whole database during commits, which makes saves about 100 times
+    # slower in a large account. Build the File Provider extensions in Debug only when a Debug build is requested.
+    # The FinderSync broker follows NEXTCLOUD_DEV because only its Debug build accepts Apple Development signatures.
+    if (NEXTCLOUD_DEV AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+        set(FILE_PROVIDER_TARGET_CONFIGURATION "Debug")
+    else()
+        set(FILE_PROVIDER_TARGET_CONFIGURATION "Release")
+    endif()
+
     # The bundle identifier and application group need to have compatible values with the client
     # to be able to open a Mach port across the extension's sandbox boundary.
     # Pass the info through the xcodebuild command line and make sure that the project uses
@@ -76,7 +85,7 @@ if(APPLE)
             ONLY_ACTIVE_ARCH=NO
             -project ${CMAKE_SOURCE_DIR}/shell_integration/MacOSX/NextcloudIntegration/NextcloudIntegration.xcodeproj
             -target FileProviderExt 
-            -configuration ${XCODE_TARGET_CONFIGURATION}
+            -configuration ${FILE_PROVIDER_TARGET_CONFIGURATION}
             "SYMROOT=${CMAKE_CURRENT_BINARY_DIR}"
             "COMPILER_INDEX_STORE_ENABLE=NO"
             "MARKETING_VERSION=${MIRALL_VERSION}"
@@ -95,7 +104,7 @@ if(APPLE)
             ONLY_ACTIVE_ARCH=NO
             -project ${CMAKE_SOURCE_DIR}/shell_integration/MacOSX/NextcloudIntegration/NextcloudIntegration.xcodeproj
             -target FileProviderUIExt
-            -configuration ${XCODE_TARGET_CONFIGURATION}
+            -configuration ${FILE_PROVIDER_TARGET_CONFIGURATION}
             "SYMROOT=${CMAKE_CURRENT_BINARY_DIR}"
             "COMPILER_INDEX_STORE_ENABLE=NO"
             "MARKETING_VERSION=${MIRALL_VERSION}"
@@ -164,19 +173,19 @@ if(APPLE)
             configure_file(FileProviderExt.entitlements.cmake ${CMAKE_CURRENT_BINARY_DIR}/FileProviderExt.entitlements)
             configure_file(FileProviderUIExt.entitlements.cmake ${CMAKE_CURRENT_BINARY_DIR}/FileProviderUIExt.entitlements)
 
-            install(DIRECTORY ${OSX_PLUGINS_BINARY_DIR}/FileProviderExt.appex
+            install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/${FILE_PROVIDER_TARGET_CONFIGURATION}/FileProviderExt.appex
                 DESTINATION ${OSX_PLUGINS_INSTALL_DIR}
                 USE_SOURCE_PERMISSIONS)
 
-            install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/${XCODE_TARGET_CONFIGURATION}/PackageFrameworks/RealmSwift.framework
+            install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/${FILE_PROVIDER_TARGET_CONFIGURATION}/PackageFrameworks/RealmSwift.framework
                 DESTINATION ${OSX_PLUGINS_INSTALL_DIR}/FileProviderExt.appex/Contents/Frameworks
                 USE_SOURCE_PERMISSIONS)
 
-            install(DIRECTORY ${OSX_PLUGINS_BINARY_DIR}/FileProviderUIExt.appex
+            install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/${FILE_PROVIDER_TARGET_CONFIGURATION}/FileProviderUIExt.appex
                 DESTINATION ${OSX_PLUGINS_INSTALL_DIR}
                 USE_SOURCE_PERMISSIONS)
 
-            install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/${XCODE_TARGET_CONFIGURATION}/PackageFrameworks/RealmSwift.framework
+            install(DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/${FILE_PROVIDER_TARGET_CONFIGURATION}/PackageFrameworks/RealmSwift.framework
                 DESTINATION ${OSX_PLUGINS_INSTALL_DIR}/FileProviderUIExt.appex/Contents/Frameworks
                 USE_SOURCE_PERMISSIONS)
 
