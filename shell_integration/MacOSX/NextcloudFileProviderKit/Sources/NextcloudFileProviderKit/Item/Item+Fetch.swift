@@ -155,6 +155,21 @@ public extension Item {
         }
     }
 
+    ///
+    /// Whether downloading this item gives the content of version `contentVersion`. Only the current content can be
+    /// downloaded, so an older version is not available; `nil` asks for the latest one.
+    ///
+    /// Only the content part of the version counts: a rename or a lock changes the metadata part, not the bytes.
+    ///
+    internal func canProvideContents(ofVersion contentVersion: Data?) -> Bool {
+        guard let contentVersion,
+              contentVersion != NSFileProviderItemVersion.beforeFirstSyncComponent
+        else {
+            return true
+        }
+        return contentVersion == itemVersion.contentVersion
+    }
+
     func fetchContents(
         domain: NSFileProviderDomain? = nil,
         progress: Progress = .init(),

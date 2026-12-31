@@ -274,18 +274,7 @@ import OSLog
         insertSyncAction(actionId)
         logger.debug("Received request to fetch contents of item.", [.item: itemIdentifier])
 
-        guard requestedVersion == nil else {
-            // TODO: Add proper support for file versioning
-            logger.error("Can't return contents for a specific version as this is not supported.", [.item: itemIdentifier])
-            insertErrorAction(actionId)
-            completionHandler(
-                nil,
-                nil,
-                NSError(domain: NSCocoaErrorDomain, code: NSFeatureUnsupportedError)
-            )
-            return Progress()
-        }
-
+        let requestedContentVersion = requestedVersion?.contentVersion
         let progress = Progress()
 
         Task {
@@ -324,6 +313,16 @@ import OSLog
                 logger.error("Could not resolve the item to fetch its contents.", [.item: itemIdentifier, .error: error])
                 completionHandler(nil, nil, error)
                 insertErrorAction(actionId)
+                return
+            }
+
+            // The system names a version for files with a resource fork, although its documentation says it never does.
+            guard item.canProvideContents(ofVersion: requestedContentVersion) else {
+                logger.info("The requested version of the item is not the current one any more.", [.item: itemIdentifier])
+                removeSyncAction(actionId)
+                // Makes the system learn the current version, which it can then ask for.
+                signalEnumerator { _ in }
+                completionHandler(nil, nil, NSFileProviderError(.versionNoLongerAvailable))
                 return
             }
 
