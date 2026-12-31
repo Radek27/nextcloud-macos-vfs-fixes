@@ -12,7 +12,22 @@ import NextcloudKit
 enum TrashEntryMatching {
     static func isSame(remoteOcId: String, remoteFileId: String, localOcId: String, localFileId: String) -> Bool {
         let remote = Set([remoteOcId, remoteFileId]).subtracting([""])
-        return remote.contains(localOcId) || remote.contains(localFileId)
+        return !remote.isDisjoint(with: identifiers(ocId: localOcId, fileId: localFileId))
+    }
+
+    /// Everything the server may call an item the database knows. The file id may be missing there.
+    static func identifiers(ocId: String, fileId: String) -> Set<String> {
+        Set([ocId, fileId, self.fileId(ofOcId: ocId) ?? ""]).subtracting([""])
+    }
+
+    /// The numeric file id in a full identifier, which is that number, padded with zeros, and the server's instance id,
+    /// e.g. `1717451` for `01717451ocxsqlzozdwk`. Instance ids always start with "oc".
+    static func fileId(ofOcId ocId: String) -> String? {
+        let digits = ocId.prefix { $0.isASCII && $0.isNumber }
+        guard ocId.dropFirst(digits.count).hasPrefix("oc"), let number = UInt64(digits), number > 0 else {
+            return nil
+        }
+        return String(number)
     }
 
     static func isSame(_ entry: NKTrash, _ metadata: SendableItemMetadata) -> Bool {

@@ -49,7 +49,7 @@ extension Enumerator {
         let remoteIds = Set(remoteItems.flatMap { [$0.ocId, $0.fileId] }).subtracting([""])
 
         func isListed(_ row: SendableItemMetadata) -> Bool {
-            remoteIds.contains(row.ocId) || remoteIds.contains(row.fileId)
+            !remoteIds.isDisjoint(with: TrashEntryMatching.identifiers(ocId: row.ocId, fileId: row.fileId))
         }
 
         let topLevelRows = rows.filter { $0.serverUrl == account.trashUrl }

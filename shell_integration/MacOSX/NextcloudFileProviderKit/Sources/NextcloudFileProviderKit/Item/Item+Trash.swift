@@ -82,6 +82,7 @@ extension Item {
 
         var postDeleteMetadata = targetItemNKTrash.toItemMetadata(account: account)
         postDeleteMetadata.ocId = modifiedItem.itemIdentifier.rawValue
+        postDeleteMetadata.isExecutable = modifiedItem.metadata.isExecutable
         if postDeleteMetadata.fileId.isEmpty {
             postDeleteMetadata.fileId = modifiedItem.metadata.fileId
         }
@@ -170,7 +171,8 @@ extension Item {
         let logger = FileProviderLogger(category: "Item", log: log)
 
         func finaliseRestore(target: NKFile) async -> (Item, Error?) {
-            let restoredItemMetadata = target.toItemMetadata()
+            var restoredItemMetadata = target.toItemMetadata()
+            restoredItemMetadata.isExecutable = modifiedItem.metadata.isExecutable
 
             guard let parentItemIdentifier = await dbManager.parentItemIdentifierWithRemoteFallback(
                 fromMetadata: restoredItemMetadata,
@@ -204,24 +206,39 @@ extension Item {
             ), nil)
         }
 
-        let (_, _, restoreError) = await modifiedItem.remoteInterface.restoreFromTrash(
+        var trashbinOriginalLocation = modifiedItem.metadata.trashbinOriginalLocation
+        var (_, _, restoreError) = await modifiedItem.remoteInterface.restoreFromTrash(
             filename: modifiedItem.metadata.fileName,
             account: account,
             options: .init(),
             taskHandler: { _ in }
         )
 
+        // The server names trashed items anew, and that name is unknown when the item was not found in the trash right
+        // after it was moved there.
+        if restoreError.isNotFoundError {
+            let (_, entries, _, listingError) = await modifiedItem.remoteInterface.listingTrashAsync(filename: nil, showHiddenFiles: true, account: account.ncKitAccount, options: .init(), taskHandler: { _ in })
+            if listingError == .success,
+               let entry = entries?.first(where: { TrashEntryMatching.isSame($0, modifiedItem.metadata) }),
+               entry.fileName != modifiedItem.metadata.fileName
+            {
+                logger.info("The item has another name in the server's trash. Restoring it from there.", [.item: modifiedItem.itemIdentifier, .name: entry.fileName])
+                trashbinOriginalLocation = entry.trashbinOriginalLocation
+                (_, _, restoreError) = await modifiedItem.remoteInterface.restoreFromTrash(filename: entry.fileName, account: account, options: .init(), taskHandler: { _ in })
+            }
+        }
+
         guard restoreError == .success else {
             logger.error("Could not restore item from trash.", [.name: modifiedItem.filename, .error: restoreError.errorDescription])
             return (modifiedItem, restoreError.fileProviderError)
         }
 
-        guard modifiedItem.metadata.trashbinOriginalLocation != "" else {
+        guard trashbinOriginalLocation != "" else {
             logger.error("Could not scan restored item. The trashed file's original location is invalid.", [.name: modifiedItem.filename])
             return (modifiedItem, NSFileProviderError(.unsyncedEdits))
         }
 
-        let originalLocation = account.davFilesUrl + "/" + modifiedItem.metadata.trashbinOriginalLocation
+        let originalLocation = account.davFilesUrl + "/" + trashbinOriginalLocation
 
         let (_, files, _, enumerateError) = await modifiedItem.remoteInterface.enumerate(
             remotePath: originalLocation,

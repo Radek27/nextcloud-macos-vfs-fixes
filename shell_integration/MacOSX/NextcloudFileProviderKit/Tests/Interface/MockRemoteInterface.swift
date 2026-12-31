@@ -1516,6 +1516,9 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
     ) async -> (account: String, data: Data?, error: NKError) {
         let fileTrashUrl = account.trashUrl + "/" + filename
         let fileTrashRestoreUrl = account.trashRestoreUrl + "/" + filename
+        guard item(remotePath: fileTrashUrl, account: account.ncKitAccount) != nil else {
+            return (account.ncKitAccount, nil, NKError(statusCode: 404, fallbackDescription: "Not Found"))
+        }
         let (_, data, error) = await move(
             remotePathSource: fileTrashUrl,
             remotePathDestination: fileTrashRestoreUrl,

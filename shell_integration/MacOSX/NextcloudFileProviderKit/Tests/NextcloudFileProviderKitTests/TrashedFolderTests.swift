@@ -96,6 +96,36 @@ final class TrashedFolderTests: NextcloudFileProviderKitTestCase {
         XCTAssertTrue(same(("012ocx", ""), ("012ocx", "")))
         XCTAssertFalse(same(("12", ""), ("013ocx", "")))
         XCTAssertFalse(same(("", ""), ("", "")))
+        // Created on this Mac: the database has no file id.
+        XCTAssertTrue(same(("1717451", "1717451"), ("01717451ocxsqlzozdwk", "")))
+        XCTAssertFalse(same(("717451", ""), ("01717451ocxsqlzozdwk", "")))
+        XCTAssertFalse(same(("12", ""), ("12-abc", "")))
+        XCTAssertFalse(same(("0", ""), ("00ocx", "")))
+    }
+
+    func testRowWithoutFileIdIsNotTakenForDeleted() {
+        var metadata = row("7", "new.txt", at: trash)
+        metadata.fileId = ""
+        let entry = remote("7", "new.txt.d1", in: rootTrashItem, originalLocation: "new.txt")
+        XCTAssertTrue(Enumerator.orphans(among: [metadata], remoteItems: [entry.toNKTrash()], account: Self.account).isEmpty)
+        XCTAssertEqual(Enumerator.orphans(among: [metadata], remoteItems: [], account: Self.account).count, 1)
+    }
+
+    /// The new name in the trash was not learned when the item was moved there.
+    func testRestoringFindsTheNameTheServerGave() async throws {
+        var metadata = row("7", "run.sh", at: trash)
+        metadata.fileId = ""
+        metadata.isExecutable = true
+        Self.dbManager.addItemMetadata(metadata)
+        remote(metadata.ocId, "run.sh.d1", in: rootTrashItem, originalLocation: "run.sh")
+
+        let (restored, error) = await Item.restoreFromTrash(item(metadata, in: .trashContainer), account: Self.account, remoteInterface: remoteInterface, dbManager: Self.dbManager, domain: nil, log: FileProviderLogMock())
+
+        XCTAssertNil(error)
+        XCTAssertEqual(restored.filename, "run.sh")
+        XCTAssertEqual(rootItem.children.map(\.name), ["run.sh"])
+        XCTAssertTrue(rootTrashItem.children.isEmpty)
+        XCTAssertEqual(stored(metadata)?.isExecutable, true)
     }
 
     // MARK: - Parent
