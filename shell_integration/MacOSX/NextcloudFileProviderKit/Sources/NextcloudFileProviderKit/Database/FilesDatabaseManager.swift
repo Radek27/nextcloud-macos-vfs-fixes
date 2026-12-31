@@ -633,6 +633,10 @@ public final class FilesDatabaseManager: Sendable {
                     evictLogicalDuplicates(of: metadata, in: database)
                 }
 
+                for metadata in metadatasToCreate where metadata.directory {
+                    moveDescendants(ofMovedDirectory: metadata, in: database)
+                }
+
                 // Do not delete the metadatas that have been deleted
                 database.add(metadatasToDelete.map { RealmItemMetadata(value: $0) }, update: .modified)
                 database.add(metadatasToUpdate.map { RealmItemMetadata(value: $0) }, update: .modified)

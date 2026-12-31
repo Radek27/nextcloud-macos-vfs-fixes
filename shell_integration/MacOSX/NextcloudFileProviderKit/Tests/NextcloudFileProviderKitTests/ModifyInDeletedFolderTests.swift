@@ -113,6 +113,17 @@ final class ModifyInDeletedFolderTests: NextcloudFileProviderKitTestCase {
         path.split(separator: "/").reduce(rootItem) { item, name in item?.children.first { $0.name == name } }
     }
 
+    private func moveOnServer(_ item: MockRemoteItem, to name: String) async throws {
+        let (_, _, error) = await remoteInterface.move(remotePathSource: item.remotePath, remotePathDestination: rootItem.remotePath + "/" + name, account: Self.account)
+        XCTAssertEqual(error, .success)
+    }
+
+    /// Bring the database up to date with a folder of the server, as a scan does.
+    private func scan(_ folder: MockRemoteItem) async throws {
+        let result = await Enumerator.readServerUrl(folder.remotePath, account: Self.account, remoteInterface: remoteInterface, dbManager: Self.dbManager, log: FileProviderLogMock())
+        XCTAssertNil(result.error)
+    }
+
     private func missing(_ identifier: String) -> NSError {
         NSError.fileProviderErrorForNonExistentItem(withIdentifier: NSFileProviderItemIdentifier(identifier)) as NSError
     }
@@ -199,31 +210,96 @@ final class ModifyInDeletedFolderTests: NextcloudFileProviderKitTestCase {
         XCTAssertEqual(onServer("folder/P.rtfd/TXT.rtf")?.data, edited)
     }
 
-    func testFolderRenamedOnTheServerIsNotCreatedAgain() async throws {
-        let folder = add("folder", to: rootItem, directory: true)
-        let file = add("a.txt", to: folder)
-        let bundle = add("P.rtfd", to: folder, directory: true)
-        let (_, _, moveError) = await remoteInterface.move(remotePathSource: folder.remotePath, remotePathDestination: rootItem.remotePath + "/renamed", account: Self.account)
-        XCTAssertEqual(moveError, .success)
+    /// The first try fails, and the one after a scan has learned the folder's new name uploads there.
+    func testEditInAFolderRenamedOnTheServerIsRetriedThere() async throws {
+        let outer = add("outer", to: rootItem, directory: true)
+        let inner = add("inner", to: outer, directory: true)
+        let file = add("a.txt", to: inner)
+        let bundle = add("P.rtfd", to: inner, directory: true)
+        try await moveOnServer(outer, to: "renamed")
 
-        let (_, fileError) = try await modify(file, in: "id-folder", contents: editedFile())
-        let (_, bundleError) = try await modify(bundle, in: "id-folder", contents: editedBundle())
-
-        XCTAssertEqual((fileError as? NSFileProviderError)?.code, .cannotSynchronize)
-        XCTAssertEqual((bundleError as? NSFileProviderError)?.code, .cannotSynchronize)
+        for (item, contents) in try [(file, editedFile()), (bundle, editedBundle())] {
+            let (_, error) = try await modify(item, in: "id-inner", contents: contents)
+            XCTAssertEqual(error?.domain, NSCocoaErrorDomain, item.name)
+        }
         XCTAssertEqual(rootItem.children.map(\.name), ["renamed"])
+        XCTAssertEqual(onServer("renamed/inner/a.txt")?.data, Data("original".utf8))
+
+        try await scan(rootItem)
+        for (item, contents) in try [(file, editedFile()), (bundle, editedBundle())] {
+            let (_, error) = try await modify(item, in: "id-inner", contents: contents)
+            XCTAssertNil(error, item.name)
+        }
+        XCTAssertEqual(onServer("renamed/inner/a.txt")?.data, edited)
+        XCTAssertEqual(onServer("renamed/inner/P.rtfd/TXT.rtf")?.data, edited)
+        XCTAssertEqual(rootItem.children.map(\.name), ["renamed"])
+        XCTAssertEqual(Self.dbManager.itemMetadata(ocId: "id-a.txt")?.serverUrl, rootItem.remotePath + "/renamed/inner")
+    }
+
+    /// A scan reads the folder the moved one left either before or after the one it is in now.
+    func testEditInAFolderMovedIntoAnotherOnTheServerIsRetriedThere() async throws {
+        for leftFolderFirst in [true, false] {
+            rootItem.children = []
+            let left = add("left", to: rootItem, directory: true)
+            let target = add("target", to: rootItem, directory: true)
+            let outer = add("outer", to: left, directory: true)
+            let inner = add("inner", to: outer, directory: true)
+            let file = add("a.txt", to: inner)
+            try await moveOnServer(outer, to: "target/outer")
+
+            let (_, error) = try await modify(file, in: "id-inner", contents: editedFile())
+            XCTAssertEqual(error?.domain, NSCocoaErrorDomain)
+
+            for folder in leftFolderFirst ? [left, target] : [target, left] {
+                try await scan(folder)
+            }
+            let row = try XCTUnwrap(Self.dbManager.itemMetadata(ocId: "id-a.txt"))
+            XCTAssertEqual(row.serverUrl, rootItem.remotePath + "/target/outer/inner")
+            XCTAssertEqual(Self.dbManager.parentItemIdentifierFromMetadata(row)?.rawValue, "id-inner")
+
+            let (_, retryError) = try await modify(file, in: "id-inner", contents: editedFile())
+            XCTAssertNil(retryError)
+            XCTAssertEqual(onServer("target/outer/inner/a.txt")?.data, edited)
+            XCTAssertTrue(left.children.isEmpty)
+        }
+    }
+
+    /// Another folder took the place of the moved one, so the items there belong to that folder.
+    func testItemsOfAFolderInThePlaceOfAMovedOneStay() async throws {
+        let target = add("target", to: rootItem, directory: true)
+        let folder = add("folder", to: rootItem, directory: true)
+        try await moveOnServer(folder, to: "target/folder")
+        let other = MockRemoteItem(
+            identifier: "id-other", versionIdentifier: "v1", name: "folder", remotePath: rootItem.remotePath + "/folder", directory: true,
+            account: Self.account.ncKitAccount, username: Self.account.username, userId: Self.account.id, serverUrl: Self.account.serverUrl
+        )
+        rootItem.children.append(other)
+        other.parent = rootItem
+        Self.dbManager.addItemMetadata(other.toItemMetadata(account: Self.account))
+        add("b.txt", to: other)
+
+        try await scan(target)
+
+        XCTAssertEqual(Self.dbManager.itemMetadata(ocId: "id-b.txt")?.serverUrl, rootItem.remotePath + "/folder")
     }
 
     /// The file was deleted, but the folder it was in only moved.
-    func testMovedFolderOfADeletedFileIsNotCreatedAgain() async throws {
+    func testDeletedFileIsUploadedIntoItsMovedFolder() async throws {
         let folder = add("folder", to: rootItem, directory: true)
         let file = add("a.txt", to: folder)
         folder.children = []
-        _ = await remoteInterface.move(remotePathSource: folder.remotePath, remotePathDestination: rootItem.remotePath + "/renamed", account: Self.account)
+        try await moveOnServer(folder, to: "renamed")
 
         let (_, error) = try await modify(file, in: "id-folder", contents: editedFile())
+        XCTAssertEqual(error?.domain, NSCocoaErrorDomain)
+        XCTAssertEqual(rootItem.children.map(\.name), ["renamed"])
 
-        XCTAssertEqual((error as? NSFileProviderError)?.code, .cannotSynchronize)
+        // The scans must keep the row, or the system would delete the edited file.
+        try await scan(rootItem)
+        try await scan(folder)
+        let (_, retryError) = try await modify(file, in: "id-folder", contents: editedFile())
+        XCTAssertNil(retryError)
+        XCTAssertEqual(onServer("renamed/a.txt")?.data, edited)
         XCTAssertEqual(rootItem.children.map(\.name), ["renamed"])
     }
 

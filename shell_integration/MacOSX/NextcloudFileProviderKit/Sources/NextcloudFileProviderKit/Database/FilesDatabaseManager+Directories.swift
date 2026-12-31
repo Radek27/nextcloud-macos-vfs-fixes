@@ -397,6 +397,26 @@ public extension FilesDatabaseManager {
             logger.debug("Updated the cached path of a moved descendant.", [.item: child.ocId, .url: movedServerUrl])
         }
     }
+
+    ///
+    /// Move the items below a directory along with it, when a listing found the directory in another folder than the
+    /// database has it in.
+    ///
+    /// The row of the directory may be marked deleted, because the folder it left was read first. Must be called in a
+    /// write transaction, before the new location of the directory is written.
+    ///
+    func moveDescendants(ofMovedDirectory directory: SendableItemMetadata, in database: Realm) {
+        guard let row = database.object(ofType: RealmItemMetadata.self, forPrimaryKey: directory.ocId),
+              row.directory,
+              !row.isTrashed,
+              !row.hasSameRemotePath(as: directory.remotePath()),
+              !isRecreated(row, in: database)
+        else {
+            return
+        }
+
+        renameDirectoryDescendants(from: row.remotePath(), to: directory.remotePath(), account: row.account, in: database)
+    }
 }
 
 extension FilesDatabaseManager {

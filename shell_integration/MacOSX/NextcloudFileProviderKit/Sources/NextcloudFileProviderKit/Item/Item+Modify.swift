@@ -430,7 +430,12 @@ public extension Item {
         /// Record a failure the system tries again later.
         func retryLater(_ error: Error) -> (Item?, Error?) {
             progress.completedUnitCount = progress.totalUnitCount
-            metadata.chunkUploadId = dbManager.itemMetadata(ocId: ocId)?.chunkUploadId
+            if let current = dbManager.itemMetadata(ocId: ocId) {
+                metadata.chunkUploadId = current.chunkUploadId
+                // A scan may have learned a new location during the upload.
+                metadata.serverUrl = current.serverUrl
+                metadata.fileName = current.fileName
+            }
             metadata.status = Status.uploadError.rawValue
             metadata.sessionError = error.localizedDescription
             dbManager.addItemMetadata(metadata)
@@ -496,6 +501,11 @@ public extension Item {
                 case .notDeleted:
                     break
 
+                case .moved:
+                    // The lock token belongs to the old path.
+                    metadata.lockToken = nil
+                    return retryLater(Self.movedOnServerError)
+
                 case let .failed(error):
                     logger.error("Could not restore the deleted folder of the edited file.", [.item: itemIdentifier, .name: filename, .error: error])
                     return retryLater(error)
@@ -551,11 +561,9 @@ public extension Item {
                 }
             }
 
-            // Remote path gone — parent renamed on another client while the file was
-            // open. Clear any stale lock token and signal the working set enumerator
-            // so the system discovers the new path before retrying. Return
-            // cannotSynchronize rather than noSuchItem: the file still exists on the
-            // server at a different location.
+            // The server refuses the path although the file is there. Clear any stale lock
+            // token and signal the working set enumerator. Return cannotSynchronize rather
+            // than noSuchItem, for which the system would delete the edited file.
             if error.isNotFoundError {
                 metadata.lockToken = nil
                 metadata.status = Status.uploadError.rawValue
@@ -1043,6 +1051,11 @@ public extension Item {
 
                     case .notDeleted:
                         break
+
+                    case .moved:
+                        progress.completedUnitCount = progress.totalUnitCount
+                        Self.signalWorkingSet(domain: domain)
+                        return (nil, Self.movedOnServerError)
 
                     case let .failed(error):
                         progress.completedUnitCount = progress.totalUnitCount

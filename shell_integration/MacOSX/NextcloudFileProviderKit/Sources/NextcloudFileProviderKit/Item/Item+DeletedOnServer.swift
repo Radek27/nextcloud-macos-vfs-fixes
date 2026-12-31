@@ -9,9 +9,17 @@ extension Item {
     enum DeletionRecovery {
         /// The item is gone from the server and its folder is there (again), so it can be uploaded as a new one.
         case ready
-        /// The item, or a folder it was in, is still on the server, possibly somewhere else.
+        /// The item is still at its place on the server.
         case notDeleted
+        /// The item, or a folder it was in, is somewhere else on the server.
+        case moved
         case failed(Error)
+    }
+
+    /// The error for an edit of an item that is somewhere else on the server. The system tries again, and the upload goes
+    /// to the new place once a scan has reported it.
+    static var movedOnServerError: NSError {
+        retryableConflictError("The item or its folder was moved on the server.")
     }
 
     ///
@@ -53,7 +61,7 @@ extension Item {
             }
             if let file {
                 logger.info("The item or its folder was moved on the server.", [.item: itemIdentifier, .url: file.serverUrl + "/" + file.fileName])
-                return .notDeleted
+                return .moved
             }
         }
 
