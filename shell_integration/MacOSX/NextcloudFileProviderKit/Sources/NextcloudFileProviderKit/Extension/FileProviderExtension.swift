@@ -88,14 +88,14 @@ import OSLog
     }
 
     ///
-    /// Refreshes the folders above uploaded files, so they offer "Remove Downloaded Items". See ``UploadedFilesRefresh``.
+    /// Refreshes the folders above uploaded files and moved items, so they offer "Remove Downloaded Items". See ``UploadedFilesRefresh``.
     ///
     private(set) lazy var uploadedFilesRefresh = UploadedFilesRefresh { [weak self] ocIds in
         guard let dbManager = self?.dbManager else {
             return []
         }
 
-        return dbManager.removableFolderSnapshots.outdated(among: dbManager.ancestorContainerIdentifiers(ofFileItemsWithOcIds: ocIds))
+        return dbManager.removableFolderSnapshots.outdated(among: dbManager.ancestorContainerIdentifiers(ofFileItemsWithOcIds: ocIds, includingFolders: true))
     } refresh: { [weak self] folder in
         await self?.refreshFolder(folder)
     }
@@ -664,9 +664,21 @@ import OSLog
             if changedFields.contains(.contents) {
                 refreshFolders(ofUploaded: modifiedItem, error: error)
             }
+            if changedFields.contains(.parentItemIdentifier) {
+                refreshFolders(ofMoved: modifiedItem, error: error)
+            }
         }
 
         return progress
+    }
+
+    /// Let the folders above an item that was just moved offer "Remove Downloaded Items".
+    private func refreshFolders(ofMoved item: Item?, error: Error?) {
+        guard error == nil, let metadata = item?.metadata, dbManager?.isOrHoldsEvictableFile(metadata) == true else {
+            return
+        }
+
+        uploadedFilesRefresh.itemMoved(ocId: metadata.ocId)
     }
 
     /// Let the folders above a file that was just uploaded offer "Remove Downloaded Items".

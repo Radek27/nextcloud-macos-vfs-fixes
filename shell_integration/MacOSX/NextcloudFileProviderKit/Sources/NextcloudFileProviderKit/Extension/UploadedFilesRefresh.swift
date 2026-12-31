@@ -31,13 +31,15 @@ final class RemovableFolderSnapshots: @unchecked Sendable {
 }
 
 ///
-/// Refreshes the folders above files that this Mac uploaded, so they offer "Remove Downloaded Items".
+/// Refreshes the folders above files that this Mac uploaded, and above items it moved, so they offer "Remove Downloaded Items".
 ///
 /// An uploaded file is stored as downloaded right away, so ``MaterializedEnumerationObserver`` sees no change and never
 /// refreshes its folders. A folder created here is handed to the system while it is still empty, and would keep saying
 /// that there is nothing to remove.
 ///
-/// Files are collected for a moment and handled together, because a folder or bundle uploads many in a row.
+/// The same goes for a folder that downloaded files were moved into, alone or within another folder.
+///
+/// Items are collected for a moment and handled together, because a folder or bundle uploads many in a row.
 ///
 final class UploadedFilesRefresh: @unchecked Sendable {
     private let lock = NSLock()
@@ -46,8 +48,8 @@ final class UploadedFilesRefresh: @unchecked Sendable {
 
     ///
     /// - Parameters:
-    ///     - delay: How long to collect files before refreshing their folders.
-    ///     - folders: The folders above the given files which need a refresh.
+    ///     - delay: How long to collect items before refreshing their folders.
+    ///     - folders: The folders above the given items which need a refresh.
     ///     - refresh: Asks the system to read one folder again.
     ///
     init(
@@ -68,6 +70,15 @@ final class UploadedFilesRefresh: @unchecked Sendable {
     }
 
     func fileUploaded(ocId: String) {
+        add(ocId)
+    }
+
+    /// - Parameter ocId: A downloaded file, or a folder holding one.
+    func itemMoved(ocId: String) {
+        add(ocId)
+    }
+
+    private func add(_ ocId: String) {
         lock.withLock { _ = pending.insert(ocId) }
         runner?.request()
     }

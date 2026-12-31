@@ -355,6 +355,42 @@ final class FilesDatabaseManagerTests: NextcloudFileProviderKitTestCase {
         XCTAssertLessThan(elapsed, .milliseconds(500))
     }
 
+    /// A folder with a downloaded file is moved into an empty one: the folders above its new place get the action.
+    func testAncestorsOfAMovedFolderWithADownloadedFile() throws {
+        let home = Self.account.davFilesUrl
+        func add(_ ocId: String, in serverUrl: String, name: String, directory: Bool = true) {
+            var item = SendableItemMetadata(ocId: ocId, fileName: name, account: Self.account)
+            item.serverUrl = serverUrl
+            item.directory = directory
+            item.downloaded = !directory
+            item.uploaded = true
+            Self.dbManager.addItemMetadata(item)
+        }
+        func metadata(_ ocId: String) throws -> SendableItemMetadata {
+            try XCTUnwrap(Self.dbManager.itemMetadata(ocId: ocId))
+        }
+        add("outer", in: home, name: "outer")
+        add("inner", in: home + "/outer", name: "inner")
+        add("moved", in: home, name: "moved")
+        add("empty", in: home, name: "empty")
+        add("file", in: home + "/moved", name: "file.txt", directory: false)
+        XCTAssertFalse(try Self.dbManager.hasEvictableDescendantFile(directoryMetadata: metadata("outer")))
+
+        _ = Self.dbManager.renameDirectoryAndPropagateToChildren(ocId: "moved", newServerUrl: home + "/outer/inner", newFileName: "moved")
+
+        XCTAssertTrue(try Self.dbManager.isOrHoldsEvictableFile(metadata("moved")))
+        XCTAssertTrue(try Self.dbManager.isOrHoldsEvictableFile(metadata("file")))
+        XCTAssertFalse(try Self.dbManager.isOrHoldsEvictableFile(metadata("empty")))
+        let above = Self.dbManager.ancestorContainerIdentifiers(ofFileItemsWithOcIds: ["moved"], includingFolders: true)
+        XCTAssertTrue(above.isSuperset(of: ["outer", "inner"].map { NSFileProviderItemIdentifier($0) }))
+        XCTAssertFalse(above.contains(NSFileProviderItemIdentifier("moved")))
+        XCTAssertTrue(try Self.dbManager.hasEvictableDescendantFile(directoryMetadata: metadata("outer")))
+
+        var pinned = try metadata("file")
+        pinned.keepDownloaded = true
+        XCTAssertFalse(Self.dbManager.isOrHoldsEvictableFile(pinned))
+    }
+
     /// `ancestorContainerIdentifiers` returns every directory on a file's path to
     /// the root (root excluded) — the set of folders whose "Remove download"
     /// visibility must be refreshed when that file materializes (#10085).

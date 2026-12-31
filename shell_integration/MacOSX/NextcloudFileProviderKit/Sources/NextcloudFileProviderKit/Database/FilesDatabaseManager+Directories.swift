@@ -91,6 +91,16 @@ public extension FilesDatabaseManager {
             .first != nil
     }
 
+    /// Whether the folders above this item have something to remove because of it: it is a downloaded, unpinned file or
+    /// a folder holding one.
+    func isOrHoldsEvictableFile(_ metadata: SendableItemMetadata) -> Bool {
+        guard !metadata.deleted, !metadata.isTrashed else { return false }
+
+        return metadata.directory
+            ? hasEvictableDescendantFile(directoryMetadata: metadata)
+            : metadata.downloaded && !metadata.keepDownloaded
+    }
+
     ///
     /// Identifiers of every evictable descendant file of `directoryMetadata`
     /// (same predicate as ``hasEvictableDescendantFile(directoryMetadata:)``).
@@ -139,7 +149,10 @@ public extension FilesDatabaseManager {
     /// on-demand eviction. `parentItemIdentifierFromMetadata` maps the account
     /// root to `.rootContainer`, which terminates the walk cleanly.
     ///
-    func ancestorContainerIdentifiers(ofFileItemsWithOcIds ocIds: Set<String>) -> Set<NSFileProviderItemIdentifier> {
+    /// With `includingFolders`, folders are not ignored: their ancestors are returned too, without the folder itself.
+    /// Meant for moved folders which hold downloaded files.
+    ///
+    func ancestorContainerIdentifiers(ofFileItemsWithOcIds ocIds: Set<String>, includingFolders: Bool = false) -> Set<NSFileProviderItemIdentifier> {
         guard !ocIds.isEmpty else { return [] }
 
         // One Realm snapshot and two queries in total, instead of two lookups (each refreshing
@@ -147,7 +160,7 @@ public extension FilesDatabaseManager {
         // `serverUrl`, so their locations are derived from the string and fetched in one go.
         let database = ncDatabase()
         let files = database.objects(RealmItemMetadata.self)
-            .where { $0.ocId.in(Array(ocIds)) && $0.directory == false }
+            .where { $0.ocId.in(Array(ocIds)) && ($0.directory == false || $0.directory == includingFolders) }
         // Copied first: the lookups below refresh the Realm, and reading a row deleted since then is a crash.
         let locations = Array(files.map { (urlBase: $0.urlBase, userId: $0.userId, serverUrl: $0.serverUrl) })
 
