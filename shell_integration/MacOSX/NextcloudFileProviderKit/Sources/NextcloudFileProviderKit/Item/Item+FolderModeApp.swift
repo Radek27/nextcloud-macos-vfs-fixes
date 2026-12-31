@@ -46,7 +46,7 @@ extension Item {
 
         let oldPath = metadata.remotePath()
         let newPath = updated.remotePath()
-        guard let appRoot = BundleSync.folderModeAppRoot(of: oldPath, account: account), appRoot == BundleSync.folderModeAppRoot(of: newPath, account: account), appRoot != newPath else {
+        guard let appRoot = BundleSync.folderModeAppRoot(of: oldPath, account: account, dbManager: dbManager), appRoot == BundleSync.folderModeAppRoot(of: newPath, account: account, dbManager: dbManager), appRoot != newPath else {
             logger.error("Not moving a link out of its app: links exist only inside apps.", [.item: itemIdentifier, .name: filename])
             return (nil, NSError(domain: NSCocoaErrorDomain, code: NSFeatureUnsupportedError))
         }
@@ -121,7 +121,7 @@ extension Item {
         let oldPath = previous.remotePath()
         let newPath = result.metadata.remotePath()
         await BundleSync.noteFolderModeChange(at: oldPath, account: account, remoteInterface: remoteInterface, dbManager: dbManager, log: log)
-        if BundleSync.folderModeAppRoot(of: newPath, account: account) != BundleSync.folderModeAppRoot(of: oldPath, account: account) {
+        if BundleSync.folderModeAppRoot(of: newPath, account: account, dbManager: dbManager) != BundleSync.folderModeAppRoot(of: oldPath, account: account, dbManager: dbManager) {
             await BundleSync.noteFolderModeChange(at: newPath, account: account, remoteInterface: remoteInterface, dbManager: dbManager, log: log)
         }
         return result

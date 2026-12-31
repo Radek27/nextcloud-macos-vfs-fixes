@@ -173,6 +173,11 @@ public final class Item: NSObject, NSFileProviderItem, Sendable {
             return UTType(filenameExtension: (filename as NSString).pathExtension, conformingTo: .directory) ?? .applicationBundle
         }
 
+        // The system sent this package as a plain folder, item by item, and refuses it as anything else.
+        if metadata.directory, BundleSync.isEnabled, BundleSync.isPackageName(filename), dbManager.isPackageHeldAsPlainFolder(ocId: metadata.ocId) {
+            return .folder
+        }
+
         if metadata.directory, BundleSync.isEnabled, BundleSync.isPackageOfBundleTypeOnly(folderNamed: filename) {
             return .package
         }

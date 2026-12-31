@@ -501,7 +501,8 @@ extension Enumerator {
                 let readsChildren = item.directory && !BundleSync.isPresentedAsPackage(
                     folderNamed: item.fileName,
                     isAppHeldAsPackage: { self.dbManager.isAppHeldAsPackage(ocId: item.ocId) },
-                    isServerBundle: { self.dbManager.isServerBundle(ocId: item.ocId) }
+                    isServerBundle: { self.dbManager.isServerBundle(ocId: item.ocId) },
+                    isHeldAsPlainFolder: { self.dbManager.isPackageHeldAsPlainFolder(ocId: item.ocId) }
                 )
 
                 group.addTask {

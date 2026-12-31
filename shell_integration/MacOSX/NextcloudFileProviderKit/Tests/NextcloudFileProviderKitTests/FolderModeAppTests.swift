@@ -116,10 +116,10 @@ final class FolderModeAppTests: NextcloudFileProviderKitTestCase {
 
     func testAppRootIsTheOutermostApp() {
         let files = Self.account.davFilesUrl
-        XCTAssertEqual(BundleSync.folderModeAppRoot(of: files + "/A/Test.app/Contents/Helpers/Inner.app/x", account: Self.account), files + "/A/Test.app")
-        XCTAssertEqual(BundleSync.folderModeAppRoot(of: files + "/A/Test.app", account: Self.account), files + "/A/Test.app")
-        XCTAssertNil(BundleSync.folderModeAppRoot(of: files + "/A/Note.rtfd/TXT.rtf", account: Self.account))
-        XCTAssertNil(BundleSync.folderModeAppRoot(of: files + "/A/notes.app.txt", account: Self.account))
+        XCTAssertEqual(BundleSync.folderModeAppRoot(of: files + "/A/Test.app/Contents/Helpers/Inner.app/x", account: Self.account, dbManager: Self.dbManager), files + "/A/Test.app")
+        XCTAssertEqual(BundleSync.folderModeAppRoot(of: files + "/A/Test.app", account: Self.account, dbManager: Self.dbManager), files + "/A/Test.app")
+        XCTAssertNil(BundleSync.folderModeAppRoot(of: files + "/A/Note.rtfd/TXT.rtf", account: Self.account, dbManager: Self.dbManager))
+        XCTAssertNil(BundleSync.folderModeAppRoot(of: files + "/A/notes.app.txt", account: Self.account, dbManager: Self.dbManager))
         XCTAssertEqual(BundleSync.manifestPath(of: files + "/Test.app/Contents/run", inAppRoot: files + "/Test.app"), "Contents/run")
         XCTAssertEqual(BundleSync.manifestPath(of: files + "/Test.app", inAppRoot: files + "/Test.app"), ".")
         XCTAssertNil(BundleSync.manifestPath(of: files + "/Test.apple/x", inAppRoot: files + "/Test.app"))
@@ -259,7 +259,64 @@ final class FolderModeAppTests: NextcloudFileProviderKitTestCase {
         let listed = try XCTUnwrap(child("Sparkle.framework")).toItemMetadata(account: Self.account)
         let relisted = Item(metadata: listed, parentItemIdentifier: .rootContainer, account: Self.account, remoteInterface: remoteInterface, dbManager: Self.dbManager, displayFileActions: false, remoteSupportsTrash: true, log: FileProviderLogMock())
         XCTAssertTrue(relisted.contentType.conforms(to: .package), "Got \(relisted.contentType)")
-        XCTAssertTrue(BundleSync.isPresentedAsPackage(folderNamed: "Sparkle.framework", isAppHeldAsPackage: { false }, isServerBundle: { false }))
+        XCTAssertTrue(BundleSync.isPresentedAsPackage(folderNamed: "Sparkle.framework", isAppHeldAsPackage: { false }, isServerBundle: { false }, isHeldAsPlainFolder: { false }))
+    }
+
+    // MARK: - Packages sent as plain folders
+
+    func testPackageSentAsFolderIsSyncedLikeAnApp() async throws {
+        let (created, error) = await create(Template("Show.rtfd", parent: .rootContainer, type: .folder))
+        XCTAssertNil(error)
+        let package = try XCTUnwrap(created)
+        XCTAssertEqual(package.contentType, .folder, "The system refuses any other type")
+
+        let runURL = directory.appendingPathComponent("run")
+        try Data("#!/bin/sh\n".utf8).write(to: runURL)
+        let (_, runError) = await create(Template("run", parent: package.itemIdentifier, type: .unixExecutable, flags: [.userReadable, .userWritable, .userExecutable]), contents: runURL)
+        XCTAssertNil(runError)
+        let (link, linkError) = await create(Template("Current", parent: package.itemIdentifier, type: .symbolicLink, target: "run"))
+        XCTAssertNil(linkError)
+        XCTAssertEqual(link?.symlinkTargetPath, "run")
+        await FolderModeManifestWriter.shared.flush()
+
+        let manifest = try BundleManifest.decode(XCTUnwrap(child("Show.rtfd/\(BundleManifest.fileName)")?.data))
+        XCTAssertEqual(manifest.entries["Current"], .init(type: .link, mode: 0o755, target: "run"))
+        XCTAssertEqual(manifest.entries["run"], .init(type: .file, mode: 0o755))
+
+        // A listing keeps the link, hides the manifest and does not turn the folder into a package.
+        let url = Self.account.davFilesUrl + "/Show.rtfd"
+        let read = await Enumerator.readServerUrl(url, account: Self.account, remoteInterface: remoteInterface, dbManager: Self.dbManager, log: FileProviderLogMock())
+        XCTAssertNil(read.error)
+        XCTAssertEqual(Set(read.metadatas?.map(\.fileName) ?? []), ["Show.rtfd", "run", "Current"])
+        let stored = try XCTUnwrap(Self.dbManager.itemMetadata(package.itemIdentifier))
+        let relisted = Item(metadata: stored, parentItemIdentifier: .rootContainer, account: Self.account, remoteInterface: remoteInterface, dbManager: Self.dbManager, displayFileActions: false, remoteSupportsTrash: true, log: FileProviderLogMock())
+        XCTAssertEqual(relisted.contentType, .folder)
+        XCTAssertFalse(Self.dbManager.isPresentedPackageOrInsideOne(folderUrl: url, homeUrl: Self.account.davFilesUrl), "Changes inside it are scanned")
+    }
+
+    func testCopyOfAKnownPackageSentAsFolderIsReportedAsCollision() async throws {
+        let (note, noteError) = try await create(Template("Note.rtfd", parent: .rootContainer, type: .rtfd), contents: makeNote("Note.rtfd"))
+        XCTAssertNil(noteError)
+
+        // The system's copy "Note 2.rtfd" arrives as a plain folder, still named after the original.
+        let (item, error) = await create(Template("Note.rtfd", parent: .rootContainer, type: .folder))
+
+        XCTAssertNil(item, "The copy must not become the original")
+        XCTAssertEqual((error as NSError?)?.code, NSFileProviderError.filenameCollision.rawValue)
+        XCTAssertEqual(try XCTUnwrap(note).contentType, .rtfd, "The original stays a package")
+
+        let (renamed, renamedError) = await create(Template("Note 2.rtfd", parent: .rootContainer, type: .folder))
+        XCTAssertNil(renamedError)
+        XCTAssertEqual(renamed?.contentType, .folder)
+    }
+
+    func testRepeatOfAPackageSentAsFolderFindsItsOwnFolder() async throws {
+        let template = Template("Show.rtfd", parent: .rootContainer, type: .folder)
+        let (first, firstError) = await create(template)
+        XCTAssertNil(firstError)
+        let (again, error) = await create(template)
+        XCTAssertNil(error)
+        XCTAssertEqual(again?.itemIdentifier, try XCTUnwrap(first).itemIdentifier)
     }
 
     func testServerAppIsPresentedAsFolderOnlyWhileAppsSync() {

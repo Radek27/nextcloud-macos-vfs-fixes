@@ -35,7 +35,7 @@ public final class FilesDatabaseManager: Sendable {
         )
     }
 
-    private static let schemaVersion = SchemaVersion.addedServerBundles
+    private static let schemaVersion = SchemaVersion.addedPlainFolderPackages
     let logger: FileProviderLogger
     let account: Account
 
@@ -126,6 +126,7 @@ public final class FilesDatabaseManager: Sendable {
                 RealmExcludedFromSyncItem.self,
                 RealmPackageModeApp.self,
                 RealmPendingBundleCreate.self,
+                RealmPlainFolderPackage.self,
                 RealmServerBundle.self,
                 RemoteFileChunk.self,
                 RealmPendingChunkUploadCleanup.self,
@@ -793,6 +794,31 @@ public final class FilesDatabaseManager: Sendable {
     ///
     func isAppHeldAsPackage(ocId: String) -> Bool {
         ncDatabase().object(ofType: RealmPackageModeApp.self, forPrimaryKey: ocId) != nil
+    }
+
+    ///
+    /// Note that the system holds the package with this identifier as a plain folder, see ``RealmPlainFolderPackage``.
+    ///
+    func markPackageAsPlainFolder(ocId: String) {
+        guard !isPackageHeldAsPlainFolder(ocId: ocId) else {
+            return
+        }
+        let database = ncDatabase()
+
+        do {
+            try database.write {
+                database.add(RealmPlainFolderPackage(ocId: ocId), update: .all)
+            }
+        } catch {
+            logger.error("Could not record that a package is held as a plain folder.", [.item: ocId, .error: error])
+        }
+    }
+
+    ///
+    /// Whether the system holds the package with this identifier as a plain folder, see ``RealmPlainFolderPackage``.
+    ///
+    func isPackageHeldAsPlainFolder(ocId: String) -> Bool {
+        ncDatabase().object(ofType: RealmPlainFolderPackage.self, forPrimaryKey: ocId) != nil
     }
 
     ///

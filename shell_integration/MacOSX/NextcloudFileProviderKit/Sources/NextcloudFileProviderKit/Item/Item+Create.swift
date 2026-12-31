@@ -25,6 +25,22 @@ public extension Item {
     ) async -> (Item?, Error?) {
         let logger = FileProviderLogger(category: "Item", log: log)
 
+        // A package the system sends as a plain folder. As in `createBundle`, a server folder already known under its
+        // name is another item, usually the original of a copy, unless an earlier attempt of this creation made it.
+        let isPackage = BundleSync.isEnabled && BundleSync.isPackageName((remotePath as NSString).lastPathComponent)
+        var isNameTaken = false
+        if isPackage, let itemIdentifier = itemTemplate?.itemIdentifier.rawValue {
+            if let known = dbManager.itemMetadata(account: account.ncKitAccount, locatedAtRemoteUrl: remotePath),
+               !known.deleted,
+               known.ocId != itemIdentifier,
+               !dbManager.isOwnBundleCreate(itemIdentifier: itemIdentifier, remotePath: remotePath)
+            {
+                isNameTaken = true
+            } else {
+                dbManager.recordBundleCreate(itemIdentifier: itemIdentifier, remotePath: remotePath)
+            }
+        }
+
         // Note: when a parent folder is renamed on another client and an editor has a file open
         // inside it, the editor may recreate the old folder here, producing a server-side duplicate.
         // NSFilePresenter callbacks are only delivered when the writer uses NSFileCoordinator.
@@ -47,6 +63,16 @@ public extension Item {
         // client merges folders. Typical cause: an earlier attempt created it but its reply got lost, so every retry
         // failed for good with "already exists" (2026-12-12).
         let usesExistingFolder = createError != .success && createError.matchesCollisionError
+
+        if usesExistingFolder, isNameTaken {
+            logger.error("The package's name is taken by an item already known on the server.", [.url: remotePath])
+            return await (nil, createError.fileProviderError(
+                handlingCollisionAgainstItemInRemotePath: remotePath,
+                dbManager: dbManager,
+                remoteInterface: remoteInterface,
+                log: log
+            ))
+        }
 
         if usesExistingFolder {
             logger.info("Folder already exists on the server; using it if it is a folder.", [.url: remotePath])
@@ -130,6 +156,9 @@ public extension Item {
         // view, so set `visitedDirectory` to keep future change scans covering it
         // (nextcloud/desktop#9688, #10681).
         directory.visitedDirectory = true
+        if isPackage {
+            dbManager.markPackageAsPlainFolder(ocId: directory.ocId)
+        }
         dbManager.addItemMetadata(directory)
 
         let displayFileActions = await Item.typeHasApplicableContextMenuItems(account: account, remoteInterface: remoteInterface, candidate: directory.contentType)
@@ -574,7 +603,7 @@ public extension Item {
 
         if itemTemplate.contentType == .symbolicLink {
             // Inside an app synced in folder mode, a link is kept in the app's manifest (see BundleSync).
-            if BundleSync.isEnabled, !isOnIgnoreList, BundleSync.folderModeAppRoot(of: parentItemRemotePath, account: account) != nil {
+            if BundleSync.isEnabled, !isOnIgnoreList, BundleSync.folderModeAppRoot(of: parentItemRemotePath, account: account, dbManager: dbManager) != nil {
                 return await Self.createFolderModeLink(itemTemplate: itemTemplate, parentItemRemotePath: parentItemRemotePath, parentKeepDownloaded: parentKeepDownloaded, account: account, remoteInterface: remoteInterface, dbManager: dbManager, log: log)
             }
             // Excluded, the link stays on this Mac and the system stops asking to create it.

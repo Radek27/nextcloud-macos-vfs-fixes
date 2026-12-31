@@ -18,6 +18,8 @@ import UniformTypeIdentifiers
 /// - Symbolic links inside an app are not uploaded. They exist as database rows (``ItemMetadata/symlinkTarget``) and
 ///   as entries of the manifest, and a folder listing inside an app presents them again as symbolic link items.
 /// - Executable files are marked ``ItemMetadata/isExecutable`` and presented with `.userExecutable`.
+/// - Any other package the system sends the same way, as it does for some copies, is synced like an app, see
+///   ``RealmPlainFolderPackage``.
 /// - The manifest is rebuilt from the database a few seconds after the last change inside the app, see
 ///   ``FolderModeManifestWriter``, and is never shown in a folder listing.
 ///
@@ -49,6 +51,18 @@ public extension BundleSync {
     }
 
     ///
+    /// Whether a folder of this name is presented as a package by its name alone. Apps are left out: they are
+    /// presented as plain folders, see ``isFolderModeAppName(_:)``.
+    ///
+    static func isPackageName(_ name: String) -> Bool {
+        let fileExtension = (name as NSString).pathExtension
+        guard !fileExtension.isEmpty, let type = UTType(filenameExtension: fileExtension, conformingTo: .directory) else {
+            return false
+        }
+        return !type.conforms(to: .applicationBundle) && (type.conforms(to: .package) || type.conforms(to: .bundle))
+    }
+
+    ///
     /// Whether the system holds a server folder of this name as a package, as ``Item/contentType`` presents it. The
     /// system never lists what is inside a package, so nothing in there is part of its working set.
     ///
@@ -57,8 +71,10 @@ public extension BundleSync {
     ///     ``FilesDatabaseManager/isAppHeldAsPackage(ocId:)``.
     ///   - isServerBundle: Asked only for a folder whose type is not a package while bundles sync: whether the server
     ///     folder carries the ``BundleMark``, see ``FilesDatabaseManager/isServerBundle(ocId:)``.
+    ///   - isHeldAsPlainFolder: Asked only for a package by name while bundles sync, see
+    ///     ``FilesDatabaseManager/isPackageHeldAsPlainFolder(ocId:)``.
     ///
-    static func isPresentedAsPackage(folderNamed name: String, isAppHeldAsPackage: () -> Bool, isServerBundle: () -> Bool) -> Bool {
+    static func isPresentedAsPackage(folderNamed name: String, isAppHeldAsPackage: () -> Bool, isServerBundle: () -> Bool, isHeldAsPlainFolder: () -> Bool) -> Bool {
         let fileExtension = (name as NSString).pathExtension
         guard !fileExtension.isEmpty,
               let type = UTType(filenameExtension: fileExtension, conformingTo: .directory),
@@ -71,13 +87,14 @@ public extension BundleSync {
             return isAppHeldAsPackage()
         }
 
-        return true
+        return !(isEnabled && isHeldAsPlainFolder())
     }
 
     ///
-    /// The server path of the outermost app that `remotePath` is or is inside of, or `nil`.
+    /// The server path of the outermost app, or package held as a plain folder, that `remotePath` is or is inside of,
+    /// or `nil`.
     ///
-    static func folderModeAppRoot(of remotePath: String, account: Account) -> String? {
+    static func folderModeAppRoot(of remotePath: String, account: Account, dbManager: FilesDatabaseManager) -> String? {
         let filesUrl = account.davFilesUrl
         guard remotePath.hasPrefix(filesUrl + "/") else {
             return nil
@@ -86,6 +103,12 @@ public extension BundleSync {
         for component in remotePath.dropFirst(filesUrl.count + 1).split(separator: "/", omittingEmptySubsequences: true) {
             root += "/" + component
             if isFolderModeAppName(String(component)) {
+                return root
+            }
+            if isPackageName(String(component)),
+               let ocId = dbManager.itemMetadata(account: account.ncKitAccount, locatedAtRemoteUrl: root)?.ocId,
+               dbManager.isPackageHeldAsPlainFolder(ocId: ocId)
+            {
                 return root
             }
         }
@@ -238,7 +261,7 @@ struct FolderModeListing: Sendable {
     /// - Returns: `nil` when `remotePath` is not inside an app.
     ///
     static func load(for remotePath: String, account: Account, remoteInterface: RemoteInterface, dbManager: FilesDatabaseManager) async -> FolderModeListing? {
-        guard let appRoot = BundleSync.folderModeAppRoot(of: remotePath, account: account) else {
+        guard let appRoot = BundleSync.folderModeAppRoot(of: remotePath, account: account, dbManager: dbManager) else {
             return nil
         }
         var (manifest, error) = await FolderModeManifestCache.shared.read(appRoot: appRoot, account: account, remoteInterface: remoteInterface)
@@ -418,7 +441,7 @@ public extension BundleSync {
     /// Note a change inside a folder-mode app: its manifest is written a few seconds later.
     ///
     static func noteFolderModeChange(at remotePath: String, account: Account, remoteInterface: RemoteInterface, dbManager: FilesDatabaseManager, log: any FileProviderLogging) async {
-        guard let appRoot = folderModeAppRoot(of: remotePath, account: account), appRoot != remotePath else {
+        guard let appRoot = folderModeAppRoot(of: remotePath, account: account, dbManager: dbManager), appRoot != remotePath else {
             return
         }
         await FolderModeManifestWriter.shared.schedule(appRoot: appRoot, account: account, remoteInterface: remoteInterface, dbManager: dbManager, log: log)
