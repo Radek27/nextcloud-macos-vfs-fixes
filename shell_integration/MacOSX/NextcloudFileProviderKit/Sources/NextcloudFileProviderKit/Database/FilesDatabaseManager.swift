@@ -58,6 +58,9 @@ public final class FilesDatabaseManager: Sendable {
     /// The moves being sent to the server, which a working-set scan must not take for deletions.
     let itemMoveActivity = ItemMoveActivity()
 
+    /// Spares every access from opening the database file again.
+    private let openDatabase: OpenDatabase?
+
     ///
     /// Convenience initializer which defines a default configuration for Realm.
     ///
@@ -74,6 +77,7 @@ public final class FilesDatabaseManager: Sendable {
 
         guard let databaseDirectory = customDatabaseDirectory ?? defaultDatabaseDirectory else {
             logger.fault("Neither custom nor default database directory defined!")
+            openDatabase = nil
             return
         }
 
@@ -142,12 +146,15 @@ public final class FilesDatabaseManager: Sendable {
         Realm.Configuration.defaultConfiguration = configuration
 
         do {
-            _ = try Realm()
+            openDatabase = try OpenDatabase(configuration: configuration)
             logger.info("Successfully created Realm.")
-            repairPersistedLogicalAddresses()
         } catch {
+            openDatabase = nil
             logger.fault("Error creating Realm: \(error)")
+            return
         }
+
+        repairPersistedLogicalAddresses()
     }
 
     ///

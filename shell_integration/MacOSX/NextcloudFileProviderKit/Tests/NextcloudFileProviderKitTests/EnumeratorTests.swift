@@ -2423,6 +2423,124 @@ final class EnumeratorTests: NextcloudFileProviderKitTestCase {
         XCTAssertEqual(observer.finishes.last?.moreComing, false)
     }
 
+    func testWorkingSetItemWithParentGoneFromServerDoesNotHoldBackOtherItems() async throws {
+        let db = Self.dbManager.ncDatabase()
+        debugPrint(db)
+
+        let expectedOcIds = seedMaterialisedWorkingSetFiles(count: 5, syncTime: Date())
+        var orphan = remoteItemA.toItemMetadata(account: Self.account)
+        orphan.downloaded = true
+        Self.dbManager.addItemMetadata(orphan)
+
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
+        remoteInterface.enumerateErrorBySuffix = ["/folder": NKError(statusCode: 404, fallbackDescription: "Failed")]
+
+        let enumerator = try Enumerator(
+            enumeratedItemIdentifier: .workingSet,
+            account: Self.account,
+            remoteInterface: remoteInterface,
+            dbManager: Self.dbManager,
+            log: FileProviderLogMock()
+        )
+        let observer = MockEnumerationObserver(enumerator: enumerator)
+        observer.suggestedPageSize = 2
+
+        try await observer.enumerateItems()
+
+        XCTAssertEqual(Set(observer.items.map(\.itemIdentifier.rawValue)), expectedOcIds)
+    }
+
+    func testWorkingSetItemsLeaveOutTrashedItems() async throws {
+        let db = Self.dbManager.ncDatabase()
+        debugPrint(db)
+
+        let expectedOcIds = seedMaterialisedWorkingSetFiles(count: 3, syncTime: Date())
+        var trashed = SendableItemMetadata(ocId: "in-trashed-folder", fileName: "file.txt", account: Self.account)
+        trashed.downloaded = true
+        trashed.serverUrl = Self.account.trashUrl + "/folder.d1"
+        Self.dbManager.addItemMetadata(trashed)
+
+        let observer = try MockEnumerationObserver(enumerator: Enumerator(
+            enumeratedItemIdentifier: .workingSet,
+            account: Self.account,
+            remoteInterface: MockRemoteInterface(account: Self.account, rootItem: rootItem),
+            dbManager: Self.dbManager,
+            log: FileProviderLogMock()
+        ))
+        try await observer.enumerateItems()
+
+        XCTAssertEqual(Set(observer.items.map(\.itemIdentifier.rawValue)), expectedOcIds)
+    }
+
+    func testWorkingSetItemsRecoverSeveralMissingParentsInOnePage() async throws {
+        let db = Self.dbManager.ncDatabase()
+        debugPrint(db)
+
+        var expectedOcIds = Set<String>()
+        for index in 0 ..< 2 {
+            let folder = MockRemoteItem(
+                identifier: "parent\(index)",
+                name: "parent\(index)",
+                remotePath: Self.account.davFilesUrl + "/parent\(index)",
+                directory: true,
+                account: Self.account.ncKitAccount,
+                username: Self.account.username,
+                userId: Self.account.id,
+                serverUrl: Self.account.serverUrl
+            )
+            folder.parent = rootItem
+            rootItem.children.append(folder)
+
+            var child = SendableItemMetadata(ocId: "child\(index)", fileName: "child.txt", account: Self.account)
+            child.downloaded = true
+            child.serverUrl = folder.remotePath
+            Self.dbManager.addItemMetadata(child)
+            expectedOcIds.formUnion([folder.identifier, child.ocId])
+        }
+
+        let observer = try MockEnumerationObserver(enumerator: Enumerator(
+            enumeratedItemIdentifier: .workingSet,
+            account: Self.account,
+            remoteInterface: MockRemoteInterface(account: Self.account, rootItem: rootItem),
+            dbManager: Self.dbManager,
+            log: FileProviderLogMock()
+        ))
+        try await observer.enumerateItems()
+
+        XCTAssertEqual(Set(observer.items.map(\.itemIdentifier.rawValue)), expectedOcIds)
+    }
+
+    func testWorkingSetItemsFailWhileParentCannotBeRead() async throws {
+        let db = Self.dbManager.ncDatabase()
+        debugPrint(db)
+
+        let expectedOcIds = seedMaterialisedWorkingSetFiles(count: 5, syncTime: Date())
+        var orphan = remoteItemA.toItemMetadata(account: Self.account)
+        orphan.downloaded = true
+        Self.dbManager.addItemMetadata(orphan)
+
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
+        remoteInterface.enumerateErrorBySuffix = ["/folder": NKError(statusCode: 503, fallbackDescription: "Failed")]
+
+        let enumerator = try Enumerator(
+            enumeratedItemIdentifier: .workingSet,
+            account: Self.account,
+            remoteInterface: remoteInterface,
+            dbManager: Self.dbManager,
+            log: FileProviderLogMock()
+        )
+        let observer = MockEnumerationObserver(enumerator: enumerator)
+        observer.suggestedPageSize = 2
+
+        // The parent may still exist, so its item must not be left out.
+        do {
+            try await observer.enumerateItems()
+            XCTFail("The enumeration must fail, for the system to repeat it.")
+        } catch {
+            XCTAssertNotNil(observer.error)
+        }
+    }
+
     func testWorkingSetChangesReportSingleBatchWhenUnderCap() async throws {
         // With no system suggestion the default batch size applies, so a small change set is delivered in
         // exactly one batch — preserving the pre-existing single-batch behaviour and the final anchor.

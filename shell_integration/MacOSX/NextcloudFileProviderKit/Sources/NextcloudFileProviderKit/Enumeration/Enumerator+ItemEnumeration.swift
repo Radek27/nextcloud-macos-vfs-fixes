@@ -24,8 +24,9 @@ extension Enumerator {
         // Sort by a stable key (ocId) so the offset cursor stays consistent across the paginated
         // re-invocations the framework drives; the read itself is non-destructive, so re-reading and
         // slicing on each page needs no cross-call buffer.
+        // Trashed rows are left out, as in the changes: the working set cannot represent a parent in the trashbin.
         let materialisedItems = dbManager.materialisedItemMetadatas(account: account.ncKitAccount)
-            .filter { !$0.deleted }
+            .filter { !$0.deleted && !$0.isTrashed }
             .sorted { $0.ocId < $1.ocId }
 
         let offset = Self.itemPageOffset(from: page)

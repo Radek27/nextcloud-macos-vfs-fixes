@@ -21,7 +21,7 @@ extension Enumerator {
         _ observer: NSFileProviderEnumerationObserver,
         nextPage: NSFileProviderPage?,
         itemMetadatas: [SendableItemMetadata],
-        handleInvalidParent: Bool = true
+        childrenWithRecoveredParent: Set<String> = []
     ) {
         Task {
             let signposter = EnumerationSignposter.signposter
@@ -48,8 +48,11 @@ extension Enumerator {
                 }
             } catch let error as NSError { // This error can only mean a missing parent item identifier
                 signposter.endInterval("ToFileProviderItems", toItemsState)
-                guard handleInvalidParent else {
-                    logger.info("Not handling invalid parent in enumeration.")
+                let childIdentifier = error.userInfo[FilesDatabaseManager.missingParentChildIdentifierKey] as? String ?? ""
+
+                // A page can have several missing parents. Each is read once, so this ends.
+                guard !childrenWithRecoveredParent.contains(childIdentifier) else {
+                    logger.error("Parent is still missing after its recovery.", [.item: childIdentifier])
                     observer.finishEnumeratingWithError(error)
                     return
                 }
@@ -67,10 +70,26 @@ extension Enumerator {
                         observer,
                         nextPage: nextPage,
                         itemMetadatas: [metadata] + itemMetadatas,
-                        handleInvalidParent: false
+                        childrenWithRecoveredParent: childrenWithRecoveredParent.union([childIdentifier])
                     )
-                } catch {
-                    observer.finishEnumeratingWithError(error)
+                } catch let recoveryError {
+                    // The system gives up on the whole enumeration after a few failures. Leave out an item whose parent
+                    // is gone from the server; any other failure may pass, and is answered with the error.
+                    guard (recoveryError as? NSFileProviderError)?.code == .noSuchItem,
+                          itemMetadatas.contains(where: { $0.ocId == childIdentifier })
+                    else {
+                        observer.finishEnumeratingWithError(recoveryError)
+                        return
+                    }
+
+                    logger.error("Leaving out an item whose parent is gone from the server so the other items are not held back.", [.item: childIdentifier])
+
+                    completeEnumerationObserver(
+                        observer,
+                        nextPage: nextPage,
+                        itemMetadatas: itemMetadatas.filter { $0.ocId != childIdentifier },
+                        childrenWithRecoveredParent: childrenWithRecoveredParent
+                    )
                 }
             }
         }
