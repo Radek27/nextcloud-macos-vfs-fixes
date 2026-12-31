@@ -153,6 +153,7 @@ import OSLog
         logger.info("NextcloudKit logging configured.", [.url: NKLogFileManager.shared.currentLogFileURL()])
         keychain = Keychain(domain: domain, log: log)
         super.init()
+        _ = itemSyncErrorsReport
         observeBlockSync()
     }
 
@@ -1287,7 +1288,21 @@ import OSLog
     ///
     /// Send the current list of failed items to the app.
     ///
+    /// Every failed operation asks for this, and each report looks up all listed items in the database. Requests that arrive during a report are merged into
+    /// one more report after it, so a burst of failures does not block a thread per failure.
+    ///
     func reportItemSyncErrors() {
+        itemSyncErrorsReport.request()
+    }
+
+    /// Created in `init`, because the first use of a lazy property is not thread-safe.
+    lazy var itemSyncErrorsReport = CoalescingRunner { [weak self] done in
+        defer { done() }
+
+        guard let self else {
+            return
+        }
+
         _ = pruneResolvedItemSyncErrors()
         itemSyncErrors.publish { json, totalCount in
             app?.reportItemSyncErrors?(json, totalCount: totalCount, forDomainIdentifier: domain.identifier.rawValue)

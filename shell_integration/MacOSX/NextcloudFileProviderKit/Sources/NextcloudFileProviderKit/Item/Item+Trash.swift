@@ -121,6 +121,10 @@ extension Item {
         // Update state of child files
         childFiles.removeFirst() // This is the target path, already scanned
 
+        // Saved in one write below: each commit costs time in proportion to the size of the database, so a commit per
+        // child keeps the write lock busy for a long time when a large folder is trashed.
+        var childMetadatas: [SendableItemMetadata] = []
+
         for file in childFiles {
             var metadata = file.toItemMetadata()
 
@@ -133,9 +137,10 @@ extension Item {
             }
 
             metadata.ocId = original.ocId // Give original id back
-            dbManager.addItemMetadata(metadata)
-            logger.info("The previous addition was a post-trash child item metadata.")
+            childMetadatas.append(metadata)
         }
+
+        dbManager.addItemMetadatas(childMetadatas)
 
         return (postDeleteItem, nil)
     }

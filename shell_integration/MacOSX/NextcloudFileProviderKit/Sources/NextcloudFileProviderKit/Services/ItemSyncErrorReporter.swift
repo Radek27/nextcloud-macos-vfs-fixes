@@ -80,11 +80,16 @@ final class ItemSyncErrorReporter: @unchecked Sendable {
     ///
     /// Forget every entry for which `isResolved` returns `true`. Returns how many were removed.
     ///
+    /// `isResolved` runs without the lock: it queries the database, which can take long while another thread writes, and
+    /// every failing or succeeding operation needs the lock. An entry that changed meanwhile failed again and is kept.
+    ///
     func prune(where isResolved: (Entry) -> Bool) -> Int {
+        let candidates = lock.withLock { Array(entries.values) }.filter(isResolved)
+
         lock.lock()
         defer { lock.unlock() }
 
-        let resolved = Set(entries.values.filter(isResolved).map(\.identifier))
+        let resolved = Set(candidates.filter { entries[$0.identifier] == $0 }.map(\.identifier))
 
         guard !resolved.isEmpty else {
             return 0

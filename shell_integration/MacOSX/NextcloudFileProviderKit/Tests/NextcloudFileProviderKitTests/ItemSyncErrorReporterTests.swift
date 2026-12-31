@@ -87,4 +87,44 @@ struct ItemSyncErrorReporterTests {
         #expect(listed.count == ItemSyncErrorReporter.maximumReportedEntries)
         #expect(listed.last?.identifier == "item-\(total - 1)")
     }
+
+    @Test("Failures can be recorded while resolved entries are looked up")
+    func pruneDoesNotHoldTheLockDuringLookups() {
+        let reporter = ItemSyncErrorReporter()
+        _ = reporter.record(identifier: NSFileProviderItemIdentifier("old"), relativePath: "old", fileName: "old", operation: .createFile, error: Self.cannotSynchronize)
+
+        let removed = reporter.prune { _ in
+            let recorded = DispatchSemaphore(value: 0)
+            Thread.detachNewThread {
+                _ = reporter.record(identifier: NSFileProviderItemIdentifier("new"), relativePath: "new", fileName: "new", operation: .createFile, error: Self.cannotSynchronize)
+                recorded.signal()
+            }
+            #expect(recorded.wait(timeout: .now() + 5) == .success, "Recording waited for the lookup")
+            return true
+        }
+
+        #expect(removed == 1)
+        #expect(reporter.snapshot().totalCount == 1)
+        #expect(reporter.snapshot().json.contains("new"))
+    }
+
+    @Test("An entry that fails again during the lookup stays listed")
+    func pruneKeepsEntriesChangedMeanwhile() {
+        let reporter = ItemSyncErrorReporter()
+        let identifier = NSFileProviderItemIdentifier("item")
+        _ = reporter.record(identifier: identifier, relativePath: "a", fileName: "a", operation: .createFile, error: Self.cannotSynchronize)
+
+        let removed = reporter.prune { _ in
+            let recorded = DispatchSemaphore(value: 0)
+            Thread.detachNewThread {
+                _ = reporter.record(identifier: identifier, relativePath: "a", fileName: "a", operation: .modifyContents, error: Self.cannotSynchronize)
+                recorded.signal()
+            }
+            #expect(recorded.wait(timeout: .now() + 5) == .success, "Recording waited for the lookup")
+            return true
+        }
+
+        #expect(removed == 0)
+        #expect(reporter.snapshot().totalCount == 1)
+    }
 }

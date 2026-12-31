@@ -2241,6 +2241,66 @@ final class ItemModifyTests: NextcloudFileProviderKitTestCase {
         )
     }
 
+    /// A commit per child kept the write lock busy for many minutes in a real account, so all are saved in one: somebody
+    /// observing the children in the database is told about a few changes, not about one per child.
+    func testMoveFolderToTrashSavesAllChildrenAtOnce() async throws {
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem, rootTrashItem: rootTrashItem)
+        func remote(_ identifier: String, path: String, directory: Bool = false) -> MockRemoteItem {
+            MockRemoteItem(
+                identifier: identifier,
+                name: (path as NSString).lastPathComponent,
+                remotePath: Self.account.davFilesUrl + path,
+                directory: directory,
+                account: Self.account.ncKitAccount,
+                username: Self.account.username,
+                userId: Self.account.id,
+                serverUrl: Self.account.serverUrl
+            )
+        }
+        let folder = remote("many", path: "/many", directory: true)
+        folder.parent = rootItem
+        rootItem.children = [folder]
+        folder.children = (0 ..< 500).map { remote("many-child-\($0)", path: "/many/file-\($0).jpg") }
+        folder.children.forEach { $0.parent = folder }
+
+        let folderMetadata = folder.toItemMetadata(account: Self.account)
+        let realm = Self.dbManager.ncDatabase()
+        try realm.write {
+            for metadata in [folderMetadata] + folder.children.map({ $0.toItemMetadata(account: Self.account) }) {
+                realm.add(RealmItemMetadata(value: metadata), update: .all)
+            }
+        }
+
+        func item(in parent: NSFileProviderItemIdentifier) -> Item {
+            Item(metadata: folderMetadata, parentItemIdentifier: parent, account: Self.account, remoteInterface: remoteInterface, dbManager: Self.dbManager)
+        }
+
+        let changes = OSAllocatedUnfairLock(initialState: 0)
+        let queue = DispatchQueue(label: "trashed-children")
+        let token = realm.objects(RealmItemMetadata.self)
+            .where { $0.ocId.starts(with: "many-child-") }
+            .observe(on: queue) { change in
+                guard case .update = change else { return }
+                changes.withLock { $0 += 1 }
+            }
+        defer { token.invalidate() }
+
+        let (_, error) = await item(in: .rootContainer).modify(
+            itemTarget: item(in: .trashContainer),
+            changedFields: [.parentItemIdentifier],
+            contents: nil,
+            dbManager: Self.dbManager
+        )
+
+        XCTAssertNil(error)
+        let count = changes.withLock { $0 }
+        XCTAssertGreaterThan(count, 0, "The observation does not work")
+        XCTAssertLessThan(count, 10, "The children were saved in many commits")
+        for index in 0 ..< 500 {
+            XCTAssertEqual(Self.dbManager.itemMetadata(ocId: "many-child-\(index)")?.isTrashed, true)
+        }
+    }
+
     func testMoveFolderToTrashWithRenameOntoExistingNameStillTrashes() async throws {
         let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem, rootTrashItem: rootTrashItem)
         remoteInterface.rejectsMoveOntoExistingName = true
