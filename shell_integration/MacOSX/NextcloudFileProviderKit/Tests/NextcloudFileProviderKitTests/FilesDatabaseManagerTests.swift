@@ -2840,4 +2840,122 @@ final class FilesDatabaseManagerTests: NextcloudFileProviderKitTestCase {
         XCTAssertEqual(Self.dbManager.itemMetadata(ocId: pinned.ocId)?.keepDownloaded, true)
         XCTAssertEqual(Self.dbManager.itemMetadata(ocId: unpinned.ocId)?.keepDownloaded, true)
     }
+
+    // MARK: - Rows deleted meanwhile
+
+    /// Run `body` while another thread, holding the write lock, deletes the row `ocId`: `body` still finds the row, but
+    /// it is gone once `body` gets the lock.
+    private func whileDeletingRow(_ ocId: String, _ body: () throws -> Void) rethrows {
+        let holdsLock = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            let database = Self.dbManager.ncDatabase()
+            try! database.write {
+                database.delete(database.objects(RealmItemMetadata.self).where { $0.ocId == ocId })
+                holdsLock.signal()
+                Thread.sleep(forTimeInterval: 0.3)
+            }
+            finished.signal()
+        }
+        holdsLock.wait()
+        defer { finished.wait() }
+        try body()
+    }
+
+    private func addRow(_ ocId: String, directory: Bool = false) -> SendableItemMetadata {
+        var metadata = SendableItemMetadata(ocId: ocId, fileName: ocId, account: Self.account)
+        metadata.directory = directory
+        Self.dbManager.addItemMetadata(metadata)
+        return metadata
+    }
+
+    // Accessing a deleted row is an exception that ends the extension; XCTest reports it as a failure. Each of these
+    // tests holds an instance of the in-memory database, which is gone with its last instance.
+
+    func testSetStatusSkipsRowDeletedMeanwhile() {
+        withExtendedLifetime(Self.dbManager.ncDatabase()) {
+            let row = addRow("gone-status")
+            whileDeletingRow(row.ocId) {
+                XCTAssertNil(Self.dbManager.setStatusForItemMetadata(row, status: .uploading))
+            }
+        }
+    }
+
+    func testRenameSkipsRowDeletedMeanwhile() {
+        withExtendedLifetime(Self.dbManager.ncDatabase()) {
+            let row = addRow("gone-rename")
+            whileDeletingRow(row.ocId) {
+                Self.dbManager.renameItemMetadata(ocId: row.ocId, newServerUrl: row.serverUrl, newFileName: "new")
+            }
+            XCTAssertNil(Self.dbManager.itemMetadata(ocId: row.ocId))
+        }
+    }
+
+    func testRenameDirectorySkipsRowDeletedMeanwhile() {
+        withExtendedLifetime(Self.dbManager.ncDatabase()) {
+            let row = addRow("gone-folder", directory: true)
+            whileDeletingRow(row.ocId) {
+                _ = Self.dbManager.renameDirectoryAndPropagateToChildren(
+                    ocId: row.ocId, newServerUrl: row.serverUrl, newFileName: "new"
+                )
+            }
+            XCTAssertNil(Self.dbManager.itemMetadata(ocId: row.ocId))
+        }
+    }
+
+    func testKeepDownloadedThrowsForRowDeletedMeanwhile() throws {
+        try withExtendedLifetime(Self.dbManager.ncDatabase()) {
+            let row = addRow("gone-pin")
+            try whileDeletingRow(row.ocId) {
+                XCTAssertThrowsError(try Self.dbManager.set(keepDownloaded: true, for: row))
+            }
+        }
+    }
+
+    func testKeepDownloadedForSeveralSkipsRowDeletedMeanwhile() throws {
+        try withExtendedLifetime(Self.dbManager.ncDatabase()) {
+            let row = addRow("gone-pins")
+            let kept = addRow("kept-pins")
+            try whileDeletingRow(row.ocId) {
+                XCTAssertEqual(try Self.dbManager.set(keepDownloaded: true, forOcIds: [row.ocId, kept.ocId]), [kept.ocId])
+            }
+            XCTAssertEqual(Self.dbManager.itemMetadata(ocId: kept.ocId)?.keepDownloaded, true)
+        }
+    }
+
+    /// The walk looks up folders for each file, which refreshes the database: files deleted since the walk began must not
+    /// be read again.
+    func testAncestorContainerIdentifiersWhileFilesAreDeleted() throws {
+        UserDefaults.standard.set(true, forKey: BundleSync.enabledDefaultsKey)
+        defer { UserDefaults.standard.removeObject(forKey: BundleSync.enabledDefaultsKey) }
+        let realm = Self.dbManager.ncDatabase()
+        let ocIds = Set((0 ..< 400).map { "walk-\($0)" })
+
+        for _ in 0 ..< 10 {
+            try realm.write {
+                for ocId in ocIds {
+                    let file = RealmItemMetadata()
+                    file.ocId = ocId
+                    file.account = Self.account.ncKitAccount
+                    // Folders the walk has to look up, a different one for each file.
+                    file.updateLocation(serverUrl: Self.account.davFilesUrl + "/\(ocId).app", fileName: "a.txt")
+                    file.urlBase = Self.account.serverUrl
+                    file.userId = Self.account.id
+                    realm.add(file, update: .all)
+                }
+            }
+
+            let finished = DispatchSemaphore(value: 0)
+            Thread.detachNewThread {
+                Thread.sleep(forTimeInterval: 0.005)
+                let database = Self.dbManager.ncDatabase()
+                try! database.write {
+                    database.delete(database.objects(RealmItemMetadata.self).where { $0.ocId.starts(with: "walk-") })
+                }
+                finished.signal()
+            }
+            _ = Self.dbManager.ancestorContainerIdentifiers(ofFileItemsWithOcIds: ocIds)
+            finished.wait()
+        }
+    }
 }

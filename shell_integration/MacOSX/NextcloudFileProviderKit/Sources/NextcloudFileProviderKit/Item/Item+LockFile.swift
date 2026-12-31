@@ -134,6 +134,9 @@ extension Item {
 
                 if let targetMetadata = dbManager.itemMetadatas.where({ $0.fileName.equals(targetFileName) }).where({ $0.serverUrl.equals(parentItemRemotePath) }).first {
                     try dbManager.ncDatabase().write {
+                        // The row may have been deleted while this waited for the write lock.
+                        guard !targetMetadata.isInvalidated else { return }
+
                         targetMetadata.lock = true
                         targetMetadata.lockOwner = lock.owner
                         targetMetadata.lockOwnerDisplayName = lock.ownerDisplayName
@@ -325,8 +328,12 @@ extension Item {
         logger.info("Removing lock from locally stored target item.", [.name: originalFileName])
 
         if let targetMetadata = dbManager.itemMetadatas.where({ $0.fileName.equals(originalFileName) }).where({ $0.serverUrl.equals(metadata.serverUrl) }).first {
+            let targetOcId = targetMetadata.ocId
             do {
                 try dbManager.ncDatabase().write {
+                    // The row may have been deleted while this waited for the write lock.
+                    guard !targetMetadata.isInvalidated else { return }
+
                     targetMetadata.lock = false
                     targetMetadata.lockOwner = nil
                     targetMetadata.lockOwnerDisplayName = nil
@@ -341,7 +348,6 @@ extension Item {
             }
 
             // A save made while the document was open may have been refused with 423; upload it now.
-            let targetOcId = targetMetadata.ocId
             await LockedUploadRetry.shared.lockWasReleased(ocId: targetOcId, domain: domain?.identifier, log: logger.log)
         } else {
             logger.error("Failed to find target item for released lock.", [.name: originalFileName])

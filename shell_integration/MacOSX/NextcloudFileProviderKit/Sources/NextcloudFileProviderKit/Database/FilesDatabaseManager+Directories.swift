@@ -141,6 +141,8 @@ public extension FilesDatabaseManager {
         let database = ncDatabase()
         let files = database.objects(RealmItemMetadata.self)
             .where { $0.ocId.in(Array(ocIds)) && $0.directory == false }
+        // Copied first: the lookups below refresh the Realm, and reading a row deleted since then is a crash.
+        let locations = Array(files.map { (urlBase: $0.urlBase, userId: $0.userId, serverUrl: $0.serverUrl) })
 
         // For every file: its ancestor URLs from the nearest folder upwards, ending at the
         // account root (exclusive). Files at the top of the trash are skipped: not evictable.
@@ -149,19 +151,18 @@ public extension FilesDatabaseManager {
         var names = Set<String>()
         var insidePackageByFolderUrl = [String: Bool]()
 
-        for file in files {
-            let homeUrl = file.urlBase + Account.webDavFilesUrlSuffix + file.userId
-            let trashUrl = file.urlBase + Account.webDavTrashUrlSuffix + file.userId + "/trash"
-            guard file.serverUrl != trashUrl else { continue }
+        for (urlBase, userId, serverUrl) in locations {
+            let homeUrl = urlBase + Account.webDavFilesUrlSuffix + userId
+            let trashUrl = urlBase + Account.webDavTrashUrlSuffix + userId + "/trash"
+            guard serverUrl != trashUrl else { continue }
 
             // The system knows nothing inside a package, so there is nothing there to refresh.
-            let serverUrl = file.serverUrl
             let insidePackage = insidePackageByFolderUrl[serverUrl] ?? isPresentedPackageOrInsideOne(folderUrl: serverUrl, homeUrl: homeUrl)
             insidePackageByFolderUrl[serverUrl] = insidePackage
             guard !insidePackage else { continue }
 
             var urls = [String]()
-            var url = file.serverUrl
+            var url = serverUrl
             var reachesRoot = false
 
             while true {
@@ -348,6 +349,7 @@ public extension FilesDatabaseManager {
 
         let oldItemServerUrl = directoryMetadata.serverUrl
         let oldItemFilename = directoryMetadata.fileName
+        let account = directoryMetadata.account
         let oldDirectoryServerUrl = oldItemServerUrl + "/" + oldItemFilename
         let newDirectoryServerUrl = newServerUrl + "/" + newFileName
         renameItemMetadata(ocId: ocId, newServerUrl: newServerUrl, newFileName: newFileName)
@@ -359,7 +361,7 @@ public extension FilesDatabaseManager {
                 renameDirectoryDescendants(
                     from: oldDirectoryServerUrl,
                     to: newDirectoryServerUrl,
-                    account: directoryMetadata.account,
+                    account: account,
                     in: database
                 )
             }
@@ -370,7 +372,7 @@ public extension FilesDatabaseManager {
 
         return itemMetadatas
             .where { item in
-                item.account == directoryMetadata.account &&
+                item.account == account &&
                     RealmItemMetadata.hasServerUrl(item, equalTo: newDirectoryServerUrl, includingDescendants: true)
             }
             .toUnmanagedResults()

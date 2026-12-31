@@ -739,7 +739,12 @@ public final class FilesDatabaseManager: Sendable {
 
         do {
             let database = ncDatabase()
-            try database.write {
+            let isUpdated = try database.write {
+                // The row may have been deleted while this waited for the write lock.
+                guard !result.isInvalidated else {
+                    return false
+                }
+
                 result.status = status.rawValue
                 if result.isDownload {
                     result.downloaded = false
@@ -753,8 +758,9 @@ public final class FilesDatabaseManager: Sendable {
                     .name: metadata.fileName,
                     .syncTime: metadata.syncTime
                 ])
+                return true
             }
-            return SendableItemMetadata(value: result)
+            return isUpdated ? SendableItemMetadata(value: result) : nil
         } catch {
             logger.error("Could not update status for item metadata.", [
                 .item: metadata.ocId,
@@ -1254,6 +1260,12 @@ public final class FilesDatabaseManager: Sendable {
         do {
             let database = ncDatabase()
             try database.write {
+                // The row may have been deleted while this waited for the write lock.
+                guard !itemMetadata.isInvalidated else {
+                    logger.error("Item was deleted before it could be renamed.", [.item: ocId, .name: newFileName])
+                    return
+                }
+
                 let oldFileName = itemMetadata.fileName
                 let oldServerUrl = itemMetadata.serverUrl
 
