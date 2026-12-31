@@ -232,7 +232,9 @@ struct ServerCopyTests {
     // MARK: - Clipboard
 
     @Test func clipboardSurvivesASaveAndLoad() throws {
-        let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+        let store = try TemporaryDefaults()
+        defer { store.remove() }
+        let defaults = store.defaults
         let clipboard = ServerCopyClipboard(
             domainIdentifier: "domain",
             entries: [.init(ocId: "1", remotePath: account.davFilesUrl + "/a", fileName: "a", directory: true)]

@@ -11,8 +11,9 @@ import Testing
 struct AccountSessionTests {
     @Test("Installing credentials clears only that account's persisted errors.")
     func installingCredentialsClearsPersistedErrors() throws {
-        let (kit, defaults, suiteName) = try makeKit()
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let (kit, store) = try makeKit()
+        defer { store.remove() }
+        let defaults = store.defaults
         let account = makeAccount()
         let otherAccounts = ["other-user https://example.invalid", "another-user https://example.invalid"]
 
@@ -25,7 +26,7 @@ struct AccountSessionTests {
         for key in errorKeys(for: kit) {
             #expect(defaults.array(forKey: key) as? [String] == otherAccounts)
         }
-        #expect(kit.nkCommonInstance.groupIdentifier == suiteName)
+        #expect(kit.nkCommonInstance.groupIdentifier == store.suiteName)
         let session = try #require(kit.nkCommonInstance.nksessions.session(forAccount: account.ncKitAccount))
         #expect(session.urlBase == account.serverUrl)
         #expect(session.user == account.username)
@@ -36,8 +37,9 @@ struct AccountSessionTests {
 
     @Test("Replacing credentials updates an existing session and clears its errors.")
     func replacingCredentialsRecoversExistingSession() throws {
-        let (kit, defaults, suiteName) = try makeKit()
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let (kit, store) = try makeKit()
+        defer { store.remove() }
+        let defaults = store.defaults
         let original = makeAccount()
         kit.appendSession(account: original, userAgent: "old-user-agent")
 
@@ -64,8 +66,9 @@ struct AccountSessionTests {
 
     @Test("Missing or malformed error lists do not prevent session setup.", arguments: [false, true])
     func absentOrMalformedErrorLists(malformed: Bool) throws {
-        let (kit, defaults, suiteName) = try makeKit()
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let (kit, store) = try makeKit()
+        defer { store.remove() }
+        let defaults = store.defaults
         let account = makeAccount()
 
         if malformed {
@@ -78,15 +81,17 @@ struct AccountSessionTests {
 
         let session = try #require(kit.nkCommonInstance.nksessions.session(forAccount: account.ncKitAccount))
         #expect(session.password == account.password)
-        #expect(kit.nkCommonInstance.groupIdentifier == suiteName)
+        #expect(kit.nkCommonInstance.groupIdentifier == store.suiteName)
     }
 
     @Test("Session setup clears the receiving SDK instance's defaults suite.")
     func errorResetIsIsolatedToInstance() throws {
-        let (firstKit, firstDefaults, firstSuiteName) = try makeKit()
-        defer { firstDefaults.removePersistentDomain(forName: firstSuiteName) }
-        let (secondKit, secondDefaults, secondSuiteName) = try makeKit()
-        defer { secondDefaults.removePersistentDomain(forName: secondSuiteName) }
+        let (firstKit, firstStore) = try makeKit()
+        defer { firstStore.remove() }
+        let firstDefaults = firstStore.defaults
+        let (secondKit, secondStore) = try makeKit()
+        defer { secondStore.remove() }
+        let secondDefaults = secondStore.defaults
         let account = makeAccount()
 
         for key in errorKeys(for: firstKit) {
@@ -105,8 +110,9 @@ struct AccountSessionTests {
 
     @Test("Requests with replacement credentials preserve server success and failure.", arguments: [200, 401])
     func capabilitiesRequestUsesReplacementCredentials(statusCode: Int) async throws {
-        let (kit, defaults, suiteName) = try makeKit()
-        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let (kit, store) = try makeKit()
+        defer { store.remove() }
+        let defaults = store.defaults
         let account = makeAccount()
         let capabilitiesURL = try #require(URL(string: account.serverUrl + "/ocs/v1.php/cloud/capabilities"))
         let body = statusCode == 200
@@ -150,12 +156,11 @@ struct AccountSessionTests {
         #expect(request.value(forHTTPHeaderField: "OCS-APIRequest") == "true")
     }
 
-    private func makeKit() throws -> (NextcloudKit, UserDefaults, String) {
-        let suiteName = "com.nextcloud.desktopclient.tests.AccountSessionTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
+    private func makeKit() throws -> (NextcloudKit, TemporaryDefaults) {
+        let store = try TemporaryDefaults()
         let kit = NextcloudKit()
-        kit.nkCommonInstance.groupIdentifier = suiteName
-        return (kit, defaults, suiteName)
+        kit.nkCommonInstance.groupIdentifier = store.suiteName
+        return (kit, store)
     }
 
     private func makeAccount() -> Account {
