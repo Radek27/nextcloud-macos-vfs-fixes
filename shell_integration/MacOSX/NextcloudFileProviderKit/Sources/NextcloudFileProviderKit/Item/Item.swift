@@ -408,6 +408,7 @@ public final class Item: NSObject, NSFileProviderItem, Sendable {
         if metadata.directory {
             userInfoDict["displayEvict"] = false
             userInfoDict["displayEvictDescendants"] = hasEvictableDescendantFile && notPinned
+            dbManager.removableFolderSnapshots.record(itemIdentifier, removable: hasEvictableDescendantFile && notPinned)
         } else {
             userInfoDict["displayEvict"] = metadata.downloaded && notPinned
             userInfoDict["displayEvictDescendants"] = false

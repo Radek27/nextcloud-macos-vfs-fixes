@@ -472,6 +472,29 @@ final class ItemPropertyTests: NextcloudFileProviderKitTestCase {
         )
     }
 
+    /// A folder handed out while empty needs a refresh once a file in it was uploaded, and none after it was handed
+    /// out again with the action.
+    func testFolderHandedOutEmptyIsOutdatedUntilHandedOutWithTheAction() throws {
+        let folder = makeFolderItem()
+        let snapshots = Self.dbManager.removableFolderSnapshots
+        XCTAssertEqual(folder.userInfo?["displayEvictDescendants"] as? Bool, false)
+        XCTAssertEqual(snapshots.outdated(among: [folder.itemIdentifier]), [folder.itemIdentifier])
+
+        try seedMetadataRow(
+            ocId: "uploaded-file", fileName: "clip.mov", serverUrl: folderServerPath,
+            directory: false, downloaded: true
+        )
+        try seedMetadataRow(
+            ocId: "pinned-file", fileName: "keep.mov", serverUrl: folderServerPath,
+            directory: false, downloaded: true, keepDownloaded: true
+        )
+        XCTAssertEqual(Self.dbManager.evictableFileOcIds(), ["uploaded-file"])
+        let refreshed = makeFolderItem()
+        XCTAssertNotEqual(refreshed.itemVersion.metadataVersion, folder.itemVersion.metadataVersion)
+        XCTAssertEqual(refreshed.userInfo?["displayEvictDescendants"] as? Bool, true)
+        XCTAssertTrue(snapshots.outdated(among: [folder.itemIdentifier]).isEmpty)
+    }
+
     /// A materialized file offers "Remove download" (`displayEvict`) but never the
     /// folder-labelled action (`displayEvictDescendants`) — the two never overlap.
     func testItemUserInfoFileDoesNotOfferDisplayEvictDescendants() {

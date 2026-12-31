@@ -55,6 +55,9 @@ public final class FilesDatabaseManager: Sendable {
     /// The item requests of this domain that are running, which working-set scans leave room for.
     let itemJobActivity = ItemJobActivity()
 
+    /// The folders of this domain which the system currently shows with "Remove Downloaded Items".
+    let removableFolderSnapshots = RemovableFolderSnapshots()
+
     /// The moves being sent to the server, which a working-set scan must not take for deletions.
     let itemMoveActivity = ItemMoveActivity()
 

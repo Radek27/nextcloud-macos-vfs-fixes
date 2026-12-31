@@ -114,6 +114,13 @@ public extension FilesDatabaseManager {
             .map { NSFileProviderItemIdentifier($0.ocId) }
     }
 
+    /// The `ocId` of every downloaded, unpinned file.
+    func evictableFileOcIds() -> [String] {
+        Array(itemMetadatas
+            .where { $0.downloaded == true && $0.directory == false && $0.deleted == false && $0.keepDownloaded == false }
+            .map(\.ocId))
+    }
+
     ///
     /// The identifiers of every ancestor container of each given **file**, up to
     /// and including the root container.

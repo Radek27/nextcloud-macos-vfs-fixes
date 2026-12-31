@@ -21,6 +21,7 @@ public struct FileProviderDomainDefaults {
         case userId
         case serverUrl
         case lastSeenExtensionVersion
+        case refreshedFoldersOfEarlierUploads
         case debugLoggingEnabled
         case blockSync
         case syncPaused
@@ -182,6 +183,14 @@ public struct FileProviderDomainDefaults {
                 internalConfig[ConfigKey.lastSeenExtensionVersion.rawValue] = newValue
             }
         }
+    }
+
+    ///
+    /// Whether the folders above files uploaded by earlier versions were refreshed, which is needed only once.
+    ///
+    var refreshedFoldersOfEarlierUploads: Bool {
+        get { internalConfig[ConfigKey.refreshedFoldersOfEarlierUploads.rawValue] as? Bool ?? false }
+        set { internalConfig[ConfigKey.refreshedFoldersOfEarlierUploads.rawValue] = newValue }
     }
 
     ///

@@ -87,6 +87,19 @@ import OSLog
         app?.reportTransfers?(json, forDomainIdentifier: domain.identifier.rawValue)
     }
 
+    ///
+    /// Refreshes the folders above uploaded files, so they offer "Remove Downloaded Items". See ``UploadedFilesRefresh``.
+    ///
+    private(set) lazy var uploadedFilesRefresh = UploadedFilesRefresh { [weak self] ocIds in
+        guard let dbManager = self?.dbManager else {
+            return []
+        }
+
+        return dbManager.removableFolderSnapshots.outdated(among: dbManager.ancestorContainerIdentifiers(ofFileItemsWithOcIds: ocIds))
+    } refresh: { [weak self] folder in
+        await self?.refreshFolder(folder)
+    }
+
     // Serialization state for `setupDomainAccount(…)`. See the method for details.
     private let setupLock = NSLock()
     private var pendingAccount: Account?
@@ -154,6 +167,7 @@ import OSLog
         keychain = Keychain(domain: domain, log: log)
         super.init()
         _ = itemSyncErrorsReport
+        _ = uploadedFilesRefresh
         observeBlockSync()
     }
 
@@ -479,6 +493,7 @@ import OSLog
                 item?.shouldFetchContent ?? false,
                 error
             )
+            refreshFolders(ofUploaded: item, error: error)
         }
         return progress
     }
@@ -646,9 +661,21 @@ import OSLog
             logger.debug("Calling item modification completion handler.", [.item: item.itemIdentifier, .name: item.filename, .error: error])
             progress.finish()
             completionHandler(modifiedItem ?? item, [], modifiedItem?.shouldFetchContent ?? false, error)
+            if changedFields.contains(.contents) {
+                refreshFolders(ofUploaded: modifiedItem, error: error)
+            }
         }
 
         return progress
+    }
+
+    /// Let the folders above a file that was just uploaded offer "Remove Downloaded Items".
+    private func refreshFolders(ofUploaded item: Item?, error: Error?) {
+        guard error == nil, let metadata = item?.metadata, !metadata.directory, metadata.downloaded, !metadata.keepDownloaded else {
+            return
+        }
+
+        uploadedFilesRefresh.fileUploaded(ocId: metadata.ocId)
     }
 
     public func deleteItem(
@@ -937,6 +964,39 @@ import OSLog
         }
 
         refreshFrameworkCacheIfExtensionVersionChanged()
+        refreshFoldersOfEarlierUploadsOnce()
+    }
+
+    /// Earlier versions did not refresh the folders above uploaded files, so those may still lack "Remove Downloaded Items".
+    private func refreshFoldersOfEarlierUploadsOnce() {
+        guard manager != nil, let dbManager, !config.refreshedFoldersOfEarlierUploads else {
+            return
+        }
+
+        Task {
+            let files = dbManager.evictableFileOcIds()
+            var folders = Set<NSFileProviderItemIdentifier>()
+            for start in stride(from: 0, to: files.count, by: 1000) {
+                folders.formUnion(dbManager.ancestorContainerIdentifiers(ofFileItemsWithOcIds: Set(files[start ..< min(start + 1000, files.count)])))
+            }
+
+            logger.info("Refreshing \(folders.count) folder(s) above \(files.count) downloaded file(s) once.")
+            for folder in folders {
+                await refreshFolder(folder)
+            }
+            // Only now, so that an interrupted run starts over at the next launch.
+            config.refreshedFoldersOfEarlierUploads = true
+            logger.info("Refreshed the folders above downloaded files.")
+        }
+    }
+
+    /// Ask the system to read a folder again, so it notices a changed "Remove Downloaded Items" state.
+    private func refreshFolder(_ folder: NSFileProviderItemIdentifier) async {
+        do {
+            try await manager?.requestModification(of: [.lastUsedDate], forItemWithIdentifier: folder)
+        } catch {
+            logger.error("Could not refresh a folder above a downloaded file.", [.item: folder, .error: error.localizedDescription])
+        }
     }
 
     ///
