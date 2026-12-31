@@ -18,7 +18,68 @@ the branch, but not in a release. The last release is v35.0.7-vfs.2.
 
 ---
 
+## How serious each problem was
+
+A rough rating by the worst that could happen, not by how often it did. New features have no rating.
+The entries under [Smaller fixes](#smaller-fixes) are rated there.
+
+**🔴 Critical** — files or edits could be lost or end up wrong, or changes from the server stopped arriving without any warning.
+
+- [1. Files from the server show up in Finder very late (minutes, hours, sometimes days)](#1-files-from-the-server-show-up-in-finder-very-late-minutes-hours-sometimes-days)
+- [3. Stuck uploads leave big temporary files behind](#3-stuck-uploads-leave-big-temporary-files-behind)
+- [6. Files from the server stop arriving in Finder completely, and nothing tells you](#6-files-from-the-server-stop-arriving-in-finder-completely-and-nothing-tells-you)
+- [31. A save on this Mac could silently replace a newer version on the server](#31-a-save-on-this-mac-could-silently-replace-a-newer-version-on-the-server)
+- [32. Edits stay only on this Mac when the folder was deleted, renamed or moved on the server](#32-edits-stay-only-on-this-mac-when-the-folder-was-deleted-renamed-or-moved-on-the-server)
+
+**🟠 High** — files did not sync, went missing from this Mac or could not be used, often until you did something about it.
+
+- [2. Uploads fail and the file keeps a "cloud with !" icon](#2-uploads-fail-and-the-file-keeps-a-cloud-with--icon)
+- [7. Moving a file fails and leaves a "cloud with !" icon](#7-moving-a-file-fails-and-leaves-a-cloud-with--icon)
+- [12. A big upload fails for good after the connection drops](#12-a-big-upload-fails-for-good-after-the-connection-drops)
+- [13. Excel (or another app) can't save: "sharing violation" or the file is locked by yourself](#13-excel-or-another-app-cant-save-sharing-violation-or-the-file-is-locked-by-yourself)
+- [19. A new folder stays "not synchronized" forever](#19-a-new-folder-stays-not-synchronized-forever)
+- [33. Files disappear from Finder and come back, or are downloaded again right after uploading](#33-files-disappear-from-finder-and-come-back-or-are-downloaded-again-right-after-uploading)
+- [35. Trash: folders can't be deleted, contents get scattered, new files can't be put back](#35-trash-folders-cant-be-deleted-contents-get-scattered-new-files-cant-be-put-back)
+- [37. Some older files can't be opened after "Remove Download"](#37-some-older-files-cant-be-opened-after-remove-download)
+- [38. A copied package appears twice, once empty, and is never uploaded](#38-a-copied-package-appears-twice-once-empty-and-is-never-uploaded)
+- [39. Subfolders look empty and links are gone in a folder that replaced a deleted one](#39-subfolders-look-empty-and-links-are-gone-in-a-folder-that-replaced-a-deleted-one)
+
+**🟡 Medium** — something was slow, refused or wrong, but no files were at risk.
+
+- [4. Emptying the Trash or deleting a big folder makes everything hang for minutes](#4-emptying-the-trash-or-deleting-a-big-folder-makes-everything-hang-for-minutes)
+- [8. Files changed while the app was closed keep the error icon for many minutes](#8-files-changed-while-the-app-was-closed-keep-the-error-icon-for-many-minutes)
+- [10. Folder icons flicker and the app keeps asking the server about the same folders](#10-folder-icons-flicker-and-the-app-keeps-asking-the-server-about-the-same-folders)
+- [11. A file that was just uploaded is reported as changed again](#11-a-file-that-was-just-uploaded-is-reported-as-changed-again)
+- [15. The tray says "Syncing" or "A problem was encountered" when the server can't be reached](#15-the-tray-says-syncing-or-a-problem-was-encountered-when-the-server-cant-be-reached)
+- [16. "Some files couldn't be synced!" but the list is empty](#16-some-files-couldnt-be-synced-but-the-list-is-empty)
+- [18. Some folders can't be moved to the Trash](#18-some-folders-cant-be-moved-to-the-trash)
+- [20. Files keep uploading from a folder you moved to the Trash](#20-files-keep-uploading-from-a-folder-you-moved-to-the-trash)
+- [21. The Files-on-demand part uses full CPU for hours on a big account](#21-the-files-on-demand-part-uses-full-cpu-for-hours-on-a-big-account)
+- [22. Files keep failing with "Its folder is not known to the server yet"](#22-files-keep-failing-with-its-folder-is-not-known-to-the-server-yet)
+- [23. More items that can't be moved to the Trash (the error keeps coming back)](#23-more-items-that-cant-be-moved-to-the-trash-the-error-keeps-coming-back)
+- [25. Emptying a big Trash takes very long and holds back uploads](#25-emptying-a-big-trash-takes-very-long-and-holds-back-uploads)
+- [27. The Files-on-demand part is busy nonstop on a big account](#27-the-files-on-demand-part-is-busy-nonstop-on-a-big-account)
+- [28. Files inside a folder deleted on the server stay on this Mac](#28-files-inside-a-folder-deleted-on-the-server-stay-on-this-mac)
+- [36. Scripts and programs lose their "executable" permission](#36-scripts-and-programs-lose-their-executable-permission)
+- [40. "Remove Downloaded Items" is missing on a folder](#40-remove-downloaded-items-is-missing-on-a-folder)
+
+**⚪ Low** — only the display was wrong or something small was missing.
+
+- [5. The menu bar icon stays yellow ("Problem") although everything works](#5-the-menu-bar-icon-stays-yellow-problem-although-everything-works)
+- [9. No progress pie next to the file name in Finder](#9-no-progress-pie-next-to-the-file-name-in-finder)
+- [14. No way to see who locked a file](#14-no-way-to-see-who-locked-a-file)
+- [17. "Syncing" never ends](#17-syncing-never-ends)
+- [24. "Could not upload the file" stays for files that are uploaded, and failed items can't be found](#24-could-not-upload-the-file-stays-for-files-that-are-uploaded-and-failed-items-cant-be-found)
+- [26. The tray turns red for a few seconds on every start](#26-the-tray-turns-red-for-a-few-seconds-on-every-start)
+- [29. "Show in Finder" does nothing for an item that has moved; bundles kept on this Mac can't be opened](#29-show-in-finder-does-nothing-for-an-item-that-has-moved-bundles-kept-on-this-mac-cant-be-opened)
+- [30. Symbolic links keep failing to sync](#30-symbolic-links-keep-failing-to-sync)
+- [34. Folders show a download icon while files upload, or a progress that never ends](#34-folders-show-a-download-icon-while-files-upload-or-a-progress-that-never-ends)
+
+---
+
 ## 1. Files from the server show up in Finder very late (minutes, hours, sometimes days)
+
+**Severity:** 🔴 Critical
 
 **What you see:** you save a photo on your phone or upload a file in the web interface.
 The desktop app shows it under "Recent activity", but it does not appear in Finder for a
@@ -58,6 +119,8 @@ even though a full check was running at that moment.
 
 ## 2. Uploads fail and the file keeps a "cloud with !" icon
 
+**Severity:** 🟠 High
+
 **What you see:** you copy a file into the Nextcloud folder, it never reaches the server, and
 it keeps the error icon until you change the file again.
 
@@ -83,6 +146,8 @@ Files that already show the error icon from *before* the fix may need a small ch
 example adding and removing a Finder tag) to make macOS try again.
 
 ## 3. Stuck uploads leave big temporary files behind
+
+**Severity:** 🔴 Critical — because a resumed upload could leave a mix of old and new content on the server
 
 **What you see:** free disk space goes down; large hidden temporary files stay around. When you
 add several big files at once, the disk can fill up completely while they are "getting ready"
@@ -130,6 +195,8 @@ should continue and finish.
 
 ## 4. Emptying the Trash or deleting a big folder makes everything hang for minutes
 
+**Severity:** 🟡 Medium
+
 **What you see:** after deleting a large folder (or emptying the Trash with many Nextcloud
 files in it), nothing syncs for a long time and the File Provider extension uses a full CPU core.
 
@@ -142,6 +209,8 @@ folder with 3000 files went from 28 seconds to 0.2 seconds.
 ---
 
 ## 5. The menu bar icon stays yellow ("Problem") although everything works
+
+**Severity:** ⚪ Low
 
 **What you see:** the Nextcloud icon in the menu bar shows the yellow warning, but files sync
 fine. It stays like that until something else happens in the app.
@@ -156,6 +225,8 @@ checked again right after the 5 minutes are over.
 ---
 
 ## 6. Files from the server stop arriving in Finder completely, and nothing tells you
+
+**Severity:** 🔴 Critical
 
 **What you see:** new files from your phone or the web interface never show up in Finder, for
 days. The app looks fine: no error, the menu bar icon is green.
@@ -182,6 +253,8 @@ The warning itself has been tested with automated tests; I have not had a real b
 
 ## 7. Moving a file fails and leaves a "cloud with !" icon
 
+**Severity:** 🟠 High
+
 **What you see:** you move a file to another folder in Finder (for example out of an external
 storage or a share), and it gets the error icon. Nothing is moved on the server.
 
@@ -195,6 +268,8 @@ Tested with automated tests; Finder refusing the drag has not been tried by hand
 
 ## 8. Files changed while the app was closed keep the error icon for many minutes
 
+**Severity:** 🟡 Medium
+
 **What you see:** you change files while the Nextcloud app is not running (or it restarts). After
 you open it again, those files keep the "cloud with !" icon for up to ~15 minutes.
 
@@ -207,6 +282,8 @@ them now. Here a stuck file uploaded 3 seconds after the app started instead of 
 
 ## 9. No progress pie next to the file name in Finder
 
+**Severity:** ⚪ Low
+
 **What you see:** while a file downloads, Finder shows no progress at all. While a big file
 uploads, the small pie next to the name jumps to full and starts again for every piece.
 
@@ -218,6 +295,8 @@ belonging to the upload (asking for free space, server settings) as if it was th
 empty to full, for downloads and uploads.
 
 ## 10. Folder icons flicker and the app keeps asking the server about the same folders
+
+**Severity:** 🟡 Medium
 
 **What you see:** a folder's icon switches between cloud and download arrow every 2–3 seconds,
 and the server is under constant load. Seen with external storage on the server.
@@ -239,6 +318,8 @@ storage folders, or set the external storage's "Check for changes" to "Never" an
 `occ files:scan`.
 
 ## 11. A file that was just uploaded is reported as changed again
+
+**Severity:** 🟡 Medium
 
 **What you see:** possibly Numbers, Pages or another document app refusing to save with "the file
 has been changed by another application" while you edit a file in the Nextcloud folder. (Not
@@ -273,6 +354,8 @@ macOS pick up new menu entries for files it already knows. **After updating, rel
 
 ## 12. A big upload fails for good after the connection drops
 
+**Severity:** 🟠 High
+
 **What you see:** a large file (hundreds of MB or more) that was uploading when Wi-Fi dropped or the
 cable was pulled never finishes. It keeps the "cloud with !" icon and is not tried again.
 
@@ -288,6 +371,8 @@ without starting over.
 
 ## 13. Excel (or another app) can't save: "sharing violation" or the file is locked by yourself
 
+**Severity:** 🟠 High
+
 **What you see:** while a document is open, saving fails, or Excel reports a sharing violation, and
 the file becomes read-only — locked by your own app. More likely in folders with accents in the name
 (e.g. "Nákup").
@@ -301,11 +386,15 @@ folder is read during an upload`, `retry uploads refused with 423 once the lock 
 
 ## 14. No way to see who locked a file
 
+**Severity:** ⚪ Low
+
 **Fix (commit):** `Locked badge in Finder and clearer unlock results` — files someone else has locked
 get a "Locked" badge in Finder. Unlocking says whether it worked, whether the file was already
 unlocked, or who holds the lock, in which app, and until when, with "Open in Browser".
 
 ## 15. The tray says "Syncing" or "A problem was encountered" when the server can't be reached
+
+**Severity:** 🟡 Medium
 
 **What you see:** with a VPN or a bad network, the tray kept saying "Syncing" while nothing worked,
 or showed a yellow "A problem was encountered." that never went away.
@@ -318,10 +407,14 @@ tested against a really stuck extension.)
 
 ## 16. "Some files couldn't be synced!" but the list is empty
 
+**Severity:** 🟡 Medium
+
 **Fix (commit):** `list items that failed to sync in the activity view` — each file that failed is
 listed with the reason and its folder, until it syncs.
 
 ## 17. "Syncing" never ends
+
+**Severity:** ⚪ Low
 
 **What you see:** after deleting a folder while it was still downloading, the app kept saying
 "Syncing" (stuck at e.g. 99.98 %) and never finished.
@@ -334,6 +427,8 @@ that hasn't moved for 2 minutes while nothing is transferring is ignored.
 
 ## 18. Some folders can't be moved to the Trash
 
+**Severity:** 🟡 Medium
+
 **What you see:** moving an app-like "package" folder that is already on the server to the Trash
 fails again and again, with a "was not synchronized" warning.
 
@@ -341,6 +436,8 @@ fails again and again, with a "was not synchronized" warning.
 elsewhere is still refused.
 
 ## 19. A new folder stays "not synchronized" forever
+
+**Severity:** 🟠 High
 
 **What you see:** you create a folder and it never syncs; every retry fails.
 
@@ -351,10 +448,14 @@ folder already exists.
 
 ## 20. Files keep uploading from a folder you moved to the Trash
 
+**Severity:** 🟡 Medium
+
 **Fix (commit):** `stop uploads into a folder moved to the trash` — uploads stop when the folder
 goes to the Trash and continue if you put it back.
 
 ## 21. The Files-on-demand part uses full CPU for hours on a big account
+
+**Severity:** 🟡 Medium
 
 **What you see:** the Mac's fan runs and "FileProviderExt" uses 100 % CPU for hours, and changes
 are very slow to appear.
@@ -369,6 +470,8 @@ once per process`, `cheaper "Remove download" check for folders`.
 
 ## 22. Files keep failing with "Its folder is not known to the server yet"
 
+**Severity:** 🟡 Medium
+
 **What you see:** after a folder was deleted on the server, the activity list fills up with
 errors for files that used to be inside it, and they come back on every retry.
 
@@ -378,6 +481,8 @@ kept its records of everything inside it, now without a parent.
 **Fix (commit):** `drop rows below a folder whose deletion was acknowledged`.
 
 ## 23. More items that can't be moved to the Trash (the error keeps coming back)
+
+**Severity:** 🟡 Medium
 
 **What you see:** moving a folder or a package (for example a leftover from an unpacker, or an
 Icon Composer `.icon` file) to the Trash shows a sync error that never goes away.
@@ -391,6 +496,8 @@ name is taken on the server`.
 
 ## 24. "Could not upload the file" stays for files that are uploaded, and failed items can't be found
 
+**Severity:** ⚪ Low
+
 **What you see:** the Activities window lists upload errors for files that are on the server;
 for a failed item, Open and Show in Finder are greyed out, and the reason isn't shown.
 
@@ -402,6 +509,8 @@ that failed to sync`, `show why an item failed to sync under its name`.
 
 ## 25. Emptying a big Trash takes very long and holds back uploads
 
+**Severity:** 🟡 Medium
+
 **What you see:** after emptying the Trash, uploads wait for minutes.
 
 **Why:** every permanently deleted item listed the whole server trash again, about 2 seconds each.
@@ -409,6 +518,8 @@ that failed to sync`, `show why an item failed to sync under its name`.
 **Fix (commit):** `share one trash listing between purges close together`.
 
 ## 26. The tray turns red for a few seconds on every start
+
+**Severity:** ⚪ Low
 
 **What you see:** right after the app starts, the menu bar icon shows a sync error, then goes back to normal.
 
@@ -418,6 +529,8 @@ retried anyway, but they were also counted as errors.
 **Fix (commit):** `no sync error while the app is still connecting`.
 
 ## 27. The Files-on-demand part is busy nonstop on a big account
+
+**Severity:** 🟡 Medium
 
 **What you see:** FileProviderExt keeps using CPU, and the log says a request "took too long".
 
@@ -429,6 +542,8 @@ asked again at once.
 
 ## 28. Files inside a folder deleted on the server stay on this Mac
 
+**Severity:** 🟡 Medium
+
 **What you see:** a folder deleted on the server stays in Finder with the files you had downloaded.
 
 **Why:** the scan reported only the folder as deleted. macOS removes a folder only once it is empty,
@@ -437,6 +552,8 @@ so the downloaded files inside it were never reported.
 **Fix (commit):** `report items below a folder deleted on the server`.
 
 ## 29. "Show in Finder" does nothing for an item that has moved; bundles kept on this Mac can't be opened
+
+**Severity:** ⚪ Low
 
 **What you see:** in the Activities window, Show in Finder does nothing, or Open and Show in
 Finder are greyed out, and "Show on Nextcloud" opens nothing for items that stay on this Mac.
@@ -447,6 +564,8 @@ about items kept on this Mac`.
 
 ## 30. Symbolic links keep failing to sync
 
+**Severity:** ⚪ Low
+
 **What you see:** a symbolic link (outside an app) shows a sync error that comes back on every retry.
 
 **Why:** the server can't store links. They now stay on this Mac and are marked as not synced, like ignored files.
@@ -454,6 +573,8 @@ about items kept on this Mac`.
 **Fix (commit):** `exclude symbolic links outside apps from sync`.
 
 ## 31. A save on this Mac could silently replace a newer version on the server
+
+**Severity:** 🔴 Critical
 
 **What you see:** nothing, and that was the problem. Someone changes a file on the server or on another
 computer, you save your copy before your Mac has noticed, and their version is gone from the folder.
@@ -471,6 +592,8 @@ bundle was edited on both sides`.
 
 ## 32. Edits stay only on this Mac when the folder was deleted, renamed or moved on the server
 
+**Severity:** 🔴 Critical
+
 **What you see:** you edit, rename or add a file in a folder that was just deleted or moved on the server. The
 change never reaches the server, and in one case macOS could delete the edited file.
 
@@ -486,6 +609,8 @@ item that was moved on the server`.
 
 ## 33. Files disappear from Finder and come back, or are downloaded again right after uploading
 
+**Severity:** 🟠 High
+
 **What you see:** a file you just uploaded vanishes for some seconds, or its download starts again. Renaming a
 folder while the app checks for changes could remove the downloaded files in it from this Mac.
 
@@ -496,10 +621,14 @@ just uploaded`, `Do not take items renamed during a scan for deleted`.
 
 ## 34. Folders show a download icon while files upload, or a progress that never ends
 
+**Severity:** ⚪ Low
+
 **Fixes (commits):** `Do not show folders as downloading during uploads`, `Complete the progress of every
 finished operation`.
 
 ## 35. Trash: folders can't be deleted, contents get scattered, new files can't be put back
+
+**Severity:** 🟠 High
 
 **What you see:** "Operation not permitted" when you delete a folder from the Trash, inner folders of a package
 lying loose in the Trash, or a file created on this Mac that can't be restored. Trashing a large folder could
@@ -513,12 +642,16 @@ transaction, handle a failed listing after trashing`, `Do not list creates in a 
 
 ## 36. Scripts and programs lose their "executable" permission
 
+**Severity:** 🟡 Medium
+
 **Why:** the server does not store it, so it was lost whenever the file was read again or edited.
 
 **Fixes (commits):** `Keep the executable permission of files`, `Keep the executable permission when a file is
 edited`.
 
 ## 37. Some older files can't be opened after "Remove Download"
+
+**Severity:** 🟠 High
 
 **Why:** for files with a resource fork (extra data used by old Mac files), macOS asks for one exact version,
 and every such request was refused. The resource fork itself is still not uploaded.
@@ -527,6 +660,8 @@ and every such request was refused. The resource fork itself is still not upload
 
 ## 38. A copied package appears twice, once empty, and is never uploaded
 
+**Severity:** 🟠 High
+
 **What you see:** some bundles, such as Final Cut Pro libraries, show up twice after copying. Finished uploads
 could also stay stuck because of an app that macOS already knew as a package.
 
@@ -534,6 +669,8 @@ could also stay stuck because of an app that macOS already knew as a package.
 packages if macOS has them so`.
 
 ## 39. Subfolders look empty and links are gone in a folder that replaced a deleted one
+
+**Severity:** 🟠 High
 
 **What you see:** you delete a folder or bundle and put another one with the same name in its place. Later its
 subfolders look empty in Finder and symbolic links are missing, although the files are on the server.
@@ -544,6 +681,8 @@ Folders damaged this way are repaired at the next check for changes.
 **Fix (commit):** `Keep the contents of a folder that replaced a deleted one`.
 
 ## 40. "Remove Downloaded Items" is missing on a folder
+
+**Severity:** 🟡 Medium
 
 **What you see:** the action is missing on a folder or bundle you uploaded from this Mac, or on a folder you
 moved downloaded files into.
@@ -558,13 +697,13 @@ Items" on folders after a move`.
 
 ## Smaller fixes
 
-- `Read the working set fast and to its end` — one item with a missing parent folder could stop all changes
+- 🔴 Critical: `Read the working set fast and to its end` — one item with a missing parent folder could stop all changes
   from reaching Finder. Looking up items is also much faster.
-- `Do not crash on items deleted meanwhile` — the Files-on-demand part could crash.
-- `Name the item in the way when a move collides` — swapping the names of two files could fail.
-- `Lock the document that belongs to the lock file` — opening an Office file could lock a similarly named
+- 🟡 Medium: `Do not crash on items deleted meanwhile` — the Files-on-demand part could crash.
+- 🟡 Medium: `Name the item in the way when a move collides` — swapping the names of two files could fail.
+- 🟡 Medium: `Lock the document that belongs to the lock file` — opening an Office file could lock a similarly named
   document in another folder.
-- `Build the File Provider extensions as Release in dev builds` — a self-built app saves much faster in a big account.
+- ⚪ Low: `Build the File Provider extensions as Release in dev builds` — a self-built app saves much faster in a big account.
 
 ## New: upload progress on bundles sent as plain folders
 
