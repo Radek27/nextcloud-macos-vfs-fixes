@@ -1169,21 +1169,23 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
             return (account.ncKitAccount, nil, .urlError)
         }
 
-        guard let sourceItem = item(remotePath: remotePathSource, account: account.ncKitAccount) else {
+        // Like the server, which checks a lock token first, then the destination's folder and then the source.
+        let sourceItem = item(remotePath: remotePathSource, account: account.ncKitAccount)
+        if sourceItem == nil, lastMoveIfHeader != nil {
+            return (account.ncKitAccount, nil, NKError(statusCode: 412, fallbackDescription: "Precondition failed"))
+        }
+        // "The destination node is not found".
+        guard isTrashing || isRestoreFromTrash || parentItem(path: remotePathDestination, account: account) != nil else {
+            return (account.ncKitAccount, nil, NKError(statusCode: 409, fallbackDescription: "Conflict"))
+        }
+        guard let sourceItem else {
             print("Could not get item for remote path source\(remotePathSource)")
-            // Like the server, which checks a lock token before it looks for the source.
-            let status = lastMoveIfHeader == nil ? 404 : 412
-            return (account.ncKitAccount, nil, NKError(statusCode: status, fallbackDescription: "Not found"))
+            return (account.ncKitAccount, nil, NKError(statusCode: 404, fallbackDescription: "Not found"))
         }
 
         guard !isRestoreFromTrash || sourceItem.trashbinOriginalLocation != nil else {
             print("Cannot restore item from trash, sourceItem has no trashbin original location")
             return (account.ncKitAccount, nil, .urlError)
-        }
-
-        // Like the server: "The destination node is not found".
-        guard isTrashing || isRestoreFromTrash || parentItem(path: remotePathDestination, account: account) != nil else {
-            return (account.ncKitAccount, nil, NKError(statusCode: 409, fallbackDescription: "Conflict"))
         }
 
         if rejectsMoveOntoExistingName, !overwrite, !isTrashing, !isRestoreFromTrash,

@@ -386,16 +386,90 @@ final class ModifyInDeletedFolderTests: NextcloudFileProviderKitTestCase {
         XCTAssertEqual(rootItem.children.map(\.name), ["target"])
     }
 
-    func testEditedAndRenamedFileIsUploadedIntoTheFolderCreatedAgain() async throws {
+    /// The server answers 409 instead of 404 when the folder is gone too.
+    func testEditedAndRenamedItemIsUploadedIntoTheFoldersCreatedAgain() async throws {
+        let outer = add("outer", to: rootItem, directory: true)
+        let inner = add("inner", to: outer, directory: true)
+        let file = add("a.txt", to: inner)
+        let bundle = add("P.rtfd", to: inner, directory: true)
+        rootItem.children = []
+
+        for (item, name, contents) in try [(file, "b.txt", editedFile()), (bundle, "Q.rtfd", editedBundle())] {
+            let (result, error) = try await modify(item, in: "id-inner", named: name, contents: contents)
+            XCTAssertNil(error, name)
+            XCTAssertEqual(result?.filename, name)
+        }
+
+        XCTAssertEqual(onServer("outer/inner/b.txt")?.data, edited)
+        XCTAssertEqual(onServer("outer/inner/Q.rtfd/TXT.rtf")?.data, edited)
+        XCTAssertEqual(onServer("outer/inner")?.children.count, 2)
+    }
+
+    func testEditedAndRenamedFileWithALockTokenIsUploadedIntoTheFolderCreatedAgain() async throws {
         let folder = add("folder", to: rootItem, directory: true)
         let file = add("a.txt", to: folder)
+        var row = try XCTUnwrap(Self.dbManager.itemMetadata(ocId: file.identifier))
+        row.lockToken = "token"
+        Self.dbManager.addItemMetadata(row)
         rootItem.children = []
 
         let (_, error) = try await modify(file, in: "id-folder", named: "b.txt", contents: editedFile())
 
         XCTAssertNil(error)
         XCTAssertEqual(onServer("folder/b.txt")?.data, edited)
-        XCTAssertEqual(onServer("folder")?.children.count, 1)
+    }
+
+    /// The first try fails, and the one after a scan has learned the folder's new name renames the item there.
+    func testEditAndRenameInAFolderRenamedOnTheServerAreRetriedThere() async throws {
+        let folder = add("folder", to: rootItem, directory: true)
+        let file = add("a.txt", to: folder)
+        let bundle = add("P.rtfd", to: folder, directory: true)
+        try await moveOnServer(folder, to: "renamed")
+
+        for (item, name, contents) in try [(file, "b.txt", editedFile()), (bundle, "Q.rtfd", editedBundle())] {
+            let (_, error) = try await modify(item, in: "id-folder", named: name, contents: contents)
+            XCTAssertEqual(error?.domain, NSCocoaErrorDomain, name)
+        }
+        XCTAssertEqual(rootItem.children.map(\.name), ["renamed"])
+
+        try await scan(rootItem)
+        for (item, name, contents) in try [(file, "b.txt", editedFile()), (bundle, "Q.rtfd", editedBundle())] {
+            let (_, error) = try await modify(item, in: "id-folder", named: name, contents: contents)
+            XCTAssertNil(error, name)
+        }
+        XCTAssertEqual(rootItem.children.map(\.name), ["renamed"])
+        XCTAssertEqual(Set(folder.children.map(\.name)), ["b.txt", "Q.rtfd"])
+        XCTAssertEqual(onServer("renamed/b.txt")?.data, edited)
+        XCTAssertEqual(onServer("renamed/Q.rtfd/TXT.rtf")?.data, edited)
+    }
+
+    func testEditAndRenameAreRetriedWhenTheFolderCannotBeCreatedAgain() async throws {
+        let folder = add("folder", to: rootItem, directory: true)
+        let file = add("a.txt", to: folder)
+        rootItem.children = []
+        remoteInterface.createFolderErrors = Array(repeating: NKError(statusCode: 423, fallbackDescription: "Locked"), count: 10)
+
+        let (_, error) = try await modify(file, in: "id-folder", named: "b.txt", contents: editedFile())
+
+        XCTAssertEqual(error?.domain, NSCocoaErrorDomain)
+        XCTAssertEqual(Self.dbManager.itemMetadata(ocId: "id-a.txt")?.fileName, "a.txt")
+    }
+
+    /// The system creates a missing target folder itself, as for a move without an edit, and then tries again.
+    func testEditedItemMovedIntoADeletedFolderReportsTheFolder() async throws {
+        let target = add("target", to: rootItem, directory: true)
+        let folder = add("folder", to: rootItem, directory: true)
+        let file = add("a.txt", to: folder)
+        for remaining in [[folder], []] {
+            rootItem.children = remaining
+            let (_, error) = try await modify(file, in: "id-folder", to: "id-target", contents: editedFile())
+            XCTAssertEqual(error, missing("id-target"))
+        }
+
+        rootItem.children = [target]
+        let (_, error) = try await modify(file, in: "id-folder", to: "id-target", contents: editedFile())
+        XCTAssertNil(error)
+        XCTAssertEqual(onServer("target/a.txt")?.data, edited)
     }
 
     /// With a lock token the server answers 412 instead of 404.

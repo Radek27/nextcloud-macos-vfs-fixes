@@ -105,8 +105,13 @@ public extension Item {
             return dbManager.itemMetadata(ocId: ocId)
         }
 
+        // 409 means the folder of the new place is missing. For a rename that is the item's own folder, so the item is
+        // gone or moved with it. A missing target folder of a move is reported below, for the system to create it again.
+        let isGoneFromServer = moveError.isNotFoundError
+            || (moveError.isConflictError && newParentItemIdentifier == parentItemIdentifier)
+
         let newMetadata: SendableItemMetadata
-        if moveError.isPreconditionFailedError || (hasNewContents && moveError.isNotFoundError) {
+        if moveError.isPreconditionFailedError || (hasNewContents && isGoneFromServer) {
             logger.info(
                 "Checking the move after the server refused it.",
                 [.item: itemIdentifier, .url: newRemotePath, .error: moveError]

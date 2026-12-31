@@ -97,7 +97,7 @@ extension Item {
             case .missing:
                 break
             case .found, .folder:
-                return moveError.isNotFoundError
+                return moveError.isNotFoundError || moveError.isConflictError
                     ? Self.retryableConflictError(moveError.errorDescription)
                     : NSFileProviderError(.cannotSynchronize)
             case let .failed(error):
