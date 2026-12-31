@@ -13,7 +13,8 @@ The fixes are on branch [`vfs-fixes-35.0`](https://github.com/Radek27/nextcloud-
 on top of the official `stable-35.0` branch (35.0.7 plus a few later upstream commits).
 To build it yourself, see [HOW-TO-BUILD.md](HOW-TO-BUILD.md).
 
-**Not released yet:** nothing — everything on the branch is in v35.0.7-vfs.2.
+**Not released yet:** sections 31–40, "Smaller fixes" and the upload progress on bundles are on
+the branch, but not in a release. The last release is v35.0.7-vfs.2.
 
 ---
 
@@ -451,6 +452,128 @@ about items kept on this Mac`.
 **Why:** the server can't store links. They now stay on this Mac and are marked as not synced, like ignored files.
 
 **Fix (commit):** `exclude symbolic links outside apps from sync`.
+
+## 31. A save on this Mac could silently replace a newer version on the server
+
+**What you see:** nothing, and that was the problem. Someone changes a file on the server or on another
+computer, you save your copy before your Mac has noticed, and their version is gone from the folder.
+
+**Why:** uploads did not check which version they were replacing.
+
+**Now:** if the server has a version your Mac did not know, that version stays, and yours is uploaded next to
+it as "Name (conflict from Mac <date time>)". There is no copy if both have the same contents. The same goes
+for bundles and for a new file whose name is already taken on the server. Exception: for files inside `.app`
+bundles the last save still wins, because a mix of two versions could break the app.
+
+**Fixes (commits):** `Do not overwrite newer server versions of a file`, `Do not overwrite server edits made
+before a file was locked`, `Do not replace an unknown server file with a new one`, `keep both versions when a
+bundle was edited on both sides`.
+
+## 32. Edits stay only on this Mac when the folder was deleted, renamed or moved on the server
+
+**What you see:** you edit, rename or add a file in a folder that was just deleted or moved on the server. The
+change never reaches the server, and in one case macOS could delete the edited file.
+
+**Why:** the app reported an error that macOS never retries.
+
+**Now:** a deleted folder is created again for your edit. If the folder was renamed or moved, the change goes
+to its new place.
+
+**Fixes (commits):** `upload new items put into a folder deleted on the server`, `Sync edits and moves in a
+folder deleted on the server`, `Upload edits made in a folder moved on the server`, `Keep edits to a renamed
+item deleted on the server`, `Keep edits to a renamed item in a deleted folder`, `Retry a rename or move of an
+item that was moved on the server`.
+
+## 33. Files disappear from Finder and come back, or are downloaded again right after uploading
+
+**What you see:** a file you just uploaded vanishes for some seconds, or its download starts again. Renaming a
+folder while the app checks for changes could remove the downloaded files in it from this Mac.
+
+**Why:** the app compared its files with a list from the server that was already out of date.
+
+**Fixes (commits):** `Keep files uploaded while their folder is listed`, `Ignore outdated listings of files
+just uploaded`, `Do not take items renamed during a scan for deleted`.
+
+## 34. Folders show a download icon while files upload, or a progress that never ends
+
+**Fixes (commits):** `Do not show folders as downloading during uploads`, `Complete the progress of every
+finished operation`.
+
+## 35. Trash: folders can't be deleted, contents get scattered, new files can't be put back
+
+**What you see:** "Operation not permitted" when you delete a folder from the Trash, inner folders of a package
+lying loose in the Trash, or a file created on this Mac that can't be restored. Trashing a large folder could
+block the app for a long time.
+
+**Known limit:** items that were already locked in the Trash before this fix stay locked.
+
+**Fixes (commits):** `Keep the contents of a trashed folder in it and deletable`, `Restore files created on
+this Mac from the trash`, `Do not block the extension when a large folder is trashed`, `Delete a folder in one
+transaction, handle a failed listing after trashing`, `Do not list creates in a trashed folder as failed uploads`.
+
+## 36. Scripts and programs lose their "executable" permission
+
+**Why:** the server does not store it, so it was lost whenever the file was read again or edited.
+
+**Fixes (commits):** `Keep the executable permission of files`, `Keep the executable permission when a file is
+edited`.
+
+## 37. Some older files can't be opened after "Remove Download"
+
+**Why:** for files with a resource fork (extra data used by old Mac files), macOS asks for one exact version,
+and every such request was refused. The resource fork itself is still not uploaded.
+
+**Fix (commit):** `Download files the system requests by version`.
+
+## 38. A copied package appears twice, once empty, and is never uploaded
+
+**What you see:** some bundles, such as Final Cut Pro libraries, show up twice after copying. Finished uploads
+could also stay stuck because of an app that macOS already knew as a package.
+
+**Fixes (commits):** `Keep a package the system sends as a plain folder a folder`, `Keep presenting apps as
+packages if macOS has them so`.
+
+## 39. Subfolders look empty and links are gone in a folder that replaced a deleted one
+
+**What you see:** you delete a folder or bundle and put another one with the same name in its place. Later its
+subfolders look empty in Finder and symbolic links are missing, although the files are on the server.
+
+**Why:** the clean-up of the deleted folder looked for its contents by path and found those of the new folder.
+Folders damaged this way are repaired at the next check for changes.
+
+**Fix (commit):** `Keep the contents of a folder that replaced a deleted one`.
+
+## 40. "Remove Downloaded Items" is missing on a folder
+
+**What you see:** the action is missing on a folder or bundle you uploaded from this Mac, or on a folder you
+moved downloaded files into.
+
+**Why:** macOS reads a folder while it is still empty, and nothing told it to look again.
+
+**Known limits:** a folder whose last downloaded files you moved away may keep offering the action. Moves made
+on the server or another computer are not covered.
+
+**Fixes (commits):** `Offer "Remove Downloaded Items" on folders after an upload`, `Offer "Remove Downloaded
+Items" on folders after a move`.
+
+## Smaller fixes
+
+- `Read the working set fast and to its end` — one item with a missing parent folder could stop all changes
+  from reaching Finder. Looking up items is also much faster.
+- `Do not crash on items deleted meanwhile` — the Files-on-demand part could crash.
+- `Name the item in the way when a move collides` — swapping the names of two files could fail.
+- `Lock the document that belongs to the lock file` — opening an Office file could lock a similarly named
+  document in another folder.
+- `Build the File Provider extensions as Release in dev builds` — a self-built app saves much faster in a big account.
+
+## New: upload progress on bundles sent as plain folders
+
+Commits: `Show that a bundle is being uploaded`, `Show the upload progress on bundles sent as plain folders`,
+`Show the upload of a bundle in steps of 2 percent`.
+
+macOS uploads some bundles, such as Final Cut Pro libraries, file by file, and Finder shows no progress on them.
+They now have a badge with a pie that fills up. It is updated from time to time, so it moves in jumps on
+small bundles.
 
 ## New: sync apps and packages (experimental, off by default)
 
