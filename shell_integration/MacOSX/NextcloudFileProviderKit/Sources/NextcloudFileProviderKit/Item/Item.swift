@@ -110,6 +110,27 @@ public final class Item: NSObject, NSFileProviderItem, Sendable {
         return capabilities
     }
 
+    ///
+    /// The content version of every plain folder.
+    ///
+    /// A folder has no content of its own: its items are synced one by one. The server changes the etag of a folder
+    /// with every change below it, also with each of our own uploads. Used as the content version, that made the
+    /// system regard its copy as outdated, and Finder showed a folder as downloading while its files were uploaded.
+    /// The etag is still part of the metadata version, so the system notices every change.
+    ///
+    static let plainFolderContentVersion = "folder"
+
+    ///
+    /// Whether the system holds this item as a folder and not as a package, whose content is transferred as a whole.
+    ///
+    private var isPlainFolder: Bool {
+        guard metadata.directory else {
+            return false
+        }
+        let type = contentType
+        return !type.conforms(to: .package) && !type.conforms(to: .bundle)
+    }
+
     public var itemVersion: NSFileProviderItemVersion {
         // `metadataVersion` embeds the running extension's `CFBundleShortVersionString`
         // alongside the server etag so the framework's cached snapshot is detected as stale
@@ -156,7 +177,7 @@ public final class Item: NSObject, NSFileProviderItem, Sendable {
             metadataVersionString += "|\(hasEvictableDescendantFile)"
         }
 
-        let contentVersion = metadata.fileProviderContentVersion ?? metadata.etag
+        let contentVersion = isPlainFolder ? Self.plainFolderContentVersion : metadata.fileProviderContentVersion ?? metadata.etag
         return NSFileProviderItemVersion(contentVersion: Data(contentVersion.utf8), metadataVersion: Data(metadataVersionString.utf8))
     }
 

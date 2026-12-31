@@ -54,6 +54,47 @@ final class ItemPropertyTests: NextcloudFileProviderKitTestCase {
         XCTAssertEqual(item.itemVersion.contentVersion, Data("test-etag".utf8))
     }
 
+    private func folderVersion(named name: String, ocId: String, etag: String) -> NSFileProviderItemVersion {
+        var metadata = SendableItemMetadata(ocId: ocId, fileName: name, account: Self.account)
+        metadata.directory = true
+        metadata.contentType = "httpd/unix-directory"
+        metadata.etag = etag
+
+        return Item(
+            metadata: metadata,
+            parentItemIdentifier: .rootContainer,
+            account: Self.account,
+            remoteInterface: MockRemoteInterface(account: Self.account),
+            dbManager: Self.dbManager
+        ).itemVersion
+    }
+
+    /// Every upload into a folder changes its etag. That must not look like new content to download.
+    func testEtagOfPlainFolderChangesOnlyItsMetadataVersion() {
+        for name in ["Files", "Trip 2018.05"] {
+            let before = folderVersion(named: name, ocId: "folder-id", etag: "v1")
+            let after = folderVersion(named: name, ocId: "folder-id", etag: "v2")
+
+            XCTAssertEqual(before.contentVersion, after.contentVersion, name)
+            XCTAssertNotEqual(before.metadataVersion, after.metadataVersion, name)
+        }
+    }
+
+    /// The conflict check of a package compares its content version, see `knownBundleManifests`.
+    func testContentVersionOfPackageFollowsEtagUnlessHeldAsPlainFolder() {
+        UserDefaults.standard.set(true, forKey: BundleSync.enabledDefaultsKey)
+        defer { UserDefaults.standard.removeObject(forKey: BundleSync.enabledDefaultsKey) }
+
+        XCTAssertEqual(folderVersion(named: "Note.rtfd", ocId: "package-id", etag: "v1").contentVersion, Data("v1".utf8))
+        XCTAssertEqual(folderVersion(named: "Note.rtfd", ocId: "package-id", etag: "v2").contentVersion, Data("v2".utf8))
+
+        Self.dbManager.markPackageAsPlainFolder(ocId: "plain-package-id")
+        XCTAssertEqual(
+            folderVersion(named: "Note.rtfd", ocId: "plain-package-id", etag: "v1").contentVersion,
+            folderVersion(named: "Note.rtfd", ocId: "plain-package-id", etag: "v2").contentVersion
+        )
+    }
+
     func testRecoveringLockTokenWithSameEtagRefreshesCapabilitiesWithoutChangingContentVersion() {
         var metadata =
             SendableItemMetadata(ocId: "test-id", fileName: "test.txt", account: Self.account)
