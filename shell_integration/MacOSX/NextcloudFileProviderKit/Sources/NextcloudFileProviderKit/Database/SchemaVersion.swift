@@ -22,4 +22,5 @@ enum SchemaVersion: UInt64 {
     case addedPendingBundleCreates = 213
     case addedServerBundles = 214
     case addedPlainFolderPackages = 215
+    case addedBundleBases = 216
 }

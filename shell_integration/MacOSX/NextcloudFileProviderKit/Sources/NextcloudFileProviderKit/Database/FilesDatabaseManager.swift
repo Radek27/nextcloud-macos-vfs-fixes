@@ -35,7 +35,7 @@ public final class FilesDatabaseManager: Sendable {
         )
     }
 
-    private static let schemaVersion = SchemaVersion.addedPlainFolderPackages
+    private static let schemaVersion = SchemaVersion.addedBundleBases
     let logger: FileProviderLogger
     let account: Account
 
@@ -126,6 +126,7 @@ public final class FilesDatabaseManager: Sendable {
             shouldCompactOnLaunch: Self.shouldCompact(totalBytes:usedBytes:),
             objectTypes: [
                 RealmItemMetadata.self,
+                RealmBundleBase.self,
                 RealmExcludedFromSyncItem.self,
                 RealmPackageModeApp.self,
                 RealmPendingBundleCreate.self,
@@ -903,6 +904,73 @@ public final class FilesDatabaseManager: Sendable {
     ///
     func isOwnBundleCreate(itemIdentifier: String, remotePath: String) -> Bool {
         ncDatabase().object(ofType: RealmPendingBundleCreate.self, forPrimaryKey: itemIdentifier)?.remotePath == remotePath.precomposedStringWithCanonicalMapping
+    }
+
+    ///
+    /// The fingerprints of the server manifests that a change of the bundle based on `contentVersion` already knows,
+    /// see ``RealmBundleBase``.
+    ///
+    func knownBundleManifests(ocId: String, contentVersion: String) -> Set<String> {
+        guard let base = ncDatabase().object(ofType: RealmBundleBase.self, forPrimaryKey: ocId) else {
+            return []
+        }
+        let downloaded = base.downloadedVersion == contentVersion ? base.downloaded : nil
+        return Set([base.uploaded, base.pending, downloaded].compactMap(\.self))
+    }
+
+    /// Note that the upload of a bundle's manifest starts, see ``RealmBundleBase``.
+    func recordBundleManifestUploadStarted(ocId: String, fingerprint: String) {
+        updateBundleBase(ocId: ocId) { $0.pending = fingerprint }
+    }
+
+    /// Note that the server holds a manifest this Mac uploaded, see ``RealmBundleBase``.
+    func recordBundleManifestUploaded(ocId: String, fingerprint: String) {
+        updateBundleBase(ocId: ocId) {
+            $0.uploaded = fingerprint
+            $0.pending = nil
+        }
+    }
+
+    /// Note which manifest came with the downloaded version of a bundle, see ``RealmBundleBase``.
+    func recordBundleManifestDownloaded(ocId: String, fingerprint: String?, contentVersion: String) {
+        updateBundleBase(ocId: ocId) {
+            $0.downloaded = fingerprint
+            $0.downloadedVersion = contentVersion
+        }
+    }
+
+    /// Keep what was recorded while a bundle was created under the identifier the server gave it, or drop it.
+    func moveBundleBase(from identifier: String, to ocId: String?) {
+        let database = ncDatabase()
+        guard identifier != ocId, let base = database.object(ofType: RealmBundleBase.self, forPrimaryKey: identifier) else {
+            return
+        }
+
+        do {
+            try database.write {
+                if let ocId {
+                    let moved = RealmBundleBase(ocId: ocId)
+                    moved.uploaded = base.uploaded
+                    database.add(moved, update: .all)
+                }
+                database.delete(base)
+            }
+        } catch {
+            logger.error("Could not move the record of a bundle's version.", [.item: identifier, .error: error])
+        }
+    }
+
+    private func updateBundleBase(ocId: String, _ change: (RealmBundleBase) -> Void) {
+        let database = ncDatabase()
+
+        do {
+            try database.write {
+                let base = database.object(ofType: RealmBundleBase.self, forPrimaryKey: ocId) ?? database.create(RealmBundleBase.self, value: ["ocId": ocId])
+                change(base)
+            }
+        } catch {
+            logger.error("Could not record a bundle's version.", [.item: ocId, .error: error])
+        }
     }
 
     /**

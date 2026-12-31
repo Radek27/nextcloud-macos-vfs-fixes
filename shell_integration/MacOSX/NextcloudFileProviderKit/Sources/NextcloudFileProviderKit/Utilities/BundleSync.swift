@@ -1,6 +1,7 @@
 //  SPDX-FileCopyrightText: 2026 Nextcloud GmbH and Nextcloud contributors
 //  SPDX-License-Identifier: LGPL-3.0-or-later
 
+@preconcurrency import FileProvider
 import Foundation
 import NextcloudKit
 
@@ -30,6 +31,8 @@ public enum BundleSync {
     struct Outcome: Equatable {
         var error: NKError
         var serverHasMore = false
+        /// The bundle was changed on the server too. Nothing was uploaded, and both versions have to be kept.
+        var isConflict = false
     }
 
     public static var isEnabled: Bool {
@@ -113,10 +116,14 @@ public enum BundleSync {
     ///
     /// Bring the bundle at `remotePath` up to date with the local bundle, sending only what changed.
     ///
+    /// - Parameter baseContentVersion: The content version the local change is based on. When the server's bundle was
+    ///   changed since, nothing is uploaded and the outcome is a conflict. `nil` skips that check.
+    ///
     static func uploadChanges(
         bundleAt localURL: URL,
         to remotePath: String,
         itemIdentifier: String,
+        baseContentVersion: String? = nil,
         account: Account,
         remoteInterface: RemoteInterface,
         dbManager: FilesDatabaseManager,
@@ -127,7 +134,7 @@ public enum BundleSync {
         let logger = FileProviderLogger(category: "BundleSync", log: log)
         expectUpload(of: localURL, progress: progress)
 
-        let (serverManifest, readError) = await readManifest(at: remotePath, account: account, remoteInterface: remoteInterface)
+        let (serverManifest, etag, readError) = await readVersion(at: remotePath, account: account, remoteInterface: remoteInterface)
         guard readError == .success else {
             logger.error("Could not read the bundle's manifest on the server.", [.url: remotePath, .error: readError])
             return Outcome(error: readError)
@@ -139,6 +146,32 @@ public enum BundleSync {
         } catch {
             logger.error("Could not read the bundle.", [.url: localURL, .error: error])
             return Outcome(error: NKError(errorCode: NSURLErrorCannotOpenFile, errorDescription: error.localizedDescription))
+        }
+
+        if let baseContentVersion, etag != baseContentVersion {
+            let serverFingerprint = serverManifest?.fingerprint
+            let isKnownConflict = baseContentVersion.hasSuffix(conflictContentVersionSuffix)
+            let isKnownManifest = !isKnownConflict && serverFingerprint.map {
+                dbManager.knownBundleManifests(ocId: itemIdentifier, contentVersion: baseContentVersion).contains($0)
+            } == true
+
+            let (isServerChanged, compareError) = await hasUnknownChanges(at: remotePath, serverManifest: serverManifest, isKnownManifest: isKnownManifest, local: manifest, account: account, remoteInterface: remoteInterface)
+            guard compareError == .success else {
+                logger.error("Could not compare the bundle with the server's version.", [.url: remotePath, .error: compareError])
+                return Outcome(error: compareError)
+            }
+            if isServerChanged {
+                if isKnownManifest, let serverManifest, manifest.hasSameContent(as: serverManifest) {
+                    logger.info("The bundle was changed on the server only. Keeping the server's version.", [.url: remotePath])
+                    return Outcome(error: .success, serverHasMore: true)
+                }
+                logger.info("The bundle was changed on the server and on this Mac.", [.url: remotePath])
+                return Outcome(error: .success, isConflict: true)
+            }
+        }
+        if baseContentVersion != nil, let serverFingerprint = serverManifest?.fingerprint {
+            // Known also for the next attempt, should this one stop halfway.
+            dbManager.recordBundleManifestUploaded(ocId: itemIdentifier, fingerprint: serverFingerprint)
         }
 
         guard manifest != serverManifest else {
@@ -164,6 +197,144 @@ public enum BundleSync {
 
         let error = await send(changes, manifest: manifest, from: localURL, to: remotePath, itemIdentifier: itemIdentifier, account: account, remoteInterface: remoteInterface, dbManager: dbManager, progress: progress, taskHandler: taskHandler, log: log)
         return Outcome(error: error)
+    }
+
+    ///
+    /// Whether the server's bundle holds changes the local bundle neither has nor is based on.
+    ///
+    /// Other clients and the web interface change files without updating the manifest, so the files are looked at too.
+    /// A file that is on the server as it is here is no such change: an earlier upload may have stopped halfway.
+    ///
+    /// - Parameter isKnownManifest: Whether the local bundle is based on the version the server's manifest describes.
+    ///   Otherwise nothing tells what was changed where, so the server must hold exactly what the local bundle does.
+    ///
+    private static func hasUnknownChanges(at remotePath: String, serverManifest: BundleManifest?, isKnownManifest: Bool, local: BundleManifest, account: Account, remoteInterface: RemoteInterface) async -> (Bool, NKError) {
+        if let serverManifest, !isKnownManifest, !local.hasSameContent(as: serverManifest) {
+            return (true, .success)
+        }
+
+        let (inventory, listError) = await serverInventory(at: remotePath, account: account, remoteInterface: remoteInterface)
+        guard listError == .success else {
+            return (false, listError)
+        }
+
+        func describes(_ entry: BundleManifest.Entry?, _ file: (size: Int64, date: Date)) -> Bool {
+            guard let entry, entry.type == .file, let mtime = entry.mtime else {
+                return false
+            }
+            return entry.size == file.size && abs(file.date.timeIntervalSince1970 - mtime) < 1
+        }
+
+        for (path, entry) in serverManifest?.entries ?? [:] where entry.type == .file && inventory.files[path] == nil && local.entries[path]?.type == .file {
+            return (true, .success)
+        }
+
+        // Path and the checksums it may have. Their sizes are compared first, as that needs no download.
+        var toCompare = [(path: String, checksums: Set<String>)]()
+        for (path, file) in inventory.files {
+            let candidates = [serverManifest?.entries[path], local.entries[path]]
+            guard !candidates.contains(where: { describes($0, file) }) else {
+                continue
+            }
+            let checksums = candidates.compactMap(\.self).filter { $0.type == .file && $0.size == file.size }.compactMap(\.sha256)
+            guard !checksums.isEmpty else {
+                return (true, .success)
+            }
+            toCompare.append((path, Set(checksums)))
+        }
+
+        for (path, checksums) in toCompare {
+            let download = FileManager.default.temporaryDirectory.appendingPathComponent("conflict-" + UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: download) }
+            let (_, _, error) = await remoteInterface.downloadAsync(serverUrlFileName: remotePath + "/" + path, fileNameLocalPath: download.path, account: account.ncKitAccount, options: .init(), requestHandler: { _ in }, taskHandler: { _ in }, progressHandler: { _ in })
+            guard error == .success else {
+                return (false, error)
+            }
+            guard let checksum = try? BundleManifest.sha256(ofFileAtPath: download.path) else {
+                return (false, NKError(errorCode: NSURLErrorCannotOpenFile, errorDescription: "Could not read a downloaded file."))
+            }
+            if !checksums.contains(checksum) {
+                return (true, .success)
+            }
+        }
+        return (false, .success)
+    }
+
+    ///
+    /// Upload the local bundle under a free conflict name next to the bundle at `remotePath`, which stays as it is.
+    ///
+    static func uploadConflictCopy(
+        bundleAt localURL: URL,
+        nextTo remotePath: String,
+        itemIdentifier: String,
+        account: Account,
+        remoteInterface: RemoteInterface,
+        dbManager: FilesDatabaseManager,
+        progress: Progress,
+        taskHandler: @Sendable @escaping (URLSessionTask) -> Void = { _ in },
+        log: any FileProviderLogging
+    ) async -> (any Error)? {
+        let logger = FileProviderLogger(category: "BundleSync", log: log)
+        guard let slash = remotePath.lastIndex(of: "/") else {
+            return NSFileProviderError(.cannotSynchronize)
+        }
+        let folder = String(remotePath[...slash])
+        let name = String(remotePath[remotePath.index(after: slash)...])
+
+        let local: BundleManifest
+        do {
+            local = try BundleManifest.scan(localURL)
+        } catch {
+            logger.error("Could not read the bundle.", [.url: localURL, .error: error])
+            return NSFileProviderError(.cannotSynchronize)
+        }
+        // The same edit gives the same name, so a retry finds its own copy.
+        let date = local.newestFileDate ?? Date()
+        let uploadIdentifier = itemIdentifier + "-conflict"
+        // Only the bundle itself needs a record of its version, not this name for its upload.
+        defer { dbManager.moveBundleBase(from: uploadIdentifier, to: nil) }
+
+        for attempt in 1 ... 5 {
+            if progress.isCancelled || Task.isCancelled {
+                return CocoaError(.userCancelled)
+            }
+
+            let copyPath = folder + conflictCopyFileName(for: name, date: date, attempt: attempt)
+            switch await Item.lookUpServerFile(at: copyPath, account: account, remoteInterface: remoteInterface, logger: logger) {
+                case let .failed(error):
+                    return error
+
+                case .found:
+                    continue
+
+                case .folder:
+                    let (existing, error) = await readManifest(at: copyPath, account: account, remoteInterface: remoteInterface)
+                    guard error == .success else {
+                        return error.fileProviderError ?? NSFileProviderError(.cannotSynchronize)
+                    }
+                    if let existing, existing.hasSameContent(as: local) {
+                        logger.info("The conflict copy is already on the server.", [.url: copyPath])
+                        return nil
+                    }
+
+                case .missing:
+                    let error = await uploadNew(bundleAt: localURL, to: copyPath, itemIdentifier: uploadIdentifier, account: account, remoteInterface: remoteInterface, dbManager: dbManager, progress: progress, taskHandler: taskHandler, log: log)
+                    if error == .success {
+                        logger.info("Saved the Mac's version of the bundle as a conflict copy.", [.url: copyPath])
+                        return nil
+                    }
+                    if error.matchesCollisionError {
+                        continue
+                    }
+                    logger.error("Could not upload the conflict copy.", [.url: copyPath, .error: error])
+                    // The bundle itself is still there, so never report it as missing.
+                    guard !error.isNotFoundError, let fileProviderError = error.fileProviderError else {
+                        return NSFileProviderError(.cannotSynchronize)
+                    }
+                    return fileProviderError
+            }
+        }
+        return Item.retryableConflictError("Could not find a free name for the conflict copy.")
     }
 
     /// What a bundle folder on the server holds, relative to it (the manifest itself left out).
@@ -355,23 +526,31 @@ public enum BundleSync {
     /// - Returns: The manifest, or `nil` with `.success` when the bundle has none.
     ///
     static func readManifest(at remotePath: String, account: Account, remoteInterface: RemoteInterface) async -> (BundleManifest?, NKError) {
+        let (manifest, _, error) = await readVersion(at: remotePath, account: account, remoteInterface: remoteInterface)
+        return (manifest, error)
+    }
+
+    /// Like ``readManifest(at:account:remoteInterface:)``, with the etag the bundle's folder had just before.
+    private static func readVersion(at remotePath: String, account: Account, remoteInterface: RemoteInterface) async -> (BundleManifest?, etag: String, NKError) {
         let (_, files, _, listError) = await remoteInterface.enumerate(remotePath: remotePath, depth: .targetAndDirectChildren, showHiddenFiles: true, includeHiddenFiles: [], requestBody: nil, account: account, options: .init(), taskHandler: { _ in })
         guard listError == .success else {
-            return (nil, listError)
+            return (nil, "", listError)
         }
+        // The first result is the folder itself.
+        let etag = files.first?.etag ?? ""
         guard files.contains(where: { $0.fileName == BundleManifest.fileName }) else {
-            return (nil, .success)
+            return (nil, etag, .success)
         }
 
         let localPath = FileManager.default.temporaryDirectory.appendingPathComponent("manifest-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: localPath) }
         let (_, _, downloadError) = await remoteInterface.downloadAsync(serverUrlFileName: remotePath + "/" + BundleManifest.fileName, fileNameLocalPath: localPath.path, account: account.ncKitAccount, options: .init(), requestHandler: { _ in }, taskHandler: { _ in }, progressHandler: { _ in })
         guard downloadError == .success else {
-            return (nil, downloadError)
+            return (nil, etag, downloadError)
         }
 
         // An unreadable manifest is treated like a missing one: upload everything again.
-        return ((try? Data(contentsOf: localPath)).flatMap { try? BundleManifest.decode($0) }, .success)
+        return ((try? Data(contentsOf: localPath)).flatMap { try? BundleManifest.decode($0) }, etag, .success)
     }
 
     private static func send(
@@ -481,10 +660,17 @@ public enum BundleSync {
         } catch {
             return NKError(errorCode: NSURLErrorCannotWriteToFile, errorDescription: error.localizedDescription)
         }
+        let fingerprint = manifest.fingerprint
+        if let fingerprint {
+            dbManager.recordBundleManifestUploadStarted(ocId: itemIdentifier, fingerprint: fingerprint)
+        }
         let (_, _, _, _, _, _, manifestError) = await remoteInterface.upload(remotePath: remoteRoot + "/" + BundleManifest.fileName, localPath: manifestURL.path, creationDate: nil, modificationDate: nil, account: account, options: .init(), requestHandler: { _ in }, taskHandler: { _ in }, progressHandler: { _ in })
         if manifestError != .success {
             logger.error("Could not upload the bundle's manifest.", [.url: remoteRoot, .error: manifestError])
         } else {
+            if let fingerprint {
+                dbManager.recordBundleManifestUploaded(ocId: itemIdentifier, fingerprint: fingerprint)
+            }
             // Listings of the parent then present the folder as a package, see `BundleMark`. Without the mark the
             // bundle is still complete; the next listing of the bundle itself sets it.
             let markError = await remoteInterface.markAsBundle(remotePath: remoteRoot, account: account, options: .init())
@@ -502,17 +688,20 @@ public enum BundleSync {
     /// Rebuild a bundle that was downloaded folder by folder to `localURL`, using the manifest downloaded with it,
     /// and remove the manifest from the bundle. A bundle without a manifest is left as downloaded.
     ///
-    static func restoreDownloadedBundle(at localURL: URL, log: any FileProviderLogging) {
+    /// - Returns: The manifest, or `nil` when the bundle has none that can be read.
+    ///
+    @discardableResult
+    static func restoreDownloadedBundle(at localURL: URL, log: any FileProviderLogging) -> BundleManifest? {
         let logger = FileProviderLogger(category: "BundleSync", log: log)
         let manifestURL = localURL.appendingPathComponent(BundleManifest.fileName)
         guard let data = try? Data(contentsOf: manifestURL) else {
-            return
+            return nil
         }
         try? FileManager.default.removeItem(at: manifestURL)
 
         guard let manifest = try? BundleManifest.decode(data) else {
             logger.error("Could not read the bundle's manifest; keeping the bundle as downloaded.", [.url: localURL])
-            return
+            return nil
         }
 
         let problems = manifest.apply(to: localURL)
@@ -521,5 +710,6 @@ public enum BundleSync {
         } else {
             logger.error("Restored bundle with differences: \(problems.prefix(20).joined(separator: "; "))", [.url: localURL])
         }
+        return manifest
     }
 }

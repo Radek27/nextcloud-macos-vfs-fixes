@@ -117,6 +117,7 @@ extension Item {
     ///     if the content on the server is still the same.
     ///   - lockHeaders: The headers that present our lock token, empty without one. Needed to write to the locked file.
     ///   - savesCopy: Whether to keep the Mac's version as a copy. Otherwise a real conflict gives `.conflict`.
+    ///   - copyBasePath: The path the copy's name is made from, if not `remotePath`.
     ///   - upload: Uploads the Mac's version to the given path with the given headers and chunk upload identifier.
     ///
     func resolveUploadConflict(
@@ -126,6 +127,7 @@ extension Item {
         editsPresentedVersion: Bool,
         lockHeaders: [String: String],
         savesCopy: Bool,
+        copyBasePath: String? = nil,
         modificationDate: Date?,
         domain: NSFileProviderDomain?,
         progress: Progress,
@@ -189,7 +191,7 @@ extension Item {
         let localDate = (try? FileManager.default.attributesOfItem(atPath: localFile.path))?[.modificationDate] as? Date
         if case let .failure(error) = await Self.saveConflictCopy(
             of: localFile,
-            nextTo: remotePath,
+            nextTo: copyBasePath ?? remotePath,
             date: modificationDate ?? localDate ?? Date(),
             itemIdentifier: itemIdentifier,
             uploadIdentifier: ocId + "-conflict",

@@ -88,6 +88,29 @@ public struct BundleManifest: Codable, Equatable, Sendable {
         try JSONDecoder().decode(BundleManifest.self, from: data)
     }
 
+    /// Tells this version of the manifest from others.
+    var fingerprint: String? {
+        (try? encoded()).map { SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined() }
+    }
+
+    ///
+    /// Whether both describe the same folders, files and links. Attributes, flags and dates are left out, as they can
+    /// differ without an edit.
+    ///
+    func hasSameContent(as other: BundleManifest) -> Bool {
+        entries.count == other.entries.count && entries.allSatisfy { path, entry in
+            guard let otherEntry = other.entries[path] else {
+                return false
+            }
+            return entry.type == otherEntry.type && entry.sha256 == otherEntry.sha256 && entry.target == otherEntry.target
+        }
+    }
+
+    /// When a file of the bundle was last changed.
+    var newestFileDate: Date? {
+        entries.values.compactMap(\.mtime).max().map { Date(timeIntervalSince1970: $0) }
+    }
+
     // MARK: - Scanning a local bundle
 
     ///

@@ -289,6 +289,17 @@ public extension Item {
         }
     }
 
+    /// The content version a change is based on, `nil` if the system does not know one.
+    private static func contentVersion(of baseVersion: NSFileProviderItemVersion) -> String? {
+        guard baseVersion.contentVersion != NSFileProviderItemVersion.beforeFirstSyncComponent,
+              let version = String(data: baseVersion.contentVersion, encoding: .utf8),
+              !version.isEmpty
+        else {
+            return nil
+        }
+        return version
+    }
+
     private func modifyContents(
         contents newContents: URL?,
         remotePath: String,
@@ -340,15 +351,7 @@ public extension Item {
         // locking changes the etag only. Otherwise the row already describes a newer server version than the one that
         // was edited, and the server has to refuse the upload.
         let presentedVersion = metadata.fileProviderContentVersion ?? metadata.etag
-        let baseContentVersion: String? = {
-            guard baseVersion.contentVersion != NSFileProviderItemVersion.beforeFirstSyncComponent,
-                  let version = String(data: baseVersion.contentVersion, encoding: .utf8),
-                  !version.isEmpty
-            else {
-                return nil
-            }
-            return version
-        }()
+        let baseContentVersion = Self.contentVersion(of: baseVersion)
         let editsPresentedVersion = baseContentVersion == nil || baseContentVersion == presentedVersion
         let expectedEtag = editsPresentedVersion ? metadata.etag : (baseContentVersion ?? "")
 
@@ -362,9 +365,12 @@ public extension Item {
             nativeFailOnConflict = options.contains(.failOnConflict)
         }
 
-        // Inside an app or package synced as a folder an additional file would break the code signature, so there the
-        // last writer still wins.
-        let isInsideFolderModeApp = BundleSync.folderModeAppRoot(of: remotePath, account: account, dbManager: dbManager) != nil
+        // The files of an app belong together: keeping the server's version of some of them would break the code
+        // signature, so there the last writer still wins. In any other package synced as a folder both versions are
+        // kept, with the copy next to the package, as an additional file does not belong into it.
+        let folderModeRoot = BundleSync.folderModeAppRoot(of: remotePath, account: account, dbManager: dbManager) as NSString?
+        let isInsideFolderModeApp = folderModeRoot.map { BundleSync.isFolderModeAppName($0.lastPathComponent) } ?? false
+        let conflictCopyBasePath = folderModeRoot.map { "\($0) - \((remotePath as NSString).lastPathComponent)" }
 
         // A lock token keeps others from writing from now on, but says nothing about a change made on the server before
         // the file was locked, so the etag is sent with it. Locking changes the etag too; `createLockFile` stores the
@@ -426,6 +432,7 @@ public extension Item {
                 editsPresentedVersion: editsPresentedVersion && !isKnownConflict,
                 lockHeaders: lockHeaders,
                 savesCopy: !nativeFailOnConflict,
+                copyBasePath: conflictCopyBasePath,
                 modificationDate: newContentModificationDate,
                 domain: domain,
                 progress: progress,
@@ -957,21 +964,38 @@ public extension Item {
 
             // The bundle's file uploads count for the bundle item, so Finder shows their progress on it.
             let bundleItemIdentifier = modifiedItem.itemIdentifier
+            let registerTask: @Sendable (URLSessionTask) -> Void = { task in
+                if let domain {
+                    NSFileProviderManager(for: domain)?.register(task, forItemWithIdentifier: bundleItemIdentifier, completionHandler: { _ in })
+                }
+            }
             let outcome = await BundleSync.uploadChanges(
                 bundleAt: newContents,
                 to: newServerUrlFileName,
                 itemIdentifier: bundleItemIdentifier.rawValue,
+                baseContentVersion: Self.contentVersion(of: baseVersion),
                 account: account,
                 remoteInterface: remoteInterface,
                 dbManager: dbManager,
                 progress: progress,
-                taskHandler: { task in
-                    if let domain {
-                        NSFileProviderManager(for: domain)?.register(task, forItemWithIdentifier: bundleItemIdentifier, completionHandler: { _ in })
-                    }
-                },
+                taskHandler: registerTask,
                 log: logger.log
             )
+            let copyError: (any Error)? = if outcome.isConflict {
+                await BundleSync.uploadConflictCopy(
+                    bundleAt: newContents,
+                    nextTo: newServerUrlFileName,
+                    itemIdentifier: bundleItemIdentifier.rawValue,
+                    account: account,
+                    remoteInterface: remoteInterface,
+                    dbManager: dbManager,
+                    progress: progress,
+                    taskHandler: registerTask,
+                    log: logger.log
+                )
+            } else {
+                nil
+            }
             // Also after an error or when nothing had to go up, so the system's global upload progress doesn't stay short.
             progress.completedUnitCount = progress.totalUnitCount
 
@@ -979,12 +1003,20 @@ public extension Item {
                 logger.error("Could not upload bundle changes.", [.item: modifiedItem, .error: outcome.error])
                 return (nil, outcome.error.fileProviderError ?? NSFileProviderError(.cannotSynchronize))
             }
+            if let copyError {
+                return (nil, copyError)
+            }
+            if outcome.isConflict {
+                // Makes the copy show up on the Mac.
+                Self.signalWorkingSet(domain: domain)
+            }
 
             return await Self.bundleItem(
                 at: newServerUrlFileName,
                 parentItemIdentifier: newParentItemIdentifier,
                 keepDownloaded: modifiedItem.metadata.keepDownloaded,
                 serverHasMore: outcome.serverHasMore,
+                isConflict: outcome.isConflict,
                 account: account,
                 remoteInterface: remoteInterface,
                 dbManager: dbManager,

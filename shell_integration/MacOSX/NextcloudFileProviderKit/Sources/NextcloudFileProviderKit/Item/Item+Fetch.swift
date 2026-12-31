@@ -221,6 +221,7 @@ public extension Item {
         updatedMetadata.downloaded = false
 
         let isDirectory = contentType.conforms(to: .directory)
+        var bundleManifest: BundleManifest?
         if isDirectory {
             logger.debug("is a directory, creating directory locally and fetching its contents.", [.item: ocId, .name: updatedMetadata.fileName])
 
@@ -249,7 +250,7 @@ public extension Item {
                 )
                 // A bundle stored by BundleSync carries a manifest: rebuild links, permissions and attributes from it.
                 if isBundleOrPackage {
-                    BundleSync.restoreDownloadedBundle(at: localPath, log: logger.log)
+                    bundleManifest = BundleSync.restoreDownloadedBundle(at: localPath, log: logger.log)
                 }
             } catch {
                 logger.error("Could not fetch directory contents.", [.item: ocId, .error: error])
@@ -326,6 +327,9 @@ public extension Item {
         // The server's version has now replaced the content that was saved as a conflict copy.
         if updatedMetadata.fileProviderContentVersion?.hasSuffix(conflictContentVersionSuffix) == true {
             updatedMetadata.fileProviderContentVersion = updatedMetadata.etag
+        }
+        if isDirectory, isBundleOrPackage {
+            dbManager.recordBundleManifestDownloaded(ocId: ocId, fingerprint: bundleManifest?.fingerprint, contentVersion: updatedMetadata.fileProviderContentVersion ?? updatedMetadata.etag)
         }
 
         // The system confirms this download only later, so hold the row against reconciliation,

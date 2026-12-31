@@ -442,17 +442,24 @@ public extension Item {
         }
 
         // The record stays: the system may ask again to create a bundle whose creation already completed.
-        return await bundleItem(at: remotePath, parentItemIdentifier: parentItemIdentifier, keepDownloaded: parentKeepDownloaded, serverHasMore: outcome.serverHasMore, account: account, remoteInterface: remoteInterface, dbManager: dbManager, log: log)
+        let (item, error) = await bundleItem(at: remotePath, parentItemIdentifier: parentItemIdentifier, keepDownloaded: parentKeepDownloaded, serverHasMore: outcome.serverHasMore, account: account, remoteInterface: remoteInterface, dbManager: dbManager, log: log)
+        if let item {
+            dbManager.moveBundleBase(from: itemIdentifier, to: item.itemIdentifier.rawValue)
+        }
+        return (item, error)
     }
 
     ///
     /// Read a bundle's server folder after an upload and store it as an uploaded, downloaded item.
+    ///
+    /// - Parameter isConflict: The local bundle was saved as a conflict copy and has to be replaced by the server's.
     ///
     internal static func bundleItem(
         at remotePath: String,
         parentItemIdentifier: NSFileProviderItemIdentifier,
         keepDownloaded: Bool,
         serverHasMore: Bool = false,
+        isConflict: Bool = false,
         account: Account,
         remoteInterface: RemoteInterface,
         dbManager: FilesDatabaseManager,
@@ -474,10 +481,12 @@ public extension Item {
 
         // When the server holds files the local bundle lacks, the local copy is not the full bundle: the system is asked
         // to fetch it again (see `Item.shouldFetchContent`).
-        bundle.downloaded = !serverHasMore
+        let shouldFetchContent = serverHasMore || isConflict
+        bundle.downloaded = !shouldFetchContent
         bundle.uploaded = true
         bundle.keepDownloaded = keepDownloaded
-        bundle.fileProviderContentVersion = bundle.etag
+        // Until the server's version is fetched, the version must not look like it: see `conflictContentVersionSuffix`.
+        bundle.fileProviderContentVersion = isConflict ? bundle.etag + conflictContentVersionSuffix : bundle.etag
         dbManager.addItemMetadata(bundle)
 
         // The upload marked the folder as a bundle, see `BundleMark`, and the system holds it as a package.
@@ -501,7 +510,7 @@ public extension Item {
             displayFileActions: displayFileActions,
             remoteSupportsTrash: remoteInterface.supportsTrash(account: account),
             log: log,
-            shouldFetchContent: serverHasMore
+            shouldFetchContent: shouldFetchContent
         )
 
         return (item, nil)
