@@ -385,9 +385,39 @@ public final class FilesDatabaseManager: Sendable {
         return false
     }
 
+    ///
+    /// The children of a folder which the database has as being on the server.
+    ///
+    private func uploadedChildren(ofServerUrl serverUrl: String, account: String, in database: Realm) -> Results<RealmItemMetadata> {
+        var cleanServerUrl = serverUrl
+        if cleanServerUrl.last == "/" {
+            cleanServerUrl.removeLast()
+        }
+        return database
+            .objects(RealmItemMetadata.self)
+            .where { item in
+                // The root is handled as the read target.
+                item.ocId != NSFileProviderItemIdentifier.rootContainer.rawValue &&
+                    RealmItemMetadata.hasServerUrl(item, equalTo: cleanServerUrl, includingDescendants: false) &&
+                    item.account == account &&
+                    item.uploaded
+            }
+    }
+
+    ///
+    /// The `ocId`s of the children of a folder which the database has as being on the server.
+    ///
+    /// Take them before requesting a listing of the folder: only these can be missing from it because they were deleted.
+    /// An item uploaded or moved into the folder afterwards may be missing because the server made the listing earlier.
+    ///
+    func uploadedChildOcIds(ofServerUrl serverUrl: String, account: String) -> Set<String> {
+        Set(uploadedChildren(ofServerUrl: serverUrl, account: account, in: ncDatabase()).map(\.ocId))
+    }
+
     private func processItemMetadatasToDelete(
         existingMetadatas: Results<RealmItemMetadata>,
-        updatedMetadatas: [SendableItemMetadata]
+        updatedMetadatas: [SendableItemMetadata],
+        knownBeforeListing: Set<String>?
     ) -> [RealmItemMetadata] {
         // O(1) membership test instead of a per-existing linear scan of `updatedMetadatas`. The previous
         // `updatedMetadatas.contains(where:)` made this loop O(existing × updated) — with the linear scan
@@ -400,6 +430,11 @@ public final class FilesDatabaseManager: Sendable {
         var deletedMetadatas: [RealmItemMetadata] = []
 
         for existingMetadata in existingMetadatas where !updatedOcIds.contains(existingMetadata.ocId) {
+            if let knownBeforeListing, !knownBeforeListing.contains(existingMetadata.ocId) {
+                logger.info("Keeping item missing from the listing because it arrived after the listing was requested.", [.item: existingMetadata.ocId])
+                continue
+            }
+
             deletedMetadatas.append(existingMetadata)
 
             logger.debug("Deleting item metadata during update.", [.item: existingMetadata.ocId])
@@ -496,11 +531,15 @@ public final class FilesDatabaseManager: Sendable {
 
     /// ONLY HANDLES UPDATES FOR IMMEDIATE CHILDREN
     /// (in case of directory renames/moves, the changes are recursed down)
+    ///
+    /// - Parameter knownBeforeListing: The ``uploadedChildOcIds(ofServerUrl:account:)`` from before the listing was
+    ///   requested. Other children missing from the listing are kept. With `nil`, every missing child is deleted.
     public func depth1ReadUpdateItemMetadatas(
         account: String,
         serverUrl: String,
         updatedMetadatas: [SendableItemMetadata],
-        keepExistingDownloadState: Bool
+        keepExistingDownloadState: Bool,
+        knownBeforeListing: Set<String>? = nil
     ) -> ChangeSet? {
         let database = ncDatabase()
 
@@ -514,15 +553,7 @@ public final class FilesDatabaseManager: Sendable {
             if cleanServerUrl.last == "/" {
                 cleanServerUrl.removeLast()
             }
-            let existingMetadatas = database
-                .objects(RealmItemMetadata.self)
-                .where { item in
-                    // Don't worry — root will be updated at the end of this method if is the target
-                    item.ocId != NSFileProviderItemIdentifier.rootContainer.rawValue &&
-                        RealmItemMetadata.hasServerUrl(item, equalTo: cleanServerUrl, includingDescendants: false) &&
-                        item.account == account &&
-                        item.uploaded
-                }
+            let existingMetadatas = uploadedChildren(ofServerUrl: cleanServerUrl, account: account, in: database)
 
             var updatedChildMetadatas = updatedMetadatas
 
@@ -541,7 +572,8 @@ public final class FilesDatabaseManager: Sendable {
 
             var metadatasToDelete = processItemMetadatasToDelete(
                 existingMetadatas: existingMetadatas,
-                updatedMetadatas: updatedChildMetadatas
+                updatedMetadatas: updatedChildMetadatas,
+                knownBeforeListing: knownBeforeListing
             ).map {
                 var metadata = SendableItemMetadata(value: $0)
                 metadata.deleted = true

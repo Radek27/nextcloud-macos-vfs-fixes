@@ -100,6 +100,7 @@ extension Enumerator {
         pageIndex: Int?,
         folderMode: FolderModeListing? = nil,
         links: [SendableItemMetadata] = [],
+        knownBeforeListing: Set<String>? = nil,
         log: any FileProviderLogging
     ) async -> (
         metadatas: [SendableItemMetadata]?,
@@ -169,7 +170,8 @@ extension Enumerator {
                 account: account.ncKitAccount,
                 serverUrl: serverUrl,
                 updatedMetadatas: files,
-                keepExistingDownloadState: true
+                keepExistingDownloadState: true,
+                knownBeforeListing: knownBeforeListing
             )
             signposter.endInterval("Depth1BatchWrite", batchWriteState)
 
@@ -230,6 +232,13 @@ extension Enumerator {
             )
         } else {
             .init()
+        }
+
+        // Must be read before the request, see `uploadedChildOcIds(ofServerUrl:account:)`. Paged reads delete nothing.
+        let knownBeforeListing: Set<String>? = if pageSettings == nil, depth == .targetAndDirectChildren {
+            await dbManager.perform { $0.uploadedChildOcIds(ofServerUrl: serverUrl, account: account.ncKitAccount) }
+        } else {
+            nil
         }
 
         // Signpost + wall-clock the network read in isolation so a trace (or the JSONL PERF line) can
@@ -396,6 +405,7 @@ extension Enumerator {
                 pageIndex: pageSettings?.index,
                 folderMode: folderMode,
                 links: links,
+                knownBeforeListing: knownBeforeListing,
                 log: logger.log
             )
 

@@ -1204,6 +1204,53 @@ final class RemoteChangePropagationTests: NextcloudFileProviderKitTestCase {
         XCTAssertEqual(Self.dbManager.itemMetadata(ocId: file.identifier)?.serverUrl, Self.account.davFilesUrl + "/A")
     }
 
+    // MARK: - Items arriving during the scan
+
+    /// Uploading many files made the scan take those for deleted whose upload finished after the server made the listing,
+    /// so the system removed them and brought them back without their contents.
+    func testFileUploadedWhileItsFolderIsListedIsNotDeleted() async throws {
+        let database = Self.dbManager.ncDatabase()
+        defer { withExtendedLifetime(database) {} }
+        let dbManager = Self.dbManager
+        let folder = makeFolder(name: "A", parent: rootItem, etag: "A-v1")
+        let gone = makeFile(name: "gone", parent: folder, etag: "gone-v1")
+        let uploaded = makeFile(name: "uploaded", parent: folder, etag: "uploaded-v1")
+        let movedIn = makeFile(name: "movedIn", parent: rootItem, etag: "movedIn-v1")
+        seed(folder, visitedDirectory: true)
+        seed(gone, downloaded: true)
+        seed(movedIn, downloaded: true)
+
+        // The listing the server answers with has none of the three files.
+        folder.children.removeAll()
+        folder.versionIdentifier = "A-v2"
+        var uploadedRow = uploaded.toItemMetadata(account: Self.account)
+        uploadedRow.downloaded = true
+        let rowToWrite = uploadedRow
+
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
+        remoteInterface.enumerateCallHandler = { remotePath, _, _, _, _, _, _, _ in
+            guard remotePath.hasSuffix("/A") else { return }
+            dbManager.addItemMetadata(rowToWrite)
+            dbManager.renameItemMetadata(ocId: "movedIn", newServerUrl: remotePath, newFileName: "movedIn")
+        }
+
+        let observer = try await runWorkingSetChanges(remoteInterface)
+
+        XCTAssertNil(observer.error)
+        XCTAssertEqual(observer.deletedItemIdentifiers.map(\.rawValue), [gone.identifier], "Only the file known before the listing is gone.")
+        XCTAssertEqual(dbManager.itemMetadata(ocId: uploaded.identifier)?.deleted, false)
+        XCTAssertEqual(dbManager.itemMetadata(ocId: movedIn.identifier)?.deleted, false)
+
+        // A later listing without the files does mean that they were deleted.
+        remoteInterface.enumerateCallHandler = nil
+        folder.versionIdentifier = "A-v3"
+        rootItem.children.removeAll { $0 === movedIn }
+        let laterObserver = try await runFollowingWorkingSetChanges(remoteInterface, after: observer)
+
+        XCTAssertNil(laterObserver.error)
+        XCTAssertEqual(Set(laterObserver.deletedItemIdentifiers.map(\.rawValue)), [uploaded.identifier, movedIn.identifier])
+    }
+
     // MARK: - Folders renamed during the scan
 
     /// A visited folder `old` holding the downloaded file `f.txt` and the visited folder `sub` with the downloaded
