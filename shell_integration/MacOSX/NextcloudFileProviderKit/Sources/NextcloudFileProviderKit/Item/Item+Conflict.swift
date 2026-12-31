@@ -19,6 +19,8 @@ enum UploadConflictResolution {
     case uploaded(UploadOutcome)
     /// The server's version stays, the Mac's version is on the server as a separate file.
     case savedAsCopy(Item)
+    /// The server's version differs and no copy was wanted. Nothing was uploaded.
+    case conflict
     /// Nothing was overwritten and nothing is lost; the system tries again.
     case failed(any Error)
 }
@@ -70,13 +72,22 @@ func conflictCopyFileName(for fileName: String, date: Date, attempt: Int, timeZo
     return stem + marker + suffix
 }
 
-extension Item {
-    private enum ServerFileLookup {
-        case found(NKFile)
-        case missing
-        case failed(any Error)
-    }
+/// The server's answer to a lookup of a single file.
+enum ServerFileLookup {
+    case found(NKFile)
+    case missing
+    case failed(any Error)
+}
 
+/// Whether the server's file still has the content `metadata` describes. Locking, tags or a move change the etag
+/// without touching the content, so the etag cannot tell.
+func hasUnchangedContent(_ serverFile: NKFile, comparedTo metadata: SendableItemMetadata) -> Bool {
+    serverFile.ocId == metadata.ocId
+        && serverFile.size == metadata.size
+        && abs(serverFile.date.timeIntervalSince(metadata.date)) < 1
+}
+
+extension Item {
     /// Outside the `NSFileProviderError` domain, so that the system tries the change again later.
     static func retryableConflictError(_ description: String) -> NSError {
         NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError, userInfo: [
@@ -94,6 +105,8 @@ extension Item {
     ///   - metadata: The item's database row.
     ///   - editsPresentedVersion: Whether the edit was based on the version the row describes, so that the row can tell
     ///     if the content on the server is still the same.
+    ///   - lockHeaders: The headers that present our lock token, empty without one. Needed to write to the locked file.
+    ///   - savesCopy: Whether to keep the Mac's version as a copy. Otherwise a real conflict gives `.conflict`.
     ///   - upload: Uploads the Mac's version to the given path with the given headers and chunk upload identifier.
     ///
     func resolveUploadConflict(
@@ -101,6 +114,8 @@ extension Item {
         remotePath: String,
         metadata: SendableItemMetadata,
         editsPresentedVersion: Bool,
+        lockHeaders: [String: String],
+        savesCopy: Bool,
         modificationDate: Date?,
         domain: NSFileProviderDomain?,
         progress: Progress,
@@ -128,15 +143,16 @@ extension Item {
                 serverFile = file
         }
 
-        // Locking, tags or a move change the etag without touching the content.
-        if editsPresentedVersion,
-           !serverFile.etag.isEmpty,
-           serverFile.ocId == ocId,
-           serverFile.size == metadata.size,
-           abs(serverFile.date.timeIntervalSince(metadata.date)) < 1
-        {
+        if editsPresentedVersion, !serverFile.etag.isEmpty, hasUnchangedContent(serverFile, comparedTo: metadata) {
             logger.info("Only the etag changed on the server. Uploading again.", [.item: itemIdentifier, .url: remotePath])
-            let outcome = await upload(remotePath, ["If-Match": "\"\(serverFile.etag)\""], ocId)
+            // The server refuses a token of a lock that is gone, so do not present it then.
+            var headers = serverFile.lock ? lockHeaders : [:]
+            headers["If-Match"] = "\"\(serverFile.etag)\""
+            let outcome = await upload(remotePath, headers, ocId)
+            if !lockHeaders.isEmpty, outcome.error.isPreconditionFailedError {
+                // Most likely our token is stale. The caller drops it then.
+                return .uploaded(outcome)
+            }
             return outcome.error.isPreconditionFailedError
                 ? .failed(Self.retryableConflictError(changedAgain))
                 : .uploaded(outcome)
@@ -151,6 +167,10 @@ extension Item {
                 return .uploaded(UploadOutcome(etag: serverFile.etag, date: serverFile.date, size: serverFile.size, error: .success))
             case .some(false):
                 break
+        }
+
+        guard savesCopy else {
+            return .conflict
         }
 
         let localDate = (try? FileManager.default.attributesOfItem(atPath: localFile.path))?[.modificationDate] as? Date
@@ -270,6 +290,10 @@ extension Item {
     }
 
     private func lookUpServerFile(at remotePath: String) async -> ServerFileLookup {
+        await Self.lookUpServerFile(at: remotePath, account: account, remoteInterface: remoteInterface, logger: logger)
+    }
+
+    static func lookUpServerFile(at remotePath: String, account: Account, remoteInterface: RemoteInterface, logger: FileProviderLogger) async -> ServerFileLookup {
         let (_, files, _, error) = await remoteInterface.enumerate(
             remotePath: remotePath,
             depth: .target,
@@ -284,15 +308,15 @@ extension Item {
             return .missing
         }
         guard error == .success else {
-            logger.error("Could not look up the file on the server.", [.item: itemIdentifier, .url: remotePath, .error: error])
+            logger.error("Could not look up the file on the server.", [.url: remotePath, .error: error])
             if let lookupError = error.fileProviderError, [.serverUnreachable, .notAuthenticated].contains(lookupError.code) {
                 return .failed(lookupError)
             }
-            return .failed(Self.retryableConflictError(error.errorDescription))
+            return .failed(retryableConflictError(error.errorDescription))
         }
         guard files.count == 1, let file = files.first, file.fullUrlMatches(remotePath), !file.directory else {
-            logger.error("The lookup did not return exactly the requested file.", [.item: itemIdentifier, .url: remotePath])
-            return .failed(Self.retryableConflictError("The server did not return the requested file."))
+            logger.error("The lookup did not return exactly the requested file.", [.url: remotePath])
+            return .failed(retryableConflictError("The server did not return the requested file."))
         }
         return .found(file)
     }

@@ -23,10 +23,13 @@ final class ItemConflictTests: NextcloudFileProviderKitTestCase {
     var remoteItem: MockRemoteItem!
     var remoteInterface: MockRemoteInterface!
     var editedFile: URL!
+    /// An in-memory database is emptied as soon as no instance of it is open.
+    private var keepAliveRealm: Realm?
 
     override func setUp() async throws {
         try await super.setUp()
         Realm.Configuration.defaultConfiguration.inMemoryIdentifier = name
+        keepAliveRealm = Self.dbManager.ncDatabase()
 
         rootItem = MockRemoteItem.rootItem(account: Self.account)
         remoteItem = makeRemoteItem(name: "report.txt", in: rootItem)
@@ -38,6 +41,7 @@ final class ItemConflictTests: NextcloudFileProviderKitTestCase {
     }
 
     override func tearDown() async throws {
+        keepAliveRealm = nil
         try? FileManager.default.removeItem(at: editedFile)
         try await super.tearDown()
     }
@@ -337,6 +341,127 @@ final class ItemConflictTests: NextcloudFileProviderKitTestCase {
 
         XCTAssertFalse(headers.isEmpty)
         XCTAssertTrue(headers.allSatisfy { $0["If-Match"] == nil && $0["If-None-Match"] == nil && $0["If"] == nil })
+    }
+
+    // MARK: - Files locked by an open Office document
+
+    private let token = "files_lock/test-token"
+
+    /// Create the "~$" file Word puts next to an open document, which locks the document on the server.
+    private func openInWord() async {
+        remoteInterface.lockUnlockResult = NKLock(
+            owner: Self.account.id, ownerEditor: "", ownerType: .token, ownerDisplayName: "",
+            time: nil, timeOut: nil, token: token, etag: "etag-after-lock"
+        )
+        let lockFile = SendableItemMetadata(ocId: "lock-file", fileName: "~$report.docx", account: Self.account)
+        _ = await Item.createLockFile(
+            basedOn: Item(metadata: lockFile, parentItemIdentifier: .rootContainer, account: Self.account, remoteInterface: remoteInterface, dbManager: Self.dbManager),
+            parentItemIdentifier: .rootContainer,
+            parentItemRemotePath: Self.account.davFilesUrl,
+            progress: Progress(),
+            account: Self.account,
+            remoteInterface: remoteInterface,
+            dbManager: Self.dbManager,
+            log: FileProviderLogMock()
+        )
+    }
+
+    private func addDocument() -> (MockRemoteItem, SendableItemMetadata) {
+        let document = makeRemoteItem(name: "report.docx", in: rootItem)
+        return (document, addRow(for: document))
+    }
+
+    private func row(_ metadata: SendableItemMetadata) throws -> SendableItemMetadata {
+        try XCTUnwrap(Self.dbManager.itemMetadata(ocId: metadata.ocId))
+    }
+
+    func testSaveOfLockedDocumentIsUploadedOnce() async throws {
+        let (document, metadata) = addDocument()
+        await openInWord()
+        let locked = try row(metadata)
+        XCTAssertEqual(locked.lockToken, token)
+        XCTAssertEqual(locked.etag, "etag-after-lock")
+
+        let (item, error) = await edit(locked)
+
+        XCTAssertNil(error)
+        XCTAssertNotNil(item)
+        XCTAssertEqual(document.data, macEdit)
+        XCTAssertEqual(remoteInterface.uploadCalls.count, 1)
+        XCTAssertTrue(copies.isEmpty)
+    }
+
+    func testServerEditFromBeforeTheLockIsNotOverwritten() async throws {
+        let (document, metadata) = addDocument()
+        changeOnServer(document, to: serverEdit)
+        await openInWord()
+        let locked = try row(metadata)
+        XCTAssertEqual(locked.lockToken, token)
+        XCTAssertEqual(locked.etag, "v1", "The new etag would hide the server's edit.")
+
+        let (item, error) = await edit(locked)
+
+        XCTAssertNil(error)
+        XCTAssertEqual(item?.shouldFetchContent, true)
+        XCTAssertEqual(document.data, serverEdit)
+        XCTAssertEqual(copies.map(\.data), [macEdit])
+        XCTAssertEqual(try row(metadata).lockToken, token, "The document is still open and locked.")
+    }
+
+    func testServerEditFromBeforeTheLockIsStillFetched() async throws {
+        let (document, metadata) = addDocument()
+        changeOnServer(document, to: serverEdit)
+        await openInWord()
+        XCTAssertEqual(try row(metadata).lockToken, token)
+
+        _ = await Enumerator.readServerUrl(
+            Self.account.davFilesUrl, account: Self.account, remoteInterface: remoteInterface,
+            dbManager: Self.dbManager, depth: .targetAndDirectChildren, log: FileProviderLogMock()
+        )
+
+        let updated = try row(metadata)
+        XCTAssertNotEqual(updated.fileProviderContentVersion ?? updated.etag, "v1")
+        XCTAssertEqual(updated.lockToken, token)
+    }
+
+    func testChangedEtagOfLockedDocumentIsNoConflict() async throws {
+        let (document, metadata) = addDocument()
+        await openInWord()
+        document.versionIdentifier = "etag-after-tag"
+
+        let (_, error) = try await edit(row(metadata))
+
+        XCTAssertNil(error)
+        XCTAssertEqual(document.data, macEdit)
+        XCTAssertTrue(copies.isEmpty)
+        XCTAssertNotNil(remoteInterface.lastUploadIfHeader, "The repeated upload needs the token too.")
+    }
+
+    func testSaveAfterTheLockEndedOnTheServer() async throws {
+        let (document, metadata) = addDocument()
+        await openInWord()
+        document.locked = false
+
+        let (_, error) = try await edit(row(metadata))
+
+        XCTAssertNil(error)
+        XCTAssertEqual(document.data, macEdit)
+        XCTAssertTrue(copies.isEmpty)
+    }
+
+    func testAppThatHandlesConflictsGetsTheErrorForLockedDocument() async throws {
+        guard #available(macOS 26.0, *) else {
+            throw XCTSkip("Requires macOS 26")
+        }
+        let (document, metadata) = addDocument()
+        changeOnServer(document, to: serverEdit)
+        await openInWord()
+
+        let (_, error) = try await edit(row(metadata), options: .failOnConflict)
+
+        XCTAssertEqual((error as? NSFileProviderError)?.code, .localVersionConflictingWithServer)
+        XCTAssertEqual(document.data, serverEdit)
+        XCTAssertTrue(copies.isEmpty)
     }
 
     func testCopyNames() throws {

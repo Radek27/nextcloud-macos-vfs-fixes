@@ -245,7 +245,7 @@ struct StreamingChunkedUploadTests {
         #expect(moveHeaders["Overwrite"] == "F")
     }
 
-    @Test("A lock token goes with every request")
+    @Test("A lock token goes with every request, and the etag joins it on the final MOVE")
     func lockTokenOnEveryRequest() async throws {
         let transport = FakeChunkTransport()
         let lockHeader = "<https://cloud.example.com/f> (<opaquelocktoken:t>)"
@@ -261,7 +261,7 @@ struct StreamingChunkedUploadTests {
         }
         let moveHeaders = try #require(transport.moveHeaders)
         #expect(moveHeaders["If-Match"] == nil)
-        #expect(moveHeaders["If"] == lockHeader)
+        #expect(moveHeaders["If"] == "<https://cloud.example.com/f> (<opaquelocktoken:t> [\"etag\"])")
         #expect(moveHeaders["OC-Total-Length"] == "35")
         #expect(moveHeaders["X-OC-MTime"] == "2000.0")
         #expect(moveHeaders["X-OC-CTime"] == "1000.0")

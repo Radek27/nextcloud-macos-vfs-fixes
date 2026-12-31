@@ -134,6 +134,20 @@ extension Item {
             if let lock {
                 logger.info("Locked file and received lock, will update target item.", [.name: targetFileName, .lock: lock])
 
+                // The new etag also covers a change made on the server before the lock that this Mac has not seen.
+                // Storing it then would hide that change for good and let the next save overwrite it. From here on
+                // nobody else can write, so what the server has now is what was locked.
+                var contentIsKnown = false
+                if lock.etag != nil,
+                   let known = dbManager.itemMetadatas.where({ $0.fileName.equals(targetFileName) }).where({ $0.serverUrl.equals(parentItemRemotePath) }).first.map({ SendableItemMetadata(value: $0) }),
+                   case let .found(serverFile) = await lookUpServerFile(at: targetFileRemotePath, account: account, remoteInterface: remoteInterface, logger: logger)
+                {
+                    contentIsKnown = hasUnchangedContent(serverFile, comparedTo: known)
+                    if !contentIsKnown {
+                        logger.info("The file changed on the server before it was locked. Keeping the known etag so that the change is fetched.", [.name: targetFileName])
+                    }
+                }
+
                 if let targetMetadata = dbManager.itemMetadatas.where({ $0.fileName.equals(targetFileName) }).where({ $0.serverUrl.equals(parentItemRemotePath) }).first {
                     try dbManager.ncDatabase().write {
                         targetMetadata.lock = true
@@ -143,7 +157,7 @@ extension Item {
                         targetMetadata.lockOwnerType = lock.ownerType.rawValue
                         targetMetadata.lockTime = lock.time
                         targetMetadata.lockTimeOut = lock.timeOut
-                        if let etag = lock.etag {
+                        if contentIsKnown, let etag = lock.etag {
                             // LOCK changes server metadata, not file bytes. Keep the content version
                             // File Provider already knows while adopting the lock response's etag.
                             if targetMetadata.fileProviderContentVersion == nil {

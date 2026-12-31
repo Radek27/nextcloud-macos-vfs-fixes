@@ -928,6 +928,13 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
         if enforcesUploadPreconditions {
             let existingItem = parent.children.first { $0.remotePath == remotePath }
             let ifMatch = options.customHeader?["If-Match"]
+            if existingItem?.locked == true, options.customHeader?["If"] == nil {
+                return (account.ncKitAccount, nil, nil, nil, 0, nil, NKError(statusCode: 423, fallbackDescription: "Locked"))
+            }
+            if existingItem?.locked == false, options.customHeader?["If"] != nil {
+                // The token of a lock that is gone.
+                return (account.ncKitAccount, nil, nil, nil, 0, nil, NKError(statusCode: 412, fallbackDescription: "Precondition Failed"))
+            }
             let etagDiffers = ifMatch != nil && ifMatch != existingItem.map { "\"\($0.versionIdentifier)\"" }
             let mustNotExist = options.customHeader?["If-None-Match"] == "*" && existingItem != nil
             if etagDiffers || mustNotExist {

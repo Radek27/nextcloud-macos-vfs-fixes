@@ -323,13 +323,13 @@ public extension Item {
         }
         metadata = updatedMetadata
 
-        var headers = [String: String]()
+        var lockHeaders = [String: String]()
         if let token = metadata.lockToken {
             // Percent-encode the tagged URL: HTTP header values must be ASCII, and a raw
             // non-ASCII path (e.g. "Nákup") stops the server from seeing the token, so
             // our own lock rejects the upload with 423. Same as upstream master.
             let lockToken = token.hasPrefix("opaquelocktoken:") ? token : "opaquelocktoken:\(token)"
-            headers["If"] = "<\(remotePath.urlEncoded ?? remotePath)> (<\(lockToken)>)"
+            lockHeaders["If"] = "<\(remotePath.urlEncoded ?? remotePath)> (<\(lockToken)>)"
         }
 
         // Without a precondition the PUT silently overwrites a server copy that changed since the edited version was
@@ -366,12 +366,12 @@ public extension Item {
         // last writer still wins.
         let isInsideFolderModeApp = BundleSync.folderModeAppRoot(of: remotePath, account: account, dbManager: dbManager) != nil
 
-        // A lock token is already an exclusive write precondition. Its acquisition also changes
-        // the server etag, while File Provider's base version intentionally remains the version the
-        // document was opened from. Do not combine that pre-lock etag with the current lock token.
-        // Without a lock token, keep using the etag as the optimistic-concurrency guard.
+        // A lock token keeps others from writing from now on, but says nothing about a change made on the server before
+        // the file was locked, so the etag is sent with it. Locking changes the etag too; `createLockFile` stores the
+        // new one only if the content is still the one we know.
+        var headers = lockHeaders
         let sentIfMatch = (nativeFailOnConflict || !isInsideFolderModeApp)
-            && !expectedEtag.isEmpty && metadata.lockToken == nil && !isKnownConflict
+            && !expectedEtag.isEmpty && !isKnownConflict
         if sentIfMatch {
             // Our stored etag is normalized (unquoted); Sabre/DAV compares If-Match
             // against the quoted resource ETag, so re-add the quotes.
@@ -414,13 +414,18 @@ public extension Item {
             ? UploadOutcome(error: NKError(statusCode: 412, fallbackDescription: "The file changed on the server."))
             : await performUpload(to: remotePath, headers: headers, uploadIdentifier: ocId)
 
-        if sentIfMatch || isKnownConflict, outcome.error.isPreconditionFailedError, !nativeFailOnConflict {
+        // With a lock token the 412 can also mean that the token is stale, so look closer even for apps that handle
+        // conflicts themselves.
+        var isConflict = (sentIfMatch || isKnownConflict) && outcome.error.isPreconditionFailedError
+        if isConflict, !nativeFailOnConflict || metadata.lockToken != nil {
             logger.info("The file on the server is not the version that was edited.", [.item: itemIdentifier, .name: filename])
             let resolution = await resolveUploadConflict(
                 localFile: newContents,
                 remotePath: remotePath,
                 metadata: metadata,
                 editsPresentedVersion: editsPresentedVersion && !isKnownConflict,
+                lockHeaders: lockHeaders,
+                savesCopy: !nativeFailOnConflict,
                 modificationDate: newContentModificationDate,
                 domain: domain,
                 progress: progress,
@@ -430,6 +435,10 @@ public extension Item {
             switch resolution {
                 case let .uploaded(newOutcome):
                     outcome = newOutcome
+                    isConflict = false
+
+                case .conflict:
+                    break
 
                 case let .savedAsCopy(item):
                     progress.completedUnitCount = progress.totalUnitCount
@@ -469,7 +478,7 @@ public extension Item {
 
             // The app asked to handle conflicts itself. Do not commit the rejected upload; re-enumerate so the
             // server's newer version is fetched.
-            if nativeFailOnConflict, sentIfMatch || isKnownConflict, error.isPreconditionFailedError, #available(macOS 26.0, *) {
+            if nativeFailOnConflict, isConflict, #available(macOS 26.0, *) {
                 logger.error("Upload rejected: the file changed on the server since the last sync.", [.item: itemIdentifier, .name: filename])
                 metadata.lockToken = nil
                 metadata.status = Status.uploadError.rawValue

@@ -529,9 +529,13 @@ func streamChunkedUpload(
     }
     // On a MOVE the server applies `If-Match` and `If-None-Match` to the source, the assembled chunks, so `If-Match`
     // always fails there. An `If` list tagged with the destination and `Overwrite: F` check the destination instead.
-    // A lock token (already in `If`) guards the destination by itself.
-    if let ifMatch, moveHeaders["If"] == nil {
-        moveHeaders["If"] = "<\(destinationUrl.urlEncoded ?? destinationUrl)> ([\(ifMatch)])"
+    // A lock token is already in such a list, `<url> (<token>)`. Both conditions have to hold, so the etag joins it.
+    if let ifMatch {
+        if let lockCondition = moveHeaders["If"], lockCondition.hasSuffix(")") {
+            moveHeaders["If"] = lockCondition.dropLast() + " [\(ifMatch)])"
+        } else {
+            moveHeaders["If"] = "<\(destinationUrl.urlEncoded ?? destinationUrl)> ([\(ifMatch)])"
+        }
     }
     if ifNoneMatch != nil {
         moveHeaders["Overwrite"] = "F"

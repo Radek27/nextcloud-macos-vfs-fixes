@@ -517,9 +517,7 @@ final class ItemModifyTests: NextcloudFileProviderKitTestCase {
         )
 
         XCTAssertNil(modifiedItem)
-        // The lock token is the upload precondition, so the pre-lock base etag is not
-        // also sent as If-Match. A 412 therefore keeps its stale-lock meaning.
-        XCTAssertNil(remoteInterface.lastUploadIfMatchHeader)
+        // The content on the server is unchanged, so the 412 is about the token and not a conflict.
         XCTAssertEqual((error as? NSFileProviderError)?.code, .cannotSynchronize)
         let updatedMetadata = Self.dbManager.itemMetadata(ocId: itemMetadata.ocId)
         XCTAssertNil(updatedMetadata?.lockToken, "Stale lock token must be cleared on 412.")
@@ -578,9 +576,9 @@ final class ItemModifyTests: NextcloudFileProviderKitTestCase {
 
     /// The server changes the etag while acquiring an exclusive token lock, but
     /// File Provider correctly supplies the version from which the document was
-    /// opened. The token must be the only write precondition for that owner upload;
-    /// combining it with the pre-lock etag would reject the first save.
-    func testModifyWithLockTokenDoesNotPassPreLockIfMatch() async throws {
+    /// opened. The upload must carry the token and the etag from after the lock; the
+    /// pre-lock etag would reject the first save.
+    func testModifyWithLockTokenPassesEtagFromAfterTheLock() async throws {
         let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
 
         var itemMetadata = remoteItem.toItemMetadata(account: Self.account)
@@ -628,7 +626,7 @@ final class ItemModifyTests: NextcloudFileProviderKitTestCase {
 
         XCTAssertNil(error)
         XCTAssertNotNil(modifiedItem)
-        XCTAssertNil(remoteInterface.lastUploadIfMatchHeader)
+        XCTAssertEqual(remoteInterface.lastUploadIfMatchHeader, "\"etag-after-lock\"")
         XCTAssertEqual(
             remoteInterface.lastUploadIfHeader,
             "<\(remoteItem.remotePath.urlEncoded!)> (<opaquelocktoken:files_lock/test-token>)"

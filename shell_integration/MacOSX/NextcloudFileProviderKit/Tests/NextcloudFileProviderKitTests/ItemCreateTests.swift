@@ -980,6 +980,8 @@ final class ItemCreateTests: NextcloudFileProviderKitTestCase {
         )
         targetMetadata.serverUrl += "/folder"
         targetMetadata.etag = "etag-before-lock"
+        targetMetadata.size = Int64(targetRemote.data?.count ?? 0)
+        targetMetadata.date = targetRemote.modificationDate
         targetMetadata.downloaded = true
         targetMetadata.syncTime = Date(timeIntervalSince1970: 1)
         Self.dbManager.addItemMetadata(targetMetadata)
