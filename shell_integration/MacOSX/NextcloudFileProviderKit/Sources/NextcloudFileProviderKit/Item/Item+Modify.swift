@@ -62,10 +62,13 @@ public extension Item {
         return .success
     }
 
+    /// - Parameter hasNewContents: Whether the contents are uploaded to the new place next. The item then counts as moved
+    ///   also when it was deleted on the server, as an edit wins over a deletion.
     func move(
         newFileName: String,
         newParentItemIdentifier: NSFileProviderItemIdentifier,
         newParentItemRemotePath: String,
+        hasNewContents: Bool = false,
         domain: NSFileProviderDomain? = nil,
         progress: Progress,
         dbManager: FilesDatabaseManager
@@ -103,10 +106,27 @@ public extension Item {
             taskHandler: registerTask
         )
 
+        func renameStoredItem() -> SendableItemMetadata? {
+            if contentType.conforms(to: .directory) {
+                _ = dbManager.renameDirectoryAndPropagateToChildren(
+                    ocId: ocId,
+                    newServerUrl: newParentItemRemotePath,
+                    newFileName: newFileName
+                )
+            } else {
+                dbManager.renameItemMetadata(
+                    ocId: ocId,
+                    newServerUrl: newParentItemRemotePath,
+                    newFileName: newFileName
+                )
+            }
+            return dbManager.itemMetadata(ocId: ocId)
+        }
+
         let newMetadata: SendableItemMetadata
-        if moveError.isPreconditionFailedError {
+        if moveError.isPreconditionFailedError || (hasNewContents && moveError.isNotFoundError) {
             logger.info(
-                "Checking the move after the server reported a precondition failure.",
+                "Checking the move after the server refused it.",
                 [.item: itemIdentifier, .url: newRemotePath, .error: moveError]
             )
             do {
@@ -125,7 +145,18 @@ public extension Item {
                 }
                 logger.info("Reconciled the completed move.", [.item: itemIdentifier, .url: newRemotePath])
             } catch {
-                return (nil, error)
+                guard hasNewContents, (error as? NSFileProviderError)?.code == .cannotSynchronize else {
+                    return (nil, error)
+                }
+                if let recoveryError = await prepareUploadAfterRefusedMove(moveError, from: oldRemotePath, to: newRemotePath, domain: domain, dbManager: dbManager) {
+                    logger.error("Could not move the edited item.", [.item: itemIdentifier, .url: newRemotePath, .error: recoveryError])
+                    return (nil, recoveryError)
+                }
+                guard let storedMetadata = renameStoredItem() else {
+                    logger.error("Could not acquire the edited item's metadata.", [.item: itemIdentifier])
+                    return (nil, NSFileProviderError(.cannotSynchronize))
+                }
+                newMetadata = storedMetadata
             }
         } else {
             guard moveError == .success else {
@@ -152,21 +183,7 @@ public extension Item {
                 ))
             }
 
-            if contentType.conforms(to: .directory) {
-                _ = dbManager.renameDirectoryAndPropagateToChildren(
-                    ocId: ocId,
-                    newServerUrl: newParentItemRemotePath,
-                    newFileName: newFileName
-                )
-            } else {
-                dbManager.renameItemMetadata(
-                    ocId: ocId,
-                    newServerUrl: newParentItemRemotePath,
-                    newFileName: newFileName
-                )
-            }
-
-            guard let storedMetadata = dbManager.itemMetadata(ocId: ocId) else {
+            guard let storedMetadata = renameStoredItem() else {
                 logger.error("Could not acquire the moved item's metadata.", [.item: itemIdentifier])
                 return (
                     nil,
@@ -990,6 +1007,7 @@ public extension Item {
                     newFileName: itemTarget.filename,
                     newParentItemIdentifier: newParentItemIdentifier,
                     newParentItemRemotePath: newParentItemRemoteUrl,
+                    hasNewContents: changedFields.contains(.contents) && newContents != nil && (syncsBundle || !isFolder),
                     domain: domain,
                     progress: progress,
                     dbManager: dbManager
@@ -1088,7 +1106,7 @@ public extension Item {
                     Self.signalWorkingSet(domain: domain)
                     return (nil, NSFileProviderError(.cannotSynchronize))
                 }
-                return (nil, outcome.error.fileProviderError ?? NSFileProviderError(.cannotSynchronize))
+                return (nil, outcome.error.transientItemError ?? outcome.error.fileProviderError ?? NSFileProviderError(.cannotSynchronize))
             }
             if let copyError {
                 return (nil, copyError)

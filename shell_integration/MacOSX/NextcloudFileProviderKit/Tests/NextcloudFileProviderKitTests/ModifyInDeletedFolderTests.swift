@@ -346,4 +346,156 @@ final class ModifyInDeletedFolderTests: NextcloudFileProviderKitTestCase {
         XCTAssertNil(retryError)
         XCTAssertEqual(onServer("folder/a.txt")?.data, edited)
     }
+
+    // MARK: - Edits together with a rename or move
+
+    private let root = NSFileProviderItemIdentifier.rootContainer.rawValue
+
+    /// Reported as missing, the system would delete the edited item.
+    func testEditedAndRenamedItemDeletedOnTheServerIsUploadedAgain() async throws {
+        let file = add("a.txt", to: rootItem)
+        let bundle = add("P.rtfd", to: rootItem, directory: true)
+        rootItem.children = []
+
+        let (item, error) = try await modify(file, in: root, named: "b.txt", contents: editedFile())
+        XCTAssertNil(error)
+        XCTAssertEqual(item?.filename, "b.txt")
+        XCTAssertEqual(item?.itemIdentifier.rawValue, "id-a.txt")
+        XCTAssertEqual(onServer("b.txt")?.data, edited)
+        XCTAssertEqual(Self.dbManager.itemMetadata(ocId: "id-a.txt")?.fileName, "b.txt")
+
+        let (_, bundleError) = try await modify(bundle, in: root, named: "Q.rtfd", contents: editedBundle())
+        XCTAssertNil(bundleError)
+        XCTAssertEqual(onServer("Q.rtfd/TXT.rtf")?.data, edited)
+        XCTAssertEqual(Set(rootItem.children.map(\.name)), ["b.txt", "Q.rtfd"])
+    }
+
+    func testEditedAndMovedItemDeletedOnTheServerIsUploadedAgain() async throws {
+        let target = add("target", to: rootItem, directory: true)
+        let folder = add("folder", to: rootItem, directory: true)
+        let file = add("a.txt", to: folder)
+        let bundle = add("P.rtfd", to: folder, directory: true)
+        rootItem.children = [target]
+
+        for (item, contents) in try [(file, editedFile()), (bundle, editedBundle())] {
+            let (_, error) = try await modify(item, in: "id-folder", to: "id-target", contents: contents)
+            XCTAssertNil(error, item.name)
+        }
+        XCTAssertEqual(onServer("target/a.txt")?.data, edited)
+        XCTAssertEqual(onServer("target/P.rtfd/TXT.rtf")?.data, edited)
+        XCTAssertEqual(rootItem.children.map(\.name), ["target"])
+    }
+
+    func testEditedAndRenamedFileIsUploadedIntoTheFolderCreatedAgain() async throws {
+        let folder = add("folder", to: rootItem, directory: true)
+        let file = add("a.txt", to: folder)
+        rootItem.children = []
+
+        let (_, error) = try await modify(file, in: "id-folder", named: "b.txt", contents: editedFile())
+
+        XCTAssertNil(error)
+        XCTAssertEqual(onServer("folder/b.txt")?.data, edited)
+        XCTAssertEqual(onServer("folder")?.children.count, 1)
+    }
+
+    /// With a lock token the server answers 412 instead of 404.
+    func testEditedAndRenamedFileWithALockTokenIsUploadedAgain() async throws {
+        let file = add("a.txt", to: rootItem)
+        var row = try XCTUnwrap(Self.dbManager.itemMetadata(ocId: file.identifier))
+        row.lockToken = "token"
+        Self.dbManager.addItemMetadata(row)
+        rootItem.children = []
+
+        let (_, error) = try await modify(file, in: root, named: "b.txt", contents: editedFile())
+
+        XCTAssertNotNil(remoteInterface.lastMoveIfHeader)
+        XCTAssertNil(error)
+        XCTAssertEqual(onServer("b.txt")?.data, edited)
+    }
+
+    /// The first try fails, and the one after a scan has learned the new place renames the file there.
+    func testEditedAndRenamedFileMovedOnTheServerIsRetriedThere() async throws {
+        let target = add("target", to: rootItem, directory: true)
+        let file = add("a.txt", to: rootItem)
+        try await moveOnServer(file, to: "target/a.txt")
+
+        let (_, error) = try await modify(file, in: root, named: "b.txt", contents: editedFile())
+        XCTAssertEqual(error?.domain, NSCocoaErrorDomain)
+        XCTAssertEqual(rootItem.children.map(\.name), ["target"])
+
+        try await scan(target)
+        let (_, retryError) = try await modify(file, in: "id-target", named: "b.txt", contents: editedFile())
+        XCTAssertNil(retryError)
+        XCTAssertEqual(target.children.map(\.name), ["b.txt"])
+        XCTAssertEqual(onServer("target/b.txt")?.data, edited)
+    }
+
+    /// The answer to the first move was lost, so the system repeats a move that is already done.
+    func testEditedFileAlreadyRenamedOnTheServerIsUploaded() async throws {
+        let file = add("a.txt", to: rootItem)
+        try await moveOnServer(file, to: "b.txt")
+
+        let (_, error) = try await modify(file, in: root, named: "b.txt", contents: editedFile())
+
+        XCTAssertNil(error)
+        XCTAssertEqual(rootItem.children.map(\.name), ["b.txt"])
+        XCTAssertEqual(onServer("b.txt")?.data, edited)
+    }
+
+    func testEditedAndRenamedFileDoesNotReplaceAnotherItem() async throws {
+        let file = add("a.txt", to: rootItem)
+        let other = add("b.txt", to: rootItem)
+        rootItem.children = [other]
+
+        let (_, error) = try await modify(file, in: root, named: "b.txt", contents: editedFile())
+
+        XCTAssertEqual((error as? NSFileProviderError)?.code, .filenameCollision)
+        XCTAssertEqual(onServer("b.txt")?.data, Data("original".utf8))
+        XCTAssertEqual(Self.dbManager.itemMetadata(ocId: "id-a.txt")?.fileName, "a.txt")
+    }
+
+    func testEditAndRenameAreRetriedWhenTheSearchOrUploadFails() async throws {
+        let file = add("a.txt", to: rootItem)
+        rootItem.children = []
+        remoteInterface.fileSearchError = NKError(statusCode: 500, fallbackDescription: "Error")
+        let (_, searchError) = try await modify(file, in: root, named: "b.txt", contents: editedFile())
+        XCTAssertEqual(searchError?.domain, NSCocoaErrorDomain)
+        XCTAssertTrue(rootItem.children.isEmpty)
+
+        remoteInterface.fileSearchError = nil
+        remoteInterface.uploadError = NKError(statusCode: 423, fallbackDescription: "Locked")
+        let (_, uploadError) = try await modify(file, in: root, named: "b.txt", contents: editedFile())
+        XCTAssertEqual(uploadError?.domain, NSCocoaErrorDomain)
+
+        // A scan between the tries must keep the row, or the system would delete the edited file.
+        try await scan(rootItem)
+        remoteInterface.uploadError = nil
+        let (_, error) = try await modify(file, in: root, named: "b.txt", contents: editedFile())
+        XCTAssertNil(error)
+        XCTAssertEqual(onServer("b.txt")?.data, edited)
+    }
+
+    func testEditAndRenameAreRetriedWhenTheOldPlaceCannotBeLookedUp() async throws {
+        let file = add("a.txt", to: rootItem)
+        rootItem.children = []
+        remoteInterface.enumerateErrorBySuffix = ["/a.txt": NKError(statusCode: 503, fallbackDescription: "Unavailable")]
+
+        let (_, error) = try await modify(file, in: root, named: "b.txt", contents: editedFile())
+
+        XCTAssertNotNil(error)
+        XCTAssertNotEqual((error as? NSFileProviderError)?.code, .noSuchItem)
+        XCTAssertNotEqual((error as? NSFileProviderError)?.code, .cannotSynchronize)
+        XCTAssertTrue(rootItem.children.isEmpty)
+    }
+
+    /// Nothing is lost without an edit, so the deletion on the server wins.
+    func testRenameAloneDoesNotBringADeletedFileBack() async throws {
+        let file = add("a.txt", to: rootItem)
+        rootItem.children = []
+
+        let (_, error) = try await modify(file, in: root, named: "b.txt")
+
+        XCTAssertEqual((error as? NSFileProviderError)?.code, .noSuchItem)
+        XCTAssertTrue(rootItem.children.isEmpty)
+    }
 }

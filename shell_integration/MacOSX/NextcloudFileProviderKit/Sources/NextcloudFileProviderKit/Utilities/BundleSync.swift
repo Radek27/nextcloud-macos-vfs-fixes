@@ -310,7 +310,7 @@ public enum BundleSync {
                 case .folder:
                     let (existing, error) = await readManifest(at: copyPath, account: account, remoteInterface: remoteInterface)
                     guard error == .success else {
-                        return error.fileProviderError ?? NSFileProviderError(.cannotSynchronize)
+                        return error.transientItemError ?? error.fileProviderError ?? NSFileProviderError(.cannotSynchronize)
                     }
                     if let existing, existing.hasSameContent(as: local) {
                         logger.info("The conflict copy is already on the server.", [.url: copyPath])
@@ -327,6 +327,9 @@ public enum BundleSync {
                         continue
                     }
                     logger.error("Could not upload the conflict copy.", [.url: copyPath, .error: error])
+                    if let transientError = error.transientItemError {
+                        return transientError
+                    }
                     // The bundle itself is still there, so never report it as missing.
                     guard !error.isNotFoundError, let fileProviderError = error.fileProviderError else {
                         return NSFileProviderError(.cannotSynchronize)

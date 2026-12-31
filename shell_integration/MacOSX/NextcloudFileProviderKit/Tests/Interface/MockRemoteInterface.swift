@@ -1171,7 +1171,9 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
 
         guard let sourceItem = item(remotePath: remotePathSource, account: account.ncKitAccount) else {
             print("Could not get item for remote path source\(remotePathSource)")
-            return (account.ncKitAccount, nil, .urlError)
+            // Like the server, which checks a lock token before it looks for the source.
+            let status = lastMoveIfHeader == nil ? 404 : 412
+            return (account.ncKitAccount, nil, NKError(statusCode: status, fallbackDescription: "Not found"))
         }
 
         guard !isRestoreFromTrash || sourceItem.trashbinOriginalLocation != nil else {

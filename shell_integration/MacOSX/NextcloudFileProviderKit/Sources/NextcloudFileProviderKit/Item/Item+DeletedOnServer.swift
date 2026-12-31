@@ -85,6 +85,48 @@ extension Item {
     }
 
     ///
+    /// Get the server ready for an edited item that could not be renamed or moved because it was deleted there.
+    ///
+    /// - Returns: The error for the system, `nil` if the item can be uploaded to its new place. It is never `noSuchItem`,
+    ///   for which the system would delete the edited item.
+    ///
+    func prepareUploadAfterRefusedMove(
+        _ moveError: NKError, from oldPath: String, to newPath: String, domain: NSFileProviderDomain?, dbManager: FilesDatabaseManager
+    ) async -> Error? {
+        switch await Self.lookUpServerFile(at: oldPath, account: account, remoteInterface: remoteInterface, logger: logger) {
+            case .missing:
+                break
+            case .found, .folder:
+                return moveError.isNotFoundError
+                    ? Self.retryableConflictError(moveError.errorDescription)
+                    : NSFileProviderError(.cannotSynchronize)
+            case let .failed(error):
+                return error
+        }
+
+        switch await prepareUploadAfterDeletion(to: newPath, dbManager: dbManager) {
+            case .ready:
+                logger.info("The item is gone from the server. Uploading the edited version to its new place.", [.item: itemIdentifier, .url: newPath])
+                // Folders created again have new identifiers.
+                Self.signalWorkingSet(domain: domain)
+                return nil
+            case .notDeleted:
+                // Another item has the new name.
+                return await NKError(errorCode: 405, errorDescription: "").fileProviderError(
+                    handlingCollisionAgainstItemInRemotePath: newPath,
+                    dbManager: dbManager,
+                    remoteInterface: remoteInterface,
+                    log: logger.log
+                )
+            case .moved:
+                Self.signalWorkingSet(domain: domain)
+                return Self.movedOnServerError
+            case let .failed(error):
+                return error
+        }
+    }
+
+    ///
     /// Create a folder, trying again a few times while the server has it locked.
     ///
     /// When several items of one deleted folder were edited, they create it at the same time and the server may refuse

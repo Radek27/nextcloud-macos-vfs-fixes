@@ -155,6 +155,39 @@ final class BundleConflictTests: NextcloudFileProviderKitTestCase {
         XCTAssertEqual(copies, [])
     }
 
+    /// The system never repeats an upload refused with `cannotSynchronize`.
+    func testUploadIsRetriedWhileTheServerHasAFileLocked() async throws {
+        let item = try await createNote()
+        try editLocally("a.txt", "Mac")
+        remoteInterface.uploadInterceptor = { _ in NKError(statusCode: 423, fallbackDescription: "Locked") }
+
+        let (_, error) = await save(item)
+        XCTAssertEqual((error as NSError?)?.domain, NSCocoaErrorDomain)
+
+        remoteInterface.uploadInterceptor = nil
+        let (_, retryError) = await save(item)
+        XCTAssertNil(retryError)
+        XCTAssertEqual(text("Note.rtfd/a.txt"), "Mac")
+        XCTAssertEqual(copies, [])
+    }
+
+    func testConflictCopyIsRetriedWhileTheServerHasItLocked() async throws {
+        let item = try await createNote()
+        try editOnServer("a.txt", "server")
+        try editLocally("a.txt", "Mac")
+        remoteInterface.uploadInterceptor = { _ in NKError(statusCode: 423, fallbackDescription: "Locked") }
+
+        let (_, error) = await save(item)
+        XCTAssertEqual((error as NSError?)?.domain, NSCocoaErrorDomain)
+        XCTAssertEqual(copies, [])
+
+        remoteInterface.uploadInterceptor = nil
+        let (_, retryError) = await save(item)
+        XCTAssertNil(retryError)
+        XCTAssertEqual(copies.count, 1)
+        XCTAssertEqual(text("Note.rtfd/a.txt"), "server")
+    }
+
     func testSameFileEditedOnBothSidesKeepsBoth() async throws {
         let item = try await createNote()
         try editOnServer("a.txt", "server")
