@@ -256,6 +256,15 @@ public extension Item {
 
         if sourceId == ocId, destinationId != ocId {
             logger.info("Confirmed the move destination is occupied by another item.", [.item: itemIdentifier, .url: destinationPath])
+            // The system can only resolve a collision when it knows with which item, for example when two names are
+            // swapped. Only an item the server just confirmed there is named: a cached one may be out of date.
+            if let occupant = dbManager.itemMetadata(ocId: destinationId), !occupant.deleted, occupant.hasSameRemotePath(as: destinationPath),
+               let occupyingItem = await Item.storedItem(
+                   identifier: .init(destinationId), account: account, remoteInterface: remoteInterface, dbManager: dbManager, log: logger.log
+               )
+            {
+                throw NSError.fileProviderErrorForCollision(with: occupyingItem)
+            }
             throw NSFileProviderError(.filenameCollision)
         }
         // A shared item can have the same identifier at both locations.

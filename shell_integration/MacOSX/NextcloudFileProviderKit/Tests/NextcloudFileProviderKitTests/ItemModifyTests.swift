@@ -927,6 +927,20 @@ final class ItemModifyTests: NextcloudFileProviderKitTestCase {
         )
     }
 
+    /// Swapping two names: the system has to be told which item holds the name to be able to move it out of the way.
+    func testMoveCollisionNamesTheItemTheServerConfirmed() async throws {
+        for isDirectory in [false, true] {
+            try await assertMove(
+                sourceIsDirectory: isDirectory,
+                hasCachedDestination: true,
+                destinationLookup: .listing("cached-destination-id"),
+                sourceLookup: .listing("source-id"),
+                collidingItem: "cached-destination-id",
+                expected: .failure(.filenameCollision)
+            )
+        }
+    }
+
     func testMoveReconcilesFolderAlreadyAtDestination() async throws {
         try await assertMove(
             sourceIsDirectory: true,
@@ -1111,6 +1125,7 @@ final class ItemModifyTests: NextcloudFileProviderKitTestCase {
         sourceLookup: MoveLookupResponse? = nil,
         cachedSourceNameDuringLookup: String? = nil,
         cancelProgressDuringSourceLookup: Bool = false,
+        collidingItem: String? = nil,
         expected: ExpectedMoveOutcome
     ) async throws {
         let host = UUID().uuidString.lowercased() + ".example.invalid"
@@ -1293,7 +1308,8 @@ final class ItemModifyTests: NextcloudFileProviderKitTestCase {
                 XCTAssertEqual((error as? NSFileProviderError)?.code, code)
                 if code == .filenameCollision {
                     let collision = try XCTUnwrap(error as NSError?)
-                    XCTAssertFalse(collision.userInfo.values.contains { $0 is any NSFileProviderItem })
+                    let items = collision.userInfo.values.compactMap { $0 as? any NSFileProviderItem }
+                    XCTAssertEqual(items.map(\.itemIdentifier.rawValue), collidingItem.map { [$0] } ?? [])
                 }
             case .cancelled:
                 XCTAssertNil(moved)
