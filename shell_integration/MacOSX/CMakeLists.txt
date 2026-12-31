@@ -197,8 +197,10 @@ if(APPLE)
             install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/Locked.icns
                 DESTINATION ${OWNCLOUD_OSX_BUNDLE}/Contents/Resources)
 
-            # File provider badge icon asset for bundles whose files are being uploaded one by one
-            install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/Uploading.icns
+            # File provider badge icon assets for bundles whose files are being uploaded one by one: one without progress
+            # and one for each step of the progress
+            file(GLOB UPLOADING_BADGES ${CMAKE_CURRENT_SOURCE_DIR}/Uploading*.icns)
+            install(FILES ${UPLOADING_BADGES}
                 DESTINATION ${OWNCLOUD_OSX_BUNDLE}/Contents/Resources)
         endif()
     endif()

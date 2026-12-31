@@ -178,8 +178,8 @@ public final class Item: NSObject, NSFileProviderItem, Sendable {
         }
 
         // Uploads inside a bundle held as a plain folder do not change the bundle's own etag.
-        if isUploadingBundle {
-            metadataVersionString += "|uploading"
+        if let bundleUploadStatus {
+            metadataVersionString += "|uploading\(bundleUploadStatus.percent.map(String.init) ?? "")"
         }
 
         let contentVersion = isPlainFolder ? Self.plainFolderContentVersion : metadata.fileProviderContentVersion ?? metadata.etag
@@ -283,10 +283,10 @@ public final class Item: NSObject, NSFileProviderItem, Sendable {
     }
 
     ///
-    /// Whether this is a bundle the system holds as a plain folder, with files being uploaded inside it.
+    /// The upload progress of a bundle the system holds as a plain folder, or `nil` if no files inside it are being uploaded.
     ///
-    var isUploadingBundle: Bool {
-        metadata.directory && BundleUploadTracker.shared.isUploading(ocId: metadata.ocId)
+    var bundleUploadStatus: BundleUploadTracker.Status? {
+        metadata.directory ? BundleUploadTracker.shared.status(ocId: metadata.ocId) : nil
     }
 
     public var isUploaded: Bool {

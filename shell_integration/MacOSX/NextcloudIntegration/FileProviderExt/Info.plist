@@ -60,6 +60,136 @@
 					<string>Uploading</string>
 				</dict>
 			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-0</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-0</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 0 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-10</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-10</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 10 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-20</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-20</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 20 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-30</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-30</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 30 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-40</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-40</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 40 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-50</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-50</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 50 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-60</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-60</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 60 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-70</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-70</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 70 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-80</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-80</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 80 percent</string>
+				</dict>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).FileProviderExt.uploading-90</string>
+				<key>BadgeImageType</key>
+				<string>$(OC_APPLICATION_REV_DOMAIN).decoration.uploading-90</string>
+				<key>Category</key>
+				<string>Badge</string>
+				<key>Label</key>
+				<dict>
+					<key>NSStringFormat</key>
+					<string>Uploading, 90 percent</string>
+				</dict>
+			</dict>
 		</array>
 		<key>NSExtensionFileProviderActions</key>
 		<array>

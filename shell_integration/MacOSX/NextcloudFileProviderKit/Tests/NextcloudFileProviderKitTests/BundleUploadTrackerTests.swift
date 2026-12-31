@@ -18,7 +18,7 @@ import XCTest
 ///
 final class BundleUploadTrackerTests: NextcloudFileProviderKitTestCase {
     private static let account = Account(user: "testUser", id: "testUserId", serverUrl: "https://mock.nc.com", password: "abcd")
-    private static let quietPeriod: TimeInterval = 0.2
+    private static let quietPeriod: Duration = .milliseconds(200)
 
     private var defaults: UserDefaults!
     private var suiteName: String!
@@ -54,7 +54,7 @@ final class BundleUploadTrackerTests: NextcloudFileProviderKitTestCase {
     }
 
     private func makeTracker() -> BundleUploadTracker {
-        BundleUploadTracker(quietPeriod: Self.quietPeriod, defaults: defaults)
+        BundleUploadTracker(quietPeriod: Self.quietPeriod, updateInterval: .milliseconds(10), defaults: defaults)
     }
 
     private func wait(until condition: () -> Bool) async -> Bool {
@@ -83,75 +83,146 @@ final class BundleUploadTrackerTests: NextcloudFileProviderKitTestCase {
 
     // MARK: - Tracker
 
+    private func begin(_ tracker: BundleUploadTracker, _ ocId: String = "bundle", bytes: Int64 = 100, progress: Progress = Progress(totalUnitCount: 100), remaining: Int64? = 1000, changes: Changes = Changes()) -> UUID {
+        tracker.begin(ocId: ocId, bytes: bytes, progress: progress, measure: { remaining }, onChange: changes.append)
+    }
+
     func testReportsTheStartAndTheEndOnce() async {
         let tracker = makeTracker()
         let changes = Changes()
 
-        tracker.begin(ocId: "bundle", onChange: changes.append)
-        tracker.begin(ocId: "bundle", onChange: changes.append)
-        XCTAssertTrue(tracker.isUploading(ocId: "bundle"))
-        XCTAssertFalse(tracker.isUploading(ocId: "other"))
-        XCTAssertEqual(changes.all, ["bundle"])
+        let first = begin(tracker, changes: changes)
+        let second = begin(tracker, changes: changes)
+        XCTAssertNotNil(tracker.status(ocId: "bundle"))
+        XCTAssertNil(tracker.status(ocId: "other"))
+        let isReported = await wait { changes.all.count == 1 }
+        XCTAssertTrue(isReported)
 
-        tracker.end(ocId: "bundle")
-        try? await Task.sleep(for: .seconds(Self.quietPeriod * 2))
-        XCTAssertTrue(tracker.isUploading(ocId: "bundle"), "one upload is still running")
+        tracker.end(ocId: "bundle", token: first, succeeded: false)
+        try? await Task.sleep(for: Self.quietPeriod * 2)
+        XCTAssertNotNil(tracker.status(ocId: "bundle"), "one upload is still running")
 
-        tracker.end(ocId: "bundle")
+        tracker.end(ocId: "bundle", token: second, succeeded: false)
         let isDone = await wait { changes.all.count == 2 }
         XCTAssertTrue(isDone)
-        XCTAssertFalse(tracker.isUploading(ocId: "bundle"))
+        XCTAssertNil(tracker.status(ocId: "bundle"))
     }
 
     func testAShortGapBetweenFilesIsNotAnEnd() async {
         let tracker = makeTracker()
-        let changes = Changes()
-
         for _ in 0 ..< 5 {
-            tracker.begin(ocId: "bundle", onChange: changes.append)
-            tracker.end(ocId: "bundle")
+            let token = begin(tracker)
+            tracker.end(ocId: "bundle", token: token, succeeded: true)
+            try? await Task.sleep(for: Self.quietPeriod / 4)
+            XCTAssertNotNil(tracker.status(ocId: "bundle"))
         }
-        XCTAssertTrue(tracker.isUploading(ocId: "bundle"))
-        XCTAssertEqual(changes.all.count, 1)
-
-        let isDone = await wait { !tracker.isUploading(ocId: "bundle") && changes.all.count == 2 }
+        let isDone = await wait { tracker.status(ocId: "bundle") == nil }
         XCTAssertTrue(isDone)
     }
 
-    func testAnEndWithoutAStartChangesNothing() {
+    func testProgressCountsFinishedAndRunningFiles() async {
         let tracker = makeTracker()
-        tracker.end(ocId: "bundle")
-        XCTAssertFalse(tracker.isUploading(ocId: "bundle"))
+        let changes = Changes()
+
+        // 1000 bytes to upload in all.
+        let finished = begin(tracker, bytes: 300, changes: changes)
+        let isEmpty = await wait { tracker.status(ocId: "bundle")?.percent == 0 }
+        XCTAssertTrue(isEmpty)
+
+        let progress = Progress(totalUnitCount: 10)
+        let running = begin(tracker, bytes: 400, progress: progress, changes: changes)
+        let failed = begin(tracker, bytes: 200, progress: progress, changes: changes)
+        tracker.end(ocId: "bundle", token: finished, succeeded: true)
+        tracker.end(ocId: "bundle", token: failed, succeeded: false)
+        let countsFinished = await wait { tracker.status(ocId: "bundle")?.percent == 30 }
+        XCTAssertTrue(countsFinished)
+
+        progress.completedUnitCount = 5
+        let countsRunning = await wait { tracker.status(ocId: "bundle")?.percent == 50 }
+        XCTAssertTrue(countsRunning)
+        let isReported = await wait { changes.all.count == 3 }
+        XCTAssertTrue(isReported)
+
+        tracker.end(ocId: "bundle", token: running, succeeded: false)
+    }
+
+    func testProgressStaysBelowFullWhileUploading() async {
+        let tracker = makeTracker()
+        let progress = Progress(totalUnitCount: 100)
+        progress.completedUnitCount = 100
+        let token = begin(tracker, bytes: 500, progress: progress, remaining: 100)
+        let isCapped = await wait { tracker.status(ocId: "bundle")?.percent == 90 }
+        XCTAssertTrue(isCapped)
+        tracker.end(ocId: "bundle", token: token, succeeded: true)
+    }
+
+    func testAnUnknownTotalHasNoPercentage() async {
+        let tracker = makeTracker()
+        let changes = Changes()
+        let token = begin(tracker, remaining: nil, changes: changes)
+        let isReported = await wait { changes.all.count == 1 }
+        XCTAssertTrue(isReported)
+        XCTAssertEqual(tracker.status(ocId: "bundle"), .init(percent: nil))
+        tracker.end(ocId: "bundle", token: token, succeeded: true)
     }
 
     func testAnUploadCutOffByARestartIsLeftOver() async {
-        makeTracker().begin(ocId: "bundle") { _ in }
+        _ = begin(makeTracker())
 
         let restarted = makeTracker()
-        restarted.begin(ocId: "other") { _ in }
+        let token = begin(restarted, "other")
         XCTAssertEqual(restarted.takeLeftovers(), ["bundle"])
         XCTAssertEqual(restarted.takeLeftovers(), [])
 
-        restarted.end(ocId: "other")
-        let isDone = await wait { !restarted.isUploading(ocId: "other") }
+        restarted.end(ocId: "other", token: token, succeeded: true)
+        let isDone = await wait { restarted.status(ocId: "other") == nil }
         XCTAssertTrue(isDone)
         XCTAssertEqual(makeTracker().takeLeftovers(), [], "a finished upload leaves nothing")
     }
 
+    // MARK: - Size
+
+    func testOnlyFilesNotOnTheServerAreMeasured() throws {
+        let root = Self.account.davFilesUrl
+        let bundle = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).fcpbundle")
+        defer { try? FileManager.default.removeItem(at: bundle) }
+        try FileManager.default.createDirectory(at: bundle.appendingPathComponent("Střih"), withIntermediateDirectories: true)
+        for (path, size) in [("new", 1), ("Střih/uploaded", 10), ("Střih/changed", 100), ("Střih/failed", 1000)] {
+            try Data(count: size).write(to: bundle.appendingPathComponent(path))
+        }
+
+        XCTAssertNil(BundleSync.bytesToUpload(inBundleAt: bundle, ocId: "film", dbManager: dbManager))
+        addFolder("Film.fcpbundle", ocId: "film")
+        for (name, size, isUploaded) in [("uploaded", 10, true), ("changed", 50, true), ("failed", 1000, false)] {
+            var file = SendableItemMetadata(ocId: name, fileName: name, account: Self.account)
+            file.serverUrl = root + "/Film.fcpbundle/Střih"
+            file.size = Int64(size)
+            file.uploaded = isUploaded
+            dbManager.addItemMetadata(file)
+        }
+
+        XCTAssertEqual(BundleSync.bytesToUpload(inBundleAt: bundle, ocId: "film", dbManager: dbManager), 1101)
+        XCTAssertNil(BundleSync.bytesToUpload(inBundleAt: bundle.appendingPathComponent("missing"), ocId: "film", dbManager: dbManager))
+    }
+
     // MARK: - Item
 
-    func testUploadingBundleShowsTheBadgeAndANewMetadataVersion() throws {
+    func testUploadingBundleShowsTheProgressAndANewMetadataVersion() async throws {
         let ocId = UUID().uuidString
         addFolder("Film.fcpbundle", ocId: ocId)
         let before = try item(ocId)
         XCTAssertNil(before.decorations)
         let versionBefore = before.itemVersion
 
-        BundleUploadTracker.shared.begin(ocId: ocId) { _ in }
-        defer { BundleUploadTracker.shared.end(ocId: ocId) }
+        let progress = Progress(totalUnitCount: 100)
+        progress.completedUnitCount = 45
+        let token = begin(.shared, ocId, bytes: 1000, progress: progress)
+        defer { BundleUploadTracker.shared.end(ocId: ocId, token: token, succeeded: true) }
 
         let during = try item(ocId)
-        XCTAssertEqual(during.decorations?.map { $0.rawValue.hasSuffix(".uploading") }, [true])
+        let isShown = await wait { during.decorations?.first?.rawValue.hasSuffix(".uploading-40") == true }
+        XCTAssertTrue(isShown)
+        XCTAssertEqual(during.decorations?.count, 1)
         XCTAssertNotEqual(during.itemVersion.metadataVersion, versionBefore.metadataVersion)
         XCTAssertEqual(during.itemVersion.contentVersion, versionBefore.contentVersion)
     }

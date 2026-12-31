@@ -24,8 +24,10 @@ extension Item: NSFileProviderItemDecorating {
         }
 
         // Finder shows no progress on a bundle whose files are uploaded one by one.
-        if isUploadingBundle {
-            decorations.append(NSFileProviderItemDecorationIdentifier(rawValue: "\(identifier).uploading"))
+        // There is one badge per step of the progress, and one without progress.
+        if let bundleUploadStatus {
+            let step = bundleUploadStatus.percent.map { "-\($0)" } ?? ""
+            decorations.append(NSFileProviderItemDecorationIdentifier(rawValue: "\(identifier).uploading\(step)"))
         }
 
         return decorations.isEmpty ? nil : decorations

@@ -413,8 +413,13 @@ import OSLog
                 progress: progress
             )
 
-            let uploadingBundle = transfer == nil ? nil : beginBundleUpload(parent: itemTemplate.parentItemIdentifier, account: ncAccount, dbManager: dbManager)
-            defer { endBundleUpload(uploadingBundle) }
+            let bundleUpload = transfer == nil ? nil : beginBundleUpload(
+                parent: itemTemplate.parentItemIdentifier,
+                bytes: itemTemplate.documentSize??.int64Value ?? 0,
+                progress: progress,
+                account: ncAccount,
+                dbManager: dbManager
+            )
 
             let (item, error) = await Item.create(
                 basedOn: itemTemplate,
@@ -430,6 +435,7 @@ import OSLog
                 appProxy: app,
                 log: log
             )
+            endBundleUpload(bundleUpload, succeeded: error == nil)
 
             if transfer.map({ transfers.end($0) }) == true, error != nil {
                 // Cancelled because the user paused synchronization: not a failure, the system asks again after resuming.
@@ -560,8 +566,13 @@ import OSLog
                 progress: progress
             )
 
-            let uploadingBundle = transfer == nil ? nil : beginBundleUpload(parent: existingItem.parentItemIdentifier, account: ncAccount, dbManager: dbManager)
-            defer { endBundleUpload(uploadingBundle) }
+            let bundleUpload = transfer == nil ? nil : beginBundleUpload(
+                parent: existingItem.parentItemIdentifier,
+                bytes: item.documentSize??.int64Value ?? 0,
+                progress: progress,
+                account: ncAccount,
+                dbManager: dbManager
+            )
 
             let movesToTrash = changedFields.contains(.parentItemIdentifier) && item.parentItemIdentifier == .trashContainer
             let restoresFromTrash = changedFields.contains(.parentItemIdentifier) && item.parentItemIdentifier != .trashContainer && existingItem.metadata.isTrashed
@@ -589,6 +600,7 @@ import OSLog
                 dbManager: dbManager,
                 appProxy: app
             )
+            endBundleUpload(bundleUpload, succeeded: error == nil)
 
             if error == nil, let changed = modifiedItem, !existingItem.isFolderModeLink {
                 // Inside an app synced in folder mode: keep the executable bit and update the app's manifest.
@@ -829,9 +841,9 @@ import OSLog
     /// Note that an upload starts inside the folder `parent`. If the system holds a bundle around it as a plain folder,
     /// the bundle is presented as uploading, see ``BundleUploadTracker``.
     ///
-    /// - Returns: The identifier of that bundle, to pass to ``endBundleUpload(_:)``.
+    /// - Returns: What to pass to ``endBundleUpload(_:succeeded:)``.
     ///
-    private func beginBundleUpload(parent: NSFileProviderItemIdentifier, account: Account, dbManager: FilesDatabaseManager) -> String? {
+    private func beginBundleUpload(parent: NSFileProviderItemIdentifier, bytes: Int64, progress: Progress, account: Account, dbManager: FilesDatabaseManager) -> BundleUpload? {
         guard parent != .rootContainer, let parentPath = dbManager.itemMetadata(parent)?.remotePath() else {
             return nil
         }
@@ -839,16 +851,41 @@ import OSLog
             return nil
         }
 
-        BundleUploadTracker.shared.begin(ocId: ocId) { [weak self] ocId in
+        let token = BundleUploadTracker.shared.begin(ocId: ocId, bytes: bytes, progress: progress) { [weak self] in
+            await self?.bytesToUpload(inBundle: ocId, dbManager: dbManager)
+        } onChange: { [weak self] ocId in
             self?.presentAgain(ocIds: [ocId], dbManager: dbManager)
         }
-        return ocId
+        return BundleUpload(ocId: ocId, token: token)
     }
 
-    private func endBundleUpload(_ ocId: String?) {
-        if let ocId {
-            BundleUploadTracker.shared.end(ocId: ocId)
+    private struct BundleUpload {
+        let ocId: String
+        let token: UUID
+    }
+
+    private func endBundleUpload(_ upload: BundleUpload?, succeeded: Bool) {
+        if let upload {
+            BundleUploadTracker.shared.end(ocId: upload.ocId, token: upload.token, succeeded: succeeded)
         }
+    }
+
+    private func bytesToUpload(inBundle ocId: String, dbManager: FilesDatabaseManager) async -> Int64? {
+        guard let url = try? await manager?.getUserVisibleURL(for: NSFileProviderItemIdentifier(ocId)) else {
+            logger.error("Could not find a bundle on disk to measure its upload.", [.item: ocId])
+            return nil
+        }
+
+        let isScoped = url.startAccessingSecurityScopedResource()
+        defer {
+            if isScoped {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        let bytes = BundleSync.bytesToUpload(inBundleAt: url, ocId: ocId, dbManager: dbManager)
+        logger.info("Measured the upload of a bundle: \(bytes.map(String.init) ?? "unknown") bytes left.", [.item: ocId])
+        return bytes
     }
 
     ///
