@@ -432,6 +432,10 @@ import OSLog
                 if let fileProviderError = error as? NSFileProviderError, fileProviderError.code == .excludedFromSync {
                     removeSyncAction(actionId)
                     clearItemSyncError(identifier: itemTemplate.itemIdentifier)
+                } else if isOutsideFiles(folder: itemTemplate.parentItemIdentifier, account: ncAccount, dbManager: dbManager) {
+                    // Refused because its folder is in the trash, not failed. The system asks again once the folder is restored.
+                    removeSyncAction(actionId)
+                    clearItemSyncError(identifier: itemTemplate.itemIdentifier)
                 } else {
                     insertErrorAction(actionId)
                     recordItemSyncError(
@@ -1362,6 +1366,17 @@ import OSLog
 
         logger.info("Item no longer fails; updating the app.", [.item: identifier])
         reportItemSyncErrors()
+    }
+
+    ///
+    /// Whether a known folder is no longer in the files of the account, e.g. because it was moved to the trash.
+    ///
+    private func isOutsideFiles(folder identifier: NSFileProviderItemIdentifier, account: Account, dbManager: FilesDatabaseManager) -> Bool {
+        guard identifier != .rootContainer, let metadata = dbManager.directoryMetadata(ocId: identifier.rawValue) else {
+            return false
+        }
+
+        return !metadata.remotePath().hasPrefix(account.davFilesUrl + "/")
     }
 
     ///

@@ -124,6 +124,62 @@ final class ReportCurrentSyncStateTests: NextcloudFileProviderKitTestCase {
         await assertRequestsBeforeSetupAreNotFailures(ext)
     }
 
+    private final class ChildItem: NSObject, NSFileProviderItem {
+        let itemIdentifier = NSFileProviderItemIdentifier("template-id")
+        let parentItemIdentifier: NSFileProviderItemIdentifier
+        let filename = "photo.jpg"
+        let contentType = UTType.jpeg
+
+        init(parent: String) {
+            parentItemIdentifier = NSFileProviderItemIdentifier(parent)
+        }
+    }
+
+    /// A folder moved to the trash while files were still being copied into it leaves creates that are refused until
+    /// the folder is restored. They must not be listed as failed uploads, unlike a create with an unknown parent.
+    func testCreateInTrashedFolderIsNotReportedAsFailure() async {
+        let account = Account(user: "user", id: "user", serverUrl: "https://example.invalid", password: "test")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let dbManager = FilesDatabaseManager(
+            account: account,
+            databaseDirectory: directory,
+            fileProviderDomainIdentifier: NSFileProviderDomainIdentifier(UUID().uuidString),
+            log: FileProviderLogMock()
+        )
+        var trashedFolder = SendableItemMetadata(ocId: "trashed-folder-id", fileName: "trashed-folder", account: account)
+        trashedFolder.directory = true
+        trashedFolder.serverUrl = account.trashUrl
+        dbManager.addItemMetadata(trashedFolder)
+
+        let ext = makeExtension()
+        defer { ext.invalidate() }
+        let proxy = SyncStatusCapturingAppProxy()
+        ext.app = proxy
+        ext.ncAccount = account
+        ext.ignoredFiles = IgnoredFilesMatcher(ignoreList: [], log: FileProviderLogMock())
+        ext.dbManager = dbManager
+
+        func createError(parent: String) async -> Error? {
+            await withCheckedContinuation { continuation in
+                _ = ext.createItem(basedOn: ChildItem(parent: parent), fields: [], contents: nil, request: NSFileProviderRequest()) { _, _, _, error in
+                    continuation.resume(returning: error)
+                }
+            }
+        }
+
+        let unknownParentError = await createError(parent: "unknown-id")
+        XCTAssertEqual((unknownParentError as? NSFileProviderError)?.code, .cannotSynchronize)
+        XCTAssertEqual(ext.itemSyncErrors.snapshot().totalCount, 1, "A real failure is listed")
+        XCTAssertEqual(proxy.reportedSyncStatuses.last, "SYNC_FAILED")
+
+        let trashedParentError = await createError(parent: trashedFolder.ocId)
+        XCTAssertEqual((trashedParentError as? NSFileProviderError)?.code, .cannotSynchronize, "The system retries it once the folder is restored")
+        XCTAssertEqual(ext.itemSyncErrors.snapshot().totalCount, 0, "An earlier entry of the item is removed as well")
+        XCTAssertEqual(proxy.reportedSyncStatuses.last, "SYNC_FINISHED")
+    }
+
     /// A missing app proxy (main app not running) must be a silent no-op, never a crash.
     func testWithoutProxyDoesNotCrash() {
         let ext = makeExtension()
