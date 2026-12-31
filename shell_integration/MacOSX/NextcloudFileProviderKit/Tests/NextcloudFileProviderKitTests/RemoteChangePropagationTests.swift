@@ -1566,6 +1566,72 @@ final class RemoteChangePropagationTests: NextcloudFileProviderKitTestCase {
         )
     }
 
+    private func markDeleted(_ items: MockRemoteItem...) {
+        for item in items {
+            Self.dbManager.deleteItemMetadata(ocId: item.identifier)
+        }
+    }
+
+    /// Rows wrongly marked deleted hid items the server still has, and nothing on the server changed to have them
+    /// listed again.
+    func testItemsWronglyMarkedDeletedInUnchangedFoldersComeBack() async throws {
+        let (folder, subfolder, file) = seedNestedFolders()
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
+        let first = try await runWorkingSetChanges(remoteInterface)
+        markDeleted(subfolder, file)
+
+        let observer = try await runFollowingWorkingSetChanges(remoteInterface, after: first)
+
+        XCTAssertNil(observer.error)
+        XCTAssertTrue(reportedIds(observer).isSuperset(of: [subfolder.identifier, file.identifier]))
+        XCTAssertEqual(observer.deletedItemIdentifiers, [])
+        XCTAssertEqual(Self.dbManager.itemMetadata(ocId: subfolder.identifier)?.deleted, false)
+        XCTAssertEqual(Self.dbManager.itemMetadata(ocId: subfolder.identifier)?.visitedDirectory, true)
+        XCTAssertEqual(Self.dbManager.itemMetadata(ocId: file.identifier)?.deleted, false)
+        XCTAssertEqual(Self.dbManager.itemMetadata(ocId: file.identifier)?.downloaded, true)
+
+        let (_, paths) = try await readPaths(of: remoteInterface) { try await runFollowingWorkingSetChanges(remoteInterface, after: observer) }
+        XCTAssertFalse(paths.contains { $0.contains(folder.name + "/" + subfolder.name) }, "Once repaired, unchanged folders are skipped again. Got: \(paths)")
+    }
+
+    /// Only the deepest file is marked, so the folders above it are all unchanged and live.
+    func testFileWronglyMarkedDeletedBelowSkippedFoldersComesBack() async throws {
+        let (_, _, file) = seedNestedFolders()
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
+        let first = try await runWorkingSetChanges(remoteInterface)
+        markDeleted(file)
+
+        let observer = try await runFollowingWorkingSetChanges(remoteInterface, after: first)
+
+        XCTAssertNil(observer.error)
+        XCTAssertTrue(reportedIds(observer).contains(file.identifier))
+        XCTAssertEqual(Self.dbManager.itemMetadata(ocId: file.identifier)?.deleted, false)
+    }
+
+    /// The server may have made the listing before our deletion reached it.
+    func testItemDeletedDuringAListingStaysDeleted() throws {
+        let (_, subfolder, file) = seedNestedFolders()
+        let serverUrl = Self.account.davFilesUrl + "/folder/sub"
+        let before = Self.dbManager.childrenBeforeListing(ofServerUrl: serverUrl, account: Self.account.ncKitAccount)
+        markDeleted(file)
+
+        func list(knownBeforeListing: [String: FilesDatabaseManager.ChildBeforeListing]) {
+            _ = Self.dbManager.depth1ReadUpdateItemMetadatas(
+                account: Self.account.ncKitAccount,
+                serverUrl: serverUrl,
+                updatedMetadatas: [subfolder.toItemMetadata(account: Self.account), file.toItemMetadata(account: Self.account)],
+                keepExistingDownloadState: true,
+                knownBeforeListing: knownBeforeListing
+            )
+        }
+
+        list(knownBeforeListing: before)
+        XCTAssertEqual(Self.dbManager.itemMetadata(ocId: file.identifier)?.deleted, true)
+
+        list(knownBeforeListing: Self.dbManager.childrenBeforeListing(ofServerUrl: serverUrl, account: Self.account.ncKitAccount))
+        XCTAssertEqual(Self.dbManager.itemMetadata(ocId: file.identifier)?.deleted, false, "Requested after the deletion, a listing with the item means it exists.")
+    }
+
     func testChangeBelowASkippableFolderIsStillFound() async throws {
         let (folder, subfolder, file) = seedNestedFolders()
         let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)

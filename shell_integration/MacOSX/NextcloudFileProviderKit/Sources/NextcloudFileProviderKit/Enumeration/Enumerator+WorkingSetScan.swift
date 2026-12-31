@@ -224,7 +224,9 @@ extension Enumerator {
             return materialisedOcIdsBelowPath[path]?.contains(where: { $0 != ocId }) == true
         }
 
-        var itemsToScan = materialisedItems
+        // The server has no symbolic links of bundles, only their manifest, so asking for one returns 404. They are
+        // listed with their folder.
+        var itemsToScan = materialisedItems.filter { $0.symlinkTarget == nil }
         var scansEverything = true
 
         // Change notifications which named their folders only require those folders to be read. Changes elsewhere
@@ -261,6 +263,24 @@ extension Enumerator {
 
         var scanQueue = Dictionary(grouping: itemsToScan, by: remotePathDepth)
         var enqueuedDirectoryIds = Set(itemsToScan.filter(\.directory).map(\.ocId))
+
+        // Folders to read even if they are unchanged, because an item in them is marked deleted.
+        let pathsWithDeletedItems = dbManager.pathsOfFoldersWithDeletedItems(account: account.ncKitAccount)
+
+        /// Queue `folder` for reading if items below it are marked deleted and the system knows its contents.
+        /// - Returns: Whether items below it are marked deleted.
+        func enqueueIfHoldingDeletedItems(_ folder: SendableItemMetadata) -> Bool {
+            guard pathsWithDeletedItems.contains(folder.remotePath().precomposedStringWithCanonicalMapping) else {
+                return false
+            }
+
+            if let row = dbManager.itemMetadata(ocId: folder.ocId), !row.deleted, row.visitedDirectory,
+               enqueuedDirectoryIds.insert(folder.ocId).inserted
+            {
+                scanQueue[remotePathDepth(folder), default: []].append(folder)
+            }
+            return true
+        }
 
         // Items a successful read listed, which exist on the server whatever their own read at an older path returned.
         var listedOcIds = Set<String>()
@@ -384,6 +404,8 @@ extension Enumerator {
                                 .union(changes.created.map(\.ocId))
 
                             for childDirectory in childDirectories {
+                                let holdsDeletedItems = enqueueIfHoldingDeletedItems(childDirectory)
+
                                 // A changed child directory is scanned so its changed descendants are
                                 // discovered, even when the directory itself is not materialised — but
                                 // only when the working set actually tracks something inside it, i.e. it
@@ -407,7 +429,7 @@ extension Enumerator {
                                 }
 
                                 // Unchanged since an earlier scan checked everything below it: so is all below it.
-                                if let verifiedEtag = verifiedEtags[childDirectory.ocId], verifiedEtag == childDirectory.etag {
+                                if !holdsDeletedItems, let verifiedEtag = verifiedEtags[childDirectory.ocId], verifiedEtag == childDirectory.etag {
                                     let childPath = childDirectory.remotePath().precomposedStringWithCanonicalMapping
                                     childrenCoveredByThisRead.insert(childDirectory.ocId)
                                     childrenCoveredByThisRead.formUnion(materialisedOcIdsBelowPath[childPath] ?? [])
@@ -418,7 +440,7 @@ extension Enumerator {
 
                                 // Only skip unchanged child directories with no materialised descendants.
                                 // Lock changes don't propagate etags, so dirs with visible children must be enumerated.
-                                guard let localItem = materialisedItemsByOcId[childDirectory.ocId],
+                                guard !holdsDeletedItems, let localItem = materialisedItemsByOcId[childDirectory.ocId],
                                       localItem.isInSameDatabaseStoreableRemoteState(childDirectory)
                                 else {
                                     continue

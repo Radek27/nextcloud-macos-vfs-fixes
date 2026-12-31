@@ -419,6 +419,7 @@ public final class FilesDatabaseManager: Sendable {
     public struct ChildBeforeListing: Sendable {
         let etag: String
         let uploaded: Bool
+        let deleted: Bool
     }
 
     ///
@@ -427,11 +428,12 @@ public final class FilesDatabaseManager: Sendable {
     /// The server may make the listing before an upload or move of ours is finished, and we may process it afterwards:
     /// - Only a child uploaded before the request can be missing from the listing because it was deleted.
     /// - A file that got another etag since the request may be listed with an outdated one.
+    /// - Only a child marked deleted before the request is known to exist when it is listed.
     ///
     func childrenBeforeListing(ofServerUrl serverUrl: String, account: String) -> [String: ChildBeforeListing] {
         Dictionary(
             children(ofServerUrl: serverUrl, account: account, in: ncDatabase()).map {
-                ($0.ocId, ChildBeforeListing(etag: $0.etag, uploaded: $0.uploaded))
+                ($0.ocId, ChildBeforeListing(etag: $0.etag, uploaded: $0.uploaded, deleted: $0.deleted))
             },
             uniquingKeysWith: { first, _ in first }
         )
@@ -522,7 +524,15 @@ public final class FilesDatabaseManager: Sendable {
                     updatedMetadata.fileProviderContentVersion = existingMetadata.fileProviderContentVersion
                 }
 
-                if existingMetadata.status == Status.normal.rawValue, !existingMetadata.isInSameDatabaseStoreableRemoteState(updatedMetadata) {
+                if existingMetadata.deleted, let knownBeforeListing, knownBeforeListing[existingMetadata.ocId]?.deleted != true {
+                    logger.info("Ignoring a listed item deleted after the listing was requested.", [.item: updatedMetadata.ocId, .name: updatedMetadata.fileName])
+                    continue
+                }
+
+                // The server has the item, so a mark from before the listing is wrong, even if nothing else changed.
+                if existingMetadata.status == Status.normal.rawValue,
+                   existingMetadata.deleted || !existingMetadata.isInSameDatabaseStoreableRemoteState(updatedMetadata)
+                {
                     let pathChanged = !updatedMetadata.hasSameLocation(as: existingMetadata)
 
                     if updatedMetadata.directory, pathChanged {
@@ -1518,7 +1528,9 @@ public final class FilesDatabaseManager: Sendable {
 
         deletedItems // Look for deleted children recursively
             .filter {
-                $0.directory // files do not have any children to look for
+                // Files do not have any children to look for. What is below a directory another one took the place
+                // of belongs to that one.
+                $0.directory && !isDirectoryRecreated(serverUrl: $0.serverUrl, fileName: $0.fileName, ocId: $0.ocId, in: ncDatabase())
             }
             .map {
                 $0.remotePath()

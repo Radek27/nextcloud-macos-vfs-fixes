@@ -276,9 +276,14 @@ public extension FilesDatabaseManager {
         let database = ncDatabase()
         var deletedMetadatas: [SendableItemMetadata] = [directoryMetadataCopy]
 
-        let results = itemMetadatas.where { item in
-            item.account == directoryAccount &&
-                RealmItemMetadata.hasServerUrl(item, equalTo: directoryUrlPath, includingDescendants: true)
+        // The items below are found by path. Once another directory took this one's place, they belong to that one.
+        let results: [RealmItemMetadata] = if isRecreated(directoryMetadata, in: database) {
+            []
+        } else {
+            Array(itemMetadatas.where { item in
+                item.account == directoryAccount &&
+                    RealmItemMetadata.hasServerUrl(item, equalTo: directoryUrlPath, includingDescendants: true)
+            })
         }
 
         // TODO: Parent is deleted even when a child upload is pending. The child will
@@ -412,14 +417,39 @@ public extension FilesDatabaseManager {
 extension FilesDatabaseManager {
     /// Whether a live directory other than the deleted directory took its location, so what is below that location belongs to that directory. A file cannot hold anything, so one at the location leaves what is below to the deleted directory.
     func isRecreated(_ deletedDirectory: RealmItemMetadata, in database: Realm) -> Bool {
-        let serverUrl = deletedDirectory.serverUrl
-        let fileName = deletedDirectory.fileName
-        let ocId = deletedDirectory.ocId
-        return !database.objects(RealmItemMetadata.self).where { item in
+        isDirectoryRecreated(serverUrl: deletedDirectory.serverUrl, fileName: deletedDirectory.fileName, ocId: deletedDirectory.ocId, in: database)
+    }
+
+    /// See ``isRecreated(_:in:)``.
+    func isDirectoryRecreated(serverUrl: String, fileName: String, ocId: String, in database: Realm) -> Bool {
+        !database.objects(RealmItemMetadata.self).where { item in
             RealmItemMetadata.hasLocation(item, serverUrl: serverUrl, fileName: fileName)
                 && item.directory
                 && !item.deleted
                 && item.ocId != ocId
         }.isEmpty
+    }
+
+    ///
+    /// The addresses of the folders which directly hold uploaded items marked deleted, and of all folders above them.
+    ///
+    /// Such a mark goes away soon: with the row once the system accepted the deletion, or when a listing finds the
+    /// item on the server. A mark that stays is wrong or was never reported, and its folder has to be listed to tell.
+    ///
+    func pathsOfFoldersWithDeletedItems(account: String) -> Set<String> {
+        let folders = Set(ncDatabase().objects(RealmItemMetadata.self)
+            .where { $0.account == account && $0.deleted && $0.uploaded }
+            .filter { !$0.isTrashed }
+            .map { $0.serverUrl.precomposedStringWithCanonicalMapping })
+        var paths = Set<String>()
+
+        for folder in folders {
+            var path = folder[...]
+            while !path.isEmpty, paths.insert(String(path)).inserted, let slash = path.lastIndex(of: "/") {
+                path = path[..<slash]
+            }
+        }
+
+        return paths
     }
 }

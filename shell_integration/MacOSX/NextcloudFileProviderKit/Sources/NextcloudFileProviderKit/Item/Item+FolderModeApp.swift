@@ -74,10 +74,12 @@ extension Item {
     /// Delete a link inside an app: its row is marked deleted, so the manifest written a few seconds later drops it.
     ///
     func deleteFolderModeLink(dbManager: FilesDatabaseManager) async -> Error? {
+        // Before marking the row: a listing in between would find the link in the manifest and bring it back.
+        await BundleSync.noteFolderModeChange(at: metadata.remotePath(), account: account, remoteInterface: remoteInterface, dbManager: dbManager, log: logger.log)
+
         guard dbManager.deleteItemMetadata(ocId: metadata.ocId) else {
             return NSFileProviderError(.cannotSynchronize)
         }
-        await BundleSync.noteFolderModeChange(at: metadata.remotePath(), account: account, remoteInterface: remoteInterface, dbManager: dbManager, log: logger.log)
         return nil
     }
 

@@ -402,6 +402,59 @@ final class FolderModeAppTests: NextcloudFileProviderKitTestCase {
         _ = contents
     }
 
+    private func scanWorkingSet() async throws -> (updated: [SendableItemMetadata], deleted: [SendableItemMetadata], hadFailure: Bool) {
+        let enumerator = try Enumerator(enumeratedItemIdentifier: .workingSet, account: Self.account, remoteInterface: remoteInterface, dbManager: Self.dbManager, log: FileProviderLogMock())
+        return await enumerator.scanMaterialisedItemsForRemoteChanges()
+    }
+
+    /// The server has no links, so a scan asking for them took them for deleted. It did when it had no reason to list
+    /// their folder first.
+    func testScanKeepsLinks() async throws {
+        let (_, contents, _, link) = try await createApp()
+        await FolderModeManifestWriter.shared.flush()
+        Self.dbManager.workingSetScanMemory.reset()
+        var folder = try XCTUnwrap(Self.dbManager.itemMetadata(contents.itemIdentifier))
+        folder.visitedDirectory = false
+        Self.dbManager.addItemMetadata(folder)
+        XCTAssertTrue(Self.dbManager.materialisedItemMetadatas(account: Self.account.ncKitAccount).contains { $0.ocId == link.itemIdentifier.rawValue })
+
+        let (_, deleted, hadFailure) = try await scanWorkingSet()
+
+        XCTAssertFalse(hadFailure)
+        XCTAssertEqual(deleted.map(\.fileName), [])
+        XCTAssertEqual(Self.dbManager.itemMetadata(link.itemIdentifier)?.deleted, false)
+    }
+
+    func testScanBringsBackLinksWronglyMarkedDeleted() async throws {
+        let (_, _, _, link) = try await createApp()
+        await FolderModeManifestWriter.shared.flush()
+        Self.dbManager.workingSetScanMemory.reset()
+        _ = try await scanWorkingSet()
+        Self.dbManager.deleteItemMetadata(ocId: link.itemIdentifier.rawValue)
+
+        let (updated, deleted, _) = try await scanWorkingSet()
+
+        XCTAssertEqual(updated.filter { $0.symlinkTarget != nil }.map(\.fileName), ["Current"])
+        XCTAssertFalse(deleted.contains { $0.ocId == updated.first { $0.symlinkTarget != nil }?.ocId })
+        XCTAssertEqual(Self.dbManager.itemMetadata(account: Self.account.ncKitAccount, locatedAtRemoteUrl: appRoot + "/Contents/Current")?.deleted, false)
+    }
+
+    func testListingDoesNotBringBackALinkJustDeleted() async throws {
+        let (_, _, _, link) = try await createApp()
+        await FolderModeManifestWriter.shared.flush()
+        let deleteError = await link.delete(dbManager: Self.dbManager)
+        XCTAssertNil(deleteError)
+
+        for isWritten in [false, true] {
+            if isWritten {
+                await FolderModeManifestWriter.shared.flush()
+            }
+            let read = await Enumerator.readServerUrl(appRoot + "/Contents", account: Self.account, remoteInterface: remoteInterface, dbManager: Self.dbManager, log: FileProviderLogMock())
+            XCTAssertNil(read.error)
+            XCTAssertEqual(read.metadatas?.filter { $0.symlinkTarget != nil }.map(\.fileName), [])
+        }
+    }
+
     // MARK: - Changing an app
 
     func testDeletingAndRenamingLinksUpdatesManifest() async throws {

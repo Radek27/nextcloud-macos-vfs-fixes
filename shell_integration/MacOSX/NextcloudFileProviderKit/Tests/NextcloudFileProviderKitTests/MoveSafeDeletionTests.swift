@@ -114,6 +114,52 @@ final class MoveSafeDeletionTests: NextcloudFileProviderKitTestCase {
         XCTAssertEqual(realm.objects(RealmItemMetadata.self).where { $0.deleted }.count, 3)
     }
 
+    /// The old folder at `replaced` is gone and a new one took its place, with `child.txt` in it.
+    private func addReplacedDirectory(syncTime: Date = Date()) throws {
+        let realm = Self.dbManager.ncDatabase()
+        try realm.write {
+            for (ocId, deleted) in [("old-dir", true), ("new-dir", false)] {
+                let dir = RealmItemMetadata()
+                dir.ocId = ocId
+                dir.account = "TestAccount"
+                dir.updateLocation(serverUrl: "https://cloud.example.com/files", fileName: "replaced")
+                dir.directory = true
+                dir.visitedDirectory = true
+                dir.deleted = deleted
+                dir.syncTime = syncTime
+                realm.add(dir)
+            }
+
+            let child = RealmItemMetadata()
+            child.ocId = "new-child"
+            child.account = "TestAccount"
+            child.updateLocation(serverUrl: "https://cloud.example.com/files/replaced", fileName: "child.txt")
+            child.uploaded = true
+            child.syncTime = syncTime
+            realm.add(child)
+        }
+    }
+
+    /// The rows below a folder are found by path, so deleting the old folder once more hid all of the new one.
+    func testDeletingAReplacedDirectoryKeepsTheContentsOfTheNewOne() throws {
+        try addReplacedDirectory()
+
+        let deleted = Self.dbManager.deleteDirectoryAndSubdirectoriesMetadata(ocId: "old-dir")
+
+        XCTAssertEqual(deleted?.map(\.ocId), ["old-dir"])
+        XCTAssertEqual(Self.dbManager.itemMetadata(ocId: "new-dir")?.deleted, false)
+        XCTAssertEqual(Self.dbManager.itemMetadata(ocId: "new-child")?.deleted, false)
+    }
+
+    func testContentsOfTheNewDirectoryAreNotReportedDeletedWithTheReplacedOne() throws {
+        try addReplacedDirectory()
+
+        let pending = Self.dbManager.pendingWorkingSetChanges(since: Date(timeIntervalSinceNow: -60))
+
+        XCTAssertEqual(pending.deleted.map(\.ocId), ["old-dir"])
+        XCTAssertTrue(pending.updated.contains { $0.ocId == "new-child" })
+    }
+
     func testDeleteDirectorySkipsChildrenWithPendingUpload() throws {
         let dir = RealmItemMetadata()
         dir.ocId = "upload-dir"
