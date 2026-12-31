@@ -323,6 +323,10 @@ public extension Item {
         // having downloaded incorrectly enumerated files
         updatedMetadata.uploaded = true
         updatedMetadata.sessionError = ""
+        // The server's version has now replaced the content that was saved as a conflict copy.
+        if updatedMetadata.fileProviderContentVersion?.hasSuffix(conflictContentVersionSuffix) == true {
+            updatedMetadata.fileProviderContentVersion = updatedMetadata.etag
+        }
 
         // The system confirms this download only later, so hold the row against reconciliation,
         // recording first so no pass sees `downloaded = true` without the entry.

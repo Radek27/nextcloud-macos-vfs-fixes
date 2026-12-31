@@ -215,8 +215,38 @@ struct StreamingChunkedUploadTests {
         #expect(completedNames == ["1", "2", "3", "4"])
     }
 
-    @Test("If-Match is sent only with the final MOVE; other headers go with every request")
+    @Test("If-Match becomes a condition on the destination of the final MOVE")
     func ifMatchOnlyOnMove() async throws {
+        let transport = FakeChunkTransport()
+
+        let result = await upload(transport: transport, headers: ["If-Match": "\"etag\""])
+
+        #expect(result.error == .success)
+        for put in transport.puts {
+            #expect(put.headers["If-Match"] == nil)
+            #expect(put.headers["If"] == nil)
+        }
+        let moveHeaders = try #require(transport.moveHeaders)
+        #expect(moveHeaders["If-Match"] == nil)
+        #expect(moveHeaders["If"] == "<https://cloud.example.com/remote.php/dav/files/user/folder/source.bin> ([\"etag\"])")
+        #expect(moveHeaders["Overwrite"] == nil)
+    }
+
+    @Test("If-None-Match becomes Overwrite: F on the final MOVE")
+    func ifNoneMatchOnlyOnMove() async throws {
+        let transport = FakeChunkTransport()
+
+        let result = await upload(transport: transport, headers: ["If-None-Match": "*"])
+
+        #expect(result.error == .success)
+        #expect(transport.puts.allSatisfy { $0.headers["If-None-Match"] == nil && $0.headers["Overwrite"] == nil })
+        let moveHeaders = try #require(transport.moveHeaders)
+        #expect(moveHeaders["If-None-Match"] == nil)
+        #expect(moveHeaders["Overwrite"] == "F")
+    }
+
+    @Test("A lock token goes with every request")
+    func lockTokenOnEveryRequest() async throws {
         let transport = FakeChunkTransport()
         let lockHeader = "<https://cloud.example.com/f> (<opaquelocktoken:t>)"
 
@@ -230,7 +260,7 @@ struct StreamingChunkedUploadTests {
             #expect(put.headers["Destination"] != nil)
         }
         let moveHeaders = try #require(transport.moveHeaders)
-        #expect(moveHeaders["If-Match"] == "\"etag\"")
+        #expect(moveHeaders["If-Match"] == nil)
         #expect(moveHeaders["If"] == lockHeader)
         #expect(moveHeaders["OC-Total-Length"] == "35")
         #expect(moveHeaders["X-OC-MTime"] == "2000.0")

@@ -362,11 +362,15 @@ func streamChunkedUpload(
         chunksToUpload.sort { $0.offset < $1.offset }
     }
 
-    // Common headers for every request. `If-Match` is kept only for the final MOVE: the chunk PUTs create new
-    // resources, and the precondition would make them fail with 412.
+    // Common headers for every request. `If-Match` and `If-None-Match` are kept only for the final MOVE: the chunk
+    // PUTs create new resources, and the preconditions would make them fail with 412.
     var commonHeaders = options.customHeader ?? [:]
-    let ifMatchKey = commonHeaders.keys.first { $0.caseInsensitiveCompare("If-Match") == .orderedSame }
-    let ifMatch = ifMatchKey.flatMap { commonHeaders.removeValue(forKey: $0) }
+    func takeHeader(_ name: String) -> String? {
+        let key = commonHeaders.keys.first { $0.caseInsensitiveCompare(name) == .orderedSame }
+        return key.flatMap { commonHeaders.removeValue(forKey: $0) }
+    }
+    let ifMatch = takeHeader("If-Match")
+    let ifNoneMatch = takeHeader("If-None-Match")
     commonHeaders["Destination"] = destinationUrl.urlEncoded ?? destinationUrl
     commonHeaders["OC-Total-Length"] = String(fileSize)
     let chunkOptions = copyOfRequestOptions(options, customHeader: commonHeaders)
@@ -523,8 +527,14 @@ func streamChunkedUpload(
     if let modificationDate, modificationDate.timeIntervalSince1970 > 0 {
         moveHeaders["X-OC-MTime"] = "\(modificationDate.timeIntervalSince1970)"
     }
-    if let ifMatch {
-        moveHeaders["If-Match"] = ifMatch
+    // On a MOVE the server applies `If-Match` and `If-None-Match` to the source, the assembled chunks, so `If-Match`
+    // always fails there. An `If` list tagged with the destination and `Overwrite: F` check the destination instead.
+    // A lock token (already in `If`) guards the destination by itself.
+    if let ifMatch, moveHeaders["If"] == nil {
+        moveHeaders["If"] = "<\(destinationUrl.urlEncoded ?? destinationUrl)> ([\(ifMatch)])"
+    }
+    if ifNoneMatch != nil {
+        moveHeaders["Overwrite"] = "F"
     }
     let sizeInGB = Double(fileSize) / 1e9
     let assembleTimeout = max(60, min(3 * 60 * sizeInGB, 30 * 60))

@@ -123,6 +123,12 @@ func upload(
     let fileSize =
         (try? FileManager.default.attributesOfItem(atPath: localFilePath)[.size] as? Int64) ?? 0
 
+    // Preconditions are about the uploaded file; on the queries below they would fail with 412.
+    let queryHeaders = (options.customHeader ?? [:]).filter { header in
+        !["if", "if-match", "if-none-match"].contains(header.key.lowercased())
+    }
+    let queryOptions = copyOfRequestOptions(options, customHeader: queryHeaders)
+
     // Pre-flight quota check: a depth-0 PROPFIND on the destination's parent picks up
     // the user-level quota plus any tighter per-folder quota (group folders, external
     // shares). Failing fast here keeps multi-GB chunked uploads from running for minutes
@@ -132,7 +138,7 @@ func upload(
         let parentRemotePath = String(remotePath[..<lastSlash])
 
         if !parentRemotePath.isEmpty {
-            let (_, files, _, propfindError) = await remoteInterface.enumerate(remotePath: parentRemotePath, depth: .target, showHiddenFiles: true, includeHiddenFiles: [], requestBody: nil, account: account, options: options, taskHandler: { _ in })
+            let (_, files, _, propfindError) = await remoteInterface.enumerate(remotePath: parentRemotePath, depth: .target, showHiddenFiles: true, includeHiddenFiles: [], requestBody: nil, account: account, options: queryOptions, taskHandler: { _ in })
 
             if propfindError == .success, let availableBytes = files.first?.quotaAvailableBytes, availableBytes >= 0, fileSize > availableBytes {
                 uploadLogger.info("Refusing upload: file size \(fileSize) bytes exceeds available server quota of \(availableBytes) bytes.", [.url: remotePath])
@@ -150,7 +156,7 @@ func upload(
             return chunkSize
         }
 
-        let (_, capabilities, _, error) = await remoteInterface.currentCapabilities(account: account, options: options)
+        let (_, capabilities, _, error) = await remoteInterface.currentCapabilities(account: account, options: queryOptions)
 
         guard error == .success,
               let capabilities,

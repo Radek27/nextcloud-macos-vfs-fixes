@@ -651,6 +651,17 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
     /// which etag. Captured before any injected `uploadError` short-circuit.
     public var lastUploadIfMatchHeader: String?
 
+    /// Make `upload` check `If-Match` and `If-None-Match` like the server does, and give every upload a new etag.
+    public var enforcesUploadPreconditions = false
+
+    /// Remote paths and headers of all `upload` calls, in order.
+    public var uploadCalls: [(remotePath: String, headers: [String: String])] = []
+
+    private let uploadLock = NSRecursiveLock()
+
+    /// Called at the start of every `upload` call; a returned error refuses the upload.
+    public var uploadInterceptor: ((_ remotePath: String) -> NKError?)?
+
     /// Records the WebDAV `If` header the most recent upload call carried (nil if none).
     public var lastUploadIfHeader: String?
 
@@ -858,8 +869,35 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
         response: HTTPURLResponse?,
         remoteError: NKError
     ) {
+        // The contents of a bundle are uploaded several at a time.
+        uploadLock.withLock {
+            receiveUpload(remotePath: remotePath, localPath: localPath, creationDate: creationDate, modificationDate: modificationDate, account: account, options: options)
+        }
+    }
+
+    private func receiveUpload(
+        remotePath: String,
+        localPath: String,
+        creationDate: Date?,
+        modificationDate: Date?,
+        account: Account,
+        options: NKRequestOptions
+    ) -> (
+        account: String,
+        ocId: String?,
+        etag: String?,
+        date: NSDate?,
+        size: Int64,
+        response: HTTPURLResponse?,
+        remoteError: NKError
+    ) {
         lastUploadIfMatchHeader = options.customHeader?["If-Match"]
         lastUploadIfHeader = options.customHeader?["If"]
+        uploadCalls.append((remotePath, options.customHeader ?? [:]))
+
+        if let error = uploadInterceptor?(remotePath) {
+            return (account.ncKitAccount, nil, nil, nil, 0, nil, error)
+        }
 
         if let uploadError {
             return (account.ncKitAccount, nil, nil, nil, 0, nil, uploadError)
@@ -886,6 +924,18 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
             return (account.ncKitAccount, nil, nil, nil, 0, nil, .urlError)
         }
         debugPrint("Parent is:", parent.remotePath)
+
+        if enforcesUploadPreconditions {
+            let existingItem = parent.children.first { $0.remotePath == remotePath }
+            let ifMatch = options.customHeader?["If-Match"]
+            let etagDiffers = ifMatch != nil && ifMatch != existingItem.map { "\"\($0.versionIdentifier)\"" }
+            let mustNotExist = options.customHeader?["If-None-Match"] == "*" && existingItem != nil
+            if etagDiffers || mustNotExist {
+                let error = NKError(statusCode: 412, fallbackDescription: "Precondition Failed")
+                return (account.ncKitAccount, nil, nil, nil, 0, nil, error)
+            }
+            existingItem?.versionIdentifier = UUID().uuidString
+        }
 
         var item: MockRemoteItem
         if let existingItem = parent.children.first(where: { $0.remotePath == remotePath }) {

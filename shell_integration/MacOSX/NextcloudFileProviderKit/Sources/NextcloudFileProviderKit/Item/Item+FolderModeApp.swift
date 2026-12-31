@@ -113,7 +113,8 @@ extension Item {
                     dbManager: dbManager,
                     displayFileActions: modified.displayFileActions,
                     remoteSupportsTrash: remoteInterface.supportsTrash(account: account),
-                    log: log
+                    log: log,
+                    shouldFetchContent: modified.shouldFetchContent
                 )
             }
         }

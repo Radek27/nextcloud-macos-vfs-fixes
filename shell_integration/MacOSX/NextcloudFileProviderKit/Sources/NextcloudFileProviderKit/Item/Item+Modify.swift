@@ -332,79 +332,122 @@ public extension Item {
             headers["If"] = "<\(remotePath.urlEncoded ?? remotePath)> (<\(lockToken)>)"
         }
 
-        // Optimistic-concurrency guard. Without a precondition the PUT is
-        // unconditional and silently overwrites a server copy that changed since
-        // we last synced (another client, or Adobe's rapid multi-step re-saves) —
-        // last-writer-wins. Send `If-Match: <baseEtag>` so the server rejects a
-        // conflicting write with 412 instead of clobbering. `baseVersion` carries
-        // the version the local edit was based on (its `contentVersion` is the
-        // etag bytes — see Item.swift); fall back to our stored etag.
-        let baseEtag: String? = {
-            if let s = String(data: baseVersion.contentVersion, encoding: .utf8), !s.isEmpty {
-                return s
+        // Without a precondition the PUT silently overwrites a server copy that changed since the edited version was
+        // synced. `If-Match` makes the server refuse such an upload with 412.
+        //
+        // The edit is based on `baseVersion`, whose content version is the one of `Item.itemVersion`. If that is still
+        // the version we present, the server should have the row's etag: it can be newer than the content version, as
+        // locking changes the etag only. Otherwise the row already describes a newer server version than the one that
+        // was edited, and the server has to refuse the upload.
+        let presentedVersion = metadata.fileProviderContentVersion ?? metadata.etag
+        let baseContentVersion: String? = {
+            guard baseVersion.contentVersion != NSFileProviderItemVersion.beforeFirstSyncComponent,
+                  let version = String(data: baseVersion.contentVersion, encoding: .utf8),
+                  !version.isEmpty
+            else {
+                return nil
             }
-            return metadata.etag.isEmpty ? nil : metadata.etag
+            return version
         }()
+        let editsPresentedVersion = baseContentVersion == nil || baseContentVersion == presentedVersion
+        let expectedEtag = editsPresentedVersion ? metadata.etag : (baseContentVersion ?? "")
 
-        // macOS 26+ has a real conflict-resolution contract: when the system asks
-        // for it via `.failOnConflict`, we fail the upload with
-        // `.localVersionConflictingWithServer` and the system creates a conflict
-        // copy so both versions survive. That option/error is macOS 26.0+ only,
-        // but the extension deploys back to macOS 13, so on older systems we apply
-        // a best-effort heuristic: always send `If-Match` and, on 412, fail
-        // transiently + re-enumerate to stop the silent overwrite.
-        var shouldSendIfMatch = false
+        // The edited content was already saved as a conflict copy and not yet replaced by the server's version.
+        let isKnownConflict = (baseContentVersion ?? presentedVersion).hasSuffix(conflictContentVersionSuffix)
+
+        // The system passes `.failOnConflict` (macOS 26+) only for apps that handle conflicts themselves. It then
+        // expects `.localVersionConflictingWithServer`. Every other conflict is settled in `resolveUploadConflict`.
         var nativeFailOnConflict = false
         if #available(macOS 26.0, *) {
-            if options.contains(.failOnConflict) {
-                shouldSendIfMatch = true
-                nativeFailOnConflict = true
-            }
-        } else {
-            shouldSendIfMatch = true
+            nativeFailOnConflict = options.contains(.failOnConflict)
         }
+
+        // Inside an app or package synced as a folder an additional file would break the code signature, so there the
+        // last writer still wins.
+        let isInsideFolderModeApp = BundleSync.folderModeAppRoot(of: remotePath, account: account, dbManager: dbManager) != nil
 
         // A lock token is already an exclusive write precondition. Its acquisition also changes
         // the server etag, while File Provider's base version intentionally remains the version the
         // document was opened from. Do not combine that pre-lock etag with the current lock token.
         // Without a lock token, keep using the etag as the optimistic-concurrency guard.
-        let sentIfMatch = shouldSendIfMatch && baseEtag != nil && metadata.lockToken == nil
-        if sentIfMatch, let baseEtag {
+        let sentIfMatch = (nativeFailOnConflict || !isInsideFolderModeApp)
+            && !expectedEtag.isEmpty && metadata.lockToken == nil && !isKnownConflict
+        if sentIfMatch {
             // Our stored etag is normalized (unquoted); Sabre/DAV compares If-Match
             // against the quoted resource ETag, so re-add the quotes.
-            headers["If-Match"] = "\"\(baseEtag)\""
+            headers["If-Match"] = "\"\(expectedEtag)\""
         }
 
-        let uploadOptions = NKRequestOptions(customHeader: headers, queue: .global(qos: .utility))
-
-        let (_, etag, date, size, error) = await upload(
-            fileLocatedAt: newContents.path,
-            toRemotePath: remotePath,
-            usingRemoteInterface: remoteInterface,
-            withAccount: account,
-            inChunksSized: forcedChunkSize,
-            forItemWithIdentifier: ocId,
-            dbManager: dbManager,
-            creationDate: newCreationDate,
-            modificationDate: newContentModificationDate,
-            options: uploadOptions,
-            log: logger.log,
-            requestHandler: { progress.setHandlersFromAfRequest($0) },
-            taskHandler: { task in
-                if let domain {
-                    NSFileProviderManager(for: domain)?.register(
-                        task,
-                        forItemWithIdentifier: self.itemIdentifier,
-                        completionHandler: { _ in }
-                    )
+        func performUpload(to uploadPath: String, headers: [String: String], uploadIdentifier: String) async -> UploadOutcome {
+            let (_, etag, date, size, error) = await upload(
+                fileLocatedAt: newContents.path,
+                toRemotePath: uploadPath,
+                usingRemoteInterface: remoteInterface,
+                withAccount: account,
+                inChunksSized: forcedChunkSize,
+                forItemWithIdentifier: uploadIdentifier,
+                dbManager: dbManager,
+                creationDate: newCreationDate,
+                modificationDate: newContentModificationDate,
+                options: NKRequestOptions(customHeader: headers, queue: .global(qos: .utility)),
+                log: logger.log,
+                requestHandler: { progress.setHandlersFromAfRequest($0) },
+                taskHandler: { task in
+                    if let domain {
+                        NSFileProviderManager(for: domain)?.register(
+                            task,
+                            forItemWithIdentifier: self.itemIdentifier,
+                            completionHandler: { _ in }
+                        )
+                    }
+                },
+                progressHandler: { uploadProgress in
+                    // Only the byte counts: copying the whole state would also clear the file details Finder uses.
+                    progress.totalUnitCount = uploadProgress.totalUnitCount
+                    progress.completedUnitCount = uploadProgress.completedUnitCount
                 }
-            },
-            progressHandler: { uploadProgress in
-                // Only the byte counts: copying the whole state would also clear the file details Finder uses.
-                progress.totalUnitCount = uploadProgress.totalUnitCount
-                progress.completedUnitCount = uploadProgress.completedUnitCount
+            )
+            return UploadOutcome(etag: etag, date: date, size: size, error: error)
+        }
+
+        var outcome = isKnownConflict
+            ? UploadOutcome(error: NKError(statusCode: 412, fallbackDescription: "The file changed on the server."))
+            : await performUpload(to: remotePath, headers: headers, uploadIdentifier: ocId)
+
+        if sentIfMatch || isKnownConflict, outcome.error.isPreconditionFailedError, !nativeFailOnConflict {
+            logger.info("The file on the server is not the version that was edited.", [.item: itemIdentifier, .name: filename])
+            let resolution = await resolveUploadConflict(
+                localFile: newContents,
+                remotePath: remotePath,
+                metadata: metadata,
+                editsPresentedVersion: editsPresentedVersion && !isKnownConflict,
+                modificationDate: newContentModificationDate,
+                domain: domain,
+                progress: progress,
+                dbManager: dbManager,
+                upload: performUpload
+            )
+            switch resolution {
+                case let .uploaded(newOutcome):
+                    outcome = newOutcome
+
+                case let .savedAsCopy(item):
+                    progress.completedUnitCount = progress.totalUnitCount
+                    await LockedUploadRetry.shared.uploadSucceeded(ocId: ocId)
+                    return (item, nil)
+
+                case let .failed(error):
+                    logger.error("Could not settle the conflict with the server's version.", [.item: itemIdentifier, .name: filename, .error: error])
+                    progress.completedUnitCount = progress.totalUnitCount
+                    metadata.chunkUploadId = dbManager.itemMetadata(ocId: ocId)?.chunkUploadId
+                    metadata.status = Status.uploadError.rawValue
+                    metadata.sessionError = error.localizedDescription
+                    dbManager.addItemMetadata(metadata)
+                    signalWorkingSet(domain: domain)
+                    return (nil, error)
             }
-        )
+        }
+        let (etag, date, size, error) = (outcome.etag, outcome.date, outcome.size, outcome.error)
         // Also after an error or cancellation, so the system's global upload progress doesn't stay short for good.
         progress.completedUnitCount = progress.totalUnitCount
 
@@ -424,37 +467,16 @@ public extension Item {
                 """
             )
 
-            // We sent `If-Match`, so a 412 here means the server copy diverged
-            // from the version this edit was based on — a genuine content conflict,
-            // not merely a stale lock. Do NOT commit the rejected upload. Clear any
-            // lock token, drop the row into an error state, and re-enumerate so the
+            // The app asked to handle conflicts itself. Do not commit the rejected upload; re-enumerate so the
             // server's newer version is fetched.
-            if sentIfMatch, error.isPreconditionFailedError {
-                logger.error("Upload rejected: server version changed since last sync (If-Match precondition failed).", [.item: itemIdentifier, .name: filename])
+            if nativeFailOnConflict, sentIfMatch || isKnownConflict, error.isPreconditionFailedError, #available(macOS 26.0, *) {
+                logger.error("Upload rejected: the file changed on the server since the last sync.", [.item: itemIdentifier, .name: filename])
                 metadata.lockToken = nil
                 metadata.status = Status.uploadError.rawValue
                 metadata.sessionError = error.errorDescription
                 dbManager.addItemMetadata(metadata)
-                if let domain, let manager = NSFileProviderManager(for: domain) {
-                    Task {
-                        try? await manager.signalEnumerator(for: .workingSet)
-                    }
-                }
-
-                // macOS 26+: hand the system the dedicated conflict error so it
-                // creates a conflict copy and both versions survive.
-                if nativeFailOnConflict, #available(macOS 26.0, *) {
-                    return (nil, NSFileProviderError(.localVersionConflictingWithServer))
-                }
-
-                // Older systems have no conflict-copy contract. Return a transient
-                // error (NSCocoaErrorDomain, outside the resolvable NSFileProviderError
-                // set) so the system re-drives the modification after the
-                // re-enumeration above has refreshed our base etag — turning a silent
-                // overwrite into a visible sync round-trip.
-                return (nil, NSError(domain: NSCocoaErrorDomain, code: NSFileWriteUnknownError, userInfo: [
-                    NSLocalizedDescriptionKey: "Upload rejected: the file changed on the server since it was last synced."
-                ]))
+                signalWorkingSet(domain: domain)
+                return (nil, NSFileProviderError(.localVersionConflictingWithServer))
             }
 
             if error.isLockedError {

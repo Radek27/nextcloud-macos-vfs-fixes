@@ -412,7 +412,8 @@ struct NextcloudKitChunkUploadTransport: ChunkUploadTransport {
         let result = await kit.moveFileOrFolderAsync(
             serverUrlFileNameSource: sourceUrl,
             serverUrlFileNameDestination: destinationUrl,
-            overwrite: true,
+            // NextcloudKit sets the `Overwrite` header itself, from this parameter.
+            overwrite: options.customHeader?["Overwrite"] != "F",
             account: account,
             options: options
         )
