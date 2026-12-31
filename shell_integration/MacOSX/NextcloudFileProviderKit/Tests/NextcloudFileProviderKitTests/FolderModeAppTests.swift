@@ -193,6 +193,30 @@ final class FolderModeAppTests: NextcloudFileProviderKitTestCase {
         XCTAssertFalse(Self.dbManager.isAppHeldAsPackage(ocId: app.itemIdentifier.rawValue))
     }
 
+    func testAppTheSystemAsksTheContentsOfIsHandedBackAsPackage() async throws {
+        let (app, _, _, _) = try await createApp()
+        await FolderModeManifestWriter.shared.flush()
+        XCTAssertEqual(app.contentType, .folder)
+
+        // Only packages are fetched as a whole, so the system holds this app as one, from an older build.
+        let (url, fetched, error) = await app.fetchContents(dbManager: Self.dbManager)
+
+        XCTAssertNil(error)
+        let item = try XCTUnwrap(fetched)
+        XCTAssertTrue(item.contentType.conforms(to: .applicationBundle), "As a folder the system refuses it, with everything it saves at the same time")
+        XCTAssertNotEqual(item.itemVersion.contentVersion, Data(Item.plainFolderContentVersion.utf8))
+        let contents = try XCTUnwrap(url)
+        defer { try? FileManager.default.removeItem(at: contents) }
+        XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: contents.appendingPathComponent("Contents/Current").path), "run")
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: contents.appendingPathComponent("Contents/run").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: contents.appendingPathComponent(BundleManifest.fileName).path))
+
+        // Later replies about it, such as a listing, must agree.
+        let stored = try XCTUnwrap(Self.dbManager.itemMetadata(app.itemIdentifier))
+        let relisted = Item(metadata: stored, parentItemIdentifier: .rootContainer, account: Self.account, remoteInterface: remoteInterface, dbManager: Self.dbManager, displayFileActions: false, remoteSupportsTrash: true, log: FileProviderLogMock())
+        XCTAssertTrue(relisted.contentType.conforms(to: .applicationBundle))
+    }
+
     private func makeNote(_ name: String, extra: Bool = false) throws -> URL {
         let note = directory.appendingPathComponent(name)
         try FileManager.default.createDirectory(at: note, withIntermediateDirectories: true)

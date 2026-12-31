@@ -5,7 +5,8 @@ import RealmSwift
 
 ///
 /// An app the system holds as a package rather than as a plain folder, because it reached this device whole (see
-/// ``BundleSync``). It must keep being presented as a package, or the system refuses the item.
+/// ``BundleSync``), or because an older build presented it as one, which shows when the system asks for its contents. It
+/// must keep being presented as a package, or the system refuses the item.
 ///
 /// The record is kept apart from the item metadata, which listings of the server rewrite.
 ///

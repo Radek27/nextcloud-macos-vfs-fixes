@@ -81,6 +81,12 @@ public extension Item {
                             withIntermediateDirectories: true,
                             attributes: nil
                         )
+                    } else if let target = metadata.symlinkTarget {
+                        // A link inside an app is not on the server, the listing took it from the app's manifest.
+                        try? FileManager.default.removeItem(atPath: childLocalPath)
+                        try FileManager.default.createSymbolicLink(atPath: childLocalPath, withDestinationPath: target)
+                        progress.completedUnitCount += 1
+                        continue
                     } else {
                         let identifier = NSFileProviderItemIdentifier(metadata.ocId)
 
@@ -108,6 +114,10 @@ public extension Item {
                             throw error.fileProviderError(
                                 handlingNoSuchItemErrorUsingItemIdentifier: itemIdentifier
                             ) ?? NSFileProviderError(.cannotSynchronize)
+                        }
+
+                        if metadata.isExecutable {
+                            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: childLocalPath)
                         }
 
                         // The system confirms this download only later, so hold the row against
@@ -198,6 +208,14 @@ public extension Item {
                 return (nil, self, NSFileProviderError(.cannotSynchronize))
             }
             return (linkURL, self, nil)
+        }
+
+        // The system lists a folder and asks for the contents of packages only. So it holds this app as a package, from
+        // before apps synced as folders. Handing it back as a folder is refused ("itemKindMismatch"), and the system then
+        // drops the results of other items it was saving at the same time, such as finished uploads.
+        if metadata.directory, BundleSync.isEnabled, BundleSync.isFolderModeAppName(filename), !dbManager.isAppHeldAsPackage(ocId: ocId) {
+            logger.info("The system holds an app as a package, presenting it as one from now on.", [.item: itemIdentifier, .name: filename])
+            dbManager.markAppAsPackage(ocId: ocId)
         }
 
         let serverUrlFileName = metadata.remotePath()
