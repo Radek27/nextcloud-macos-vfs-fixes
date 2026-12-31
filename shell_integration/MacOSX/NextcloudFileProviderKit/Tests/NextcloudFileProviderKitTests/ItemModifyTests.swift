@@ -1004,7 +1004,8 @@ final class ItemModifyTests: NextcloudFileProviderKitTestCase {
     }
 
     func testMovePreservesStateWhenDestinationLookupFails() async throws {
-        try await assertMove(destinationLookup: .status(404), expected: .failure(.cannotSynchronize))
+        // The source is looked up too, as it may have been moved on the server, but it is still there.
+        try await assertMove(destinationLookup: .status(404), sourceLookup: .listing("source-id"), expected: .failure(.cannotSynchronize))
     }
 
     func testMovePreservesStateWhenDestinationIdentityIsUnusable() async throws {

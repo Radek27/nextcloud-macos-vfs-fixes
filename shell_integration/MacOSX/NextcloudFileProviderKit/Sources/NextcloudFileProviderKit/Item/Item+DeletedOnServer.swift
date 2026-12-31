@@ -53,16 +53,8 @@ extension Item {
         let missingItems = [metadata] + missingFolders.compactMap {
             dbManager.itemMetadata(account: account.ncKitAccount, locatedAtRemoteUrl: $0)
         }
-        for fileId in missingItems.compactMap(\.serverFileId) {
-            let (file, error) = await remoteInterface.file(withFileId: fileId, account: account)
-            guard error == .success else {
-                logger.error("Could not search the server for a missing item.", [.item: itemIdentifier, .error: error])
-                return .failed(Self.retryableConflictError(error.errorDescription))
-            }
-            if let file {
-                logger.info("The item or its folder was moved on the server.", [.item: itemIdentifier, .url: file.serverUrl + "/" + file.fileName])
-                return .moved
-            }
+        if let recovery = await searchServer(for: missingItems) {
+            return recovery
         }
 
         for folder in missingFolders.reversed() {
@@ -82,6 +74,50 @@ extension Item {
             }
         }
         return .ready
+    }
+
+    /// Search items missing at their known paths by their file identifiers.
+    ///
+    /// - Returns: `.moved` if one of them is somewhere else, `.failed` if that could not be found out, `nil` if all are gone.
+    private func searchServer(for missingItems: [SendableItemMetadata]) async -> DeletionRecovery? {
+        for fileId in missingItems.compactMap(\.serverFileId) {
+            let (file, error) = await remoteInterface.file(withFileId: fileId, account: account)
+            guard error == .success else {
+                logger.error("Could not search the server for a missing item.", [.item: itemIdentifier, .error: error])
+                return .failed(Self.retryableConflictError(error.errorDescription))
+            }
+            if let file {
+                logger.info("The item or its folder was moved on the server.", [.item: itemIdentifier, .url: file.serverUrl + "/" + file.fileName])
+                return .moved
+            }
+        }
+        return nil
+    }
+
+    ///
+    /// The error for a refused rename or move of an item that is somewhere else on the server.
+    ///
+    /// - Returns: An error for which the system tries again, `nil` if the item is still at `path` or was deleted.
+    ///
+    func errorIfMovedOnServer(from path: String, domain: NSFileProviderDomain?) async -> Error? {
+        switch await Self.lookUpServerFile(at: path, account: account, remoteInterface: remoteInterface, logger: logger) {
+            case .missing:
+                break
+            case .found, .folder:
+                return nil
+            case let .failed(error):
+                return error
+        }
+
+        switch await searchServer(for: [metadata]) {
+            case .moved:
+                Self.signalWorkingSet(domain: domain)
+                return Self.movedOnServerError
+            case let .failed(error):
+                return error
+            case .ready, .notDeleted, nil:
+                return nil
+        }
     }
 
     ///

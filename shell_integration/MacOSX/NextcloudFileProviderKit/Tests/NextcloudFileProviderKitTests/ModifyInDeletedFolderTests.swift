@@ -572,4 +572,85 @@ final class ModifyInDeletedFolderTests: NextcloudFileProviderKitTestCase {
         XCTAssertEqual((error as? NSFileProviderError)?.code, .noSuchItem)
         XCTAssertTrue(rootItem.children.isEmpty)
     }
+
+    /// The first try fails, and the one after a scan has learned the folder's new name renames the item there.
+    func testRenameAloneInAFolderRenamedOnTheServerIsRetriedThere() async throws {
+        let folder = add("folder", to: rootItem, directory: true)
+        let items = [(add("a.txt", to: folder), "b.txt"), (add("P.rtfd", to: folder, directory: true), "Q.rtfd"), (add("sub", to: folder, directory: true), "sub2")]
+        try await moveOnServer(folder, to: "renamed")
+
+        for (item, name) in items {
+            let (_, error) = try await modify(item, in: "id-folder", named: name)
+            XCTAssertEqual(error?.domain, NSCocoaErrorDomain, name)
+        }
+
+        try await scan(rootItem)
+        for (item, name) in items {
+            let (result, error) = try await modify(item, in: "id-folder", named: name)
+            XCTAssertNil(error, name)
+            XCTAssertEqual(result?.filename, name)
+        }
+        XCTAssertEqual(rootItem.children.map(\.name), ["renamed"])
+        XCTAssertEqual(Set(folder.children.map(\.name)), ["b.txt", "Q.rtfd", "sub2"])
+    }
+
+    /// The folder is still there, so the server answers 404, or 412 with a lock token.
+    func testRenameAloneOfAFileMovedOnTheServerIsRetriedThere() async throws {
+        let target = add("target", to: rootItem, directory: true)
+        for (name, lockToken) in [("a", nil), ("b", "token")] {
+            let file = add(name + ".txt", to: rootItem)
+            var row = try XCTUnwrap(Self.dbManager.itemMetadata(ocId: file.identifier))
+            row.lockToken = lockToken
+            Self.dbManager.addItemMetadata(row)
+            try await moveOnServer(file, to: "target/\(name).txt")
+
+            let (_, error) = try await modify(file, in: root, named: name + "2.txt")
+            XCTAssertEqual(error?.domain, NSCocoaErrorDomain, name)
+
+            try await scan(target)
+            let (_, retryError) = try await modify(file, in: "id-target", named: name + "2.txt")
+            XCTAssertNil(retryError, name)
+            XCTAssertNotNil(onServer("target/\(name)2.txt"), name)
+        }
+        XCTAssertEqual(rootItem.children.map(\.name), ["target"])
+    }
+
+    func testMoveOutOfAFolderRenamedOnTheServerIsRetried() async throws {
+        let target = add("target", to: rootItem, directory: true)
+        let folder = add("folder", to: rootItem, directory: true)
+        let file = add("a.txt", to: folder)
+        try await moveOnServer(folder, to: "renamed")
+
+        let (_, error) = try await modify(file, in: "id-folder", to: "id-target")
+        XCTAssertEqual(error?.domain, NSCocoaErrorDomain)
+
+        try await scan(rootItem)
+        let (_, retryError) = try await modify(file, in: "id-folder", to: "id-target")
+        XCTAssertNil(retryError)
+        XCTAssertEqual(target.children.map(\.name), ["a.txt"])
+        XCTAssertTrue(folder.children.isEmpty)
+    }
+
+    /// Trying again would never succeed, and nothing is lost: the next scan reports the deletion.
+    func testRenameAloneInADeletedFolderIsNotRetried() async throws {
+        let folder = add("folder", to: rootItem, directory: true)
+        let file = add("a.txt", to: folder)
+        rootItem.children = []
+
+        let (_, error) = try await modify(file, in: "id-folder", named: "b.txt")
+
+        XCTAssertEqual((error as? NSFileProviderError)?.code, .cannotSynchronize)
+        XCTAssertTrue(rootItem.children.isEmpty)
+    }
+
+    /// Whether the file was deleted or moved is not known then, so it must not be reported as missing.
+    func testRenameAloneIsRetriedWhenTheSearchFails() async throws {
+        let file = add("a.txt", to: rootItem)
+        rootItem.children = []
+        remoteInterface.fileSearchError = NKError(statusCode: 500, fallbackDescription: "Error")
+
+        let (_, error) = try await modify(file, in: root, named: "b.txt")
+
+        XCTAssertEqual(error?.domain, NSCocoaErrorDomain)
+    }
 }

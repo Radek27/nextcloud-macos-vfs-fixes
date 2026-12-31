@@ -123,6 +123,7 @@ public extension Item {
                         to: newRemotePath,
                         newFileName: newFileName,
                         newParentItemRemotePath: newParentItemRemotePath,
+                        domain: domain,
                         progress: progress,
                         dbManager: dbManager
                     )
@@ -150,6 +151,9 @@ public extension Item {
                     "Could not move the item.",
                     [.item: itemIdentifier, .url: newRemotePath, .error: moveError]
                 )
+                if isGoneFromServer, let movedError = await errorIfMovedOnServer(from: oldRemotePath, domain: domain) {
+                    return (nil, movedError)
+                }
                 if newParentItemIdentifier != parentItemIdentifier {
                     return await (nil, Self.errorForRefusedPlacement(
                         moveError,
@@ -199,6 +203,7 @@ public extension Item {
         to destinationPath: String,
         newFileName: String,
         newParentItemRemotePath: String,
+        domain: NSFileProviderDomain?,
         progress: Progress,
         dbManager: FilesDatabaseManager
     ) async throws -> SendableItemMetadata {
@@ -261,7 +266,8 @@ public extension Item {
 
         guard let destinationId = try await identifier(at: destinationPath) else {
             logger.error("The move destination was missing during recovery.", [.item: itemIdentifier, .url: destinationPath])
-            throw NSFileProviderError(.cannotSynchronize)
+            // With a lock token the server also answers 412 when the source is missing.
+            throw await errorIfMovedOnServer(from: sourcePath, domain: domain) ?? NSFileProviderError(.cannotSynchronize)
         }
         let sourceId = try await identifier(at: sourcePath)
         let ocId = itemIdentifier.rawValue
