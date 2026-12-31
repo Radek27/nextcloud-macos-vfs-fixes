@@ -97,10 +97,16 @@ extension Item {
         let log = modified.logger.log
 
         if !modified.metadata.directory, !modified.isFolderModeLink {
-            let isExecutable = if changedFields.contains(.fileSystemFlags) || changedFields.contains(.contents), let flags = itemTarget.fileSystemFlags ?? nil {
+            // Only a change of the flags themselves may take the bit away: with new contents the system can
+            // describe an executable file without it.
+            let flags = itemTarget.fileSystemFlags ?? nil
+            let isExecutable = if changedFields.contains(.fileSystemFlags), let flags {
                 flags.contains(.userExecutable)
             } else {
-                previous.isExecutable
+                previous.isExecutable || (changedFields.contains(.contents) && flags?.contains(.userExecutable) == true)
+            }
+            if previous.isExecutable, flags?.contains(.userExecutable) != true {
+                modified.logger.info("The system describes an executable file as not executable. Changed fields: \(changedFields.rawValue), executable from now on: \(isExecutable).", [.item: modified.itemIdentifier, .name: modified.filename])
             }
             if var stored = dbManager.itemMetadata(ocId: modified.metadata.ocId), stored.isExecutable != isExecutable {
                 stored.isExecutable = isExecutable

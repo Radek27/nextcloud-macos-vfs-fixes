@@ -422,4 +422,17 @@ final class FolderModeAppTests: NextcloudFileProviderKitTestCase {
         await FolderModeManifestWriter.shared.flush()
         XCTAssertNil(try serverManifest().entries["Contents/run"])
     }
+
+    func testNewContentsKeepTheExecutableBit() async throws {
+        let (_, contents, run, _) = try await createApp()
+        await FolderModeManifestWriter.shared.flush()
+        let previous = try XCTUnwrap(Self.dbManager.itemMetadata(run.itemIdentifier))
+        XCTAssertTrue(previous.isExecutable)
+
+        let target = Template("run", parent: contents.itemIdentifier, type: .unixExecutable, flags: [.userReadable, .userWritable])
+        let changed = await Item.completeFolderModeChange(previous: previous, modified: run, itemTarget: target, changedFields: [.contents, .contentModificationDate], dbManager: Self.dbManager)
+        XCTAssertTrue(changed.fileSystemFlags.contains(.userExecutable))
+        await FolderModeManifestWriter.shared.flush()
+        XCTAssertNotNil(try serverManifest().entries["Contents/run"])
+    }
 }
