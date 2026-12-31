@@ -90,6 +90,10 @@ public extension Item {
             let lockToken = token.hasPrefix("opaquelocktoken:") ? token : "opaquelocktoken:\(token)"
             moveHeaders["If"] = "<\(oldRemotePath.urlEncoded ?? oldRemotePath)> (<\(lockToken)>)"
         }
+        // Until the database has the new location, a working-set scan must not take the item for deleted.
+        let moveToken = dbManager.itemMoveActivity.begin(sourcePath: oldRemotePath)
+        defer { dbManager.itemMoveActivity.finish(moveToken) }
+
         let (_, _, moveError) = await remoteInterface.move(
             remotePathSource: oldRemotePath,
             remotePathDestination: newRemotePath,

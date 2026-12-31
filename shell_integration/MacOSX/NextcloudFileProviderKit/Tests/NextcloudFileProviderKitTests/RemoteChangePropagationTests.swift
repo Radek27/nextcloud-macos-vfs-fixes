@@ -1204,6 +1204,106 @@ final class RemoteChangePropagationTests: NextcloudFileProviderKitTestCase {
         XCTAssertEqual(Self.dbManager.itemMetadata(ocId: file.identifier)?.serverUrl, Self.account.davFilesUrl + "/A")
     }
 
+    // MARK: - Folders renamed during the scan
+
+    /// A visited folder `old` holding the downloaded file `f.txt` and the visited folder `sub` with the downloaded
+    /// file `g.txt`. The first read of `old` renames it to `new` on the mock server before it is answered.
+    private func scanWhileFolderIsRenamed(
+        deletingNestedFile: Bool = false, onRename: @escaping @Sendable (_ folderId: String) -> Void
+    ) async throws -> (observer: MockChangeObserver, items: [MockRemoteItem], nestedFile: MockRemoteItem) {
+        let folder = makeFolder(name: "old", parent: rootItem, etag: "old-v1")
+        let file = makeFile(name: "f.txt", parent: folder, etag: "f-v1")
+        let sub = makeFolder(name: "sub", parent: folder, etag: "sub-v1")
+        let nestedFile = makeFile(name: "g.txt", parent: sub, etag: "g-v1")
+        seed(folder, visitedDirectory: true)
+        seed(file, downloaded: true)
+        seed(sub, visitedDirectory: true)
+        seed(nestedFile, downloaded: true)
+
+        let items = [folder, file, sub, nestedFile]
+        let oldPath = folder.remotePath
+        let newPath = rootItem.remotePath + "/new"
+        let remoteInterface = MockRemoteInterface(account: Self.account, rootItem: rootItem)
+        remoteInterface.enumerateCallHandler = { remotePath, _, _, _, _, _, _, _ in
+            guard remotePath.hasSuffix("/old"), folder.name == "old" else { return }
+
+            folder.name = "new"
+            for item in items {
+                item.remotePath = newPath + item.remotePath.dropFirst(oldPath.count)
+            }
+            if deletingNestedFile {
+                sub.children.removeAll()
+            }
+            onRename(folder.identifier)
+        }
+
+        return try await (runWorkingSetChanges(remoteInterface), items, nestedFile)
+    }
+
+    /// The scan reads items at the paths they had when it started. A rename meanwhile makes all of them 404, which
+    /// was taken for a deletion, so the system removed the downloaded files of the renamed folder.
+    func testFolderRenamedDuringTheScanIsNotDeleted() async throws {
+        let db = Self.dbManager.ncDatabase(); debugPrint(db)
+        let dbManager = Self.dbManager
+
+        let (observer, items, _) = try await scanWhileFolderIsRenamed { folderId in
+            _ = dbManager.renameDirectoryAndPropagateToChildren(ocId: folderId, newServerUrl: Self.account.davFilesUrl, newFileName: "new")
+        }
+
+        XCTAssertNil(observer.error)
+        XCTAssertEqual(observer.deletedItemIdentifiers.map(\.rawValue), [])
+        for item in items {
+            let row = try XCTUnwrap(dbManager.itemMetadata(ocId: item.identifier))
+            XCTAssertFalse(row.deleted, "\(item.name) must be kept.")
+            XCTAssertEqual(row.remotePath(), item.remotePath)
+        }
+        XCTAssertNotEqual(observer.finishes.last?.anchor.rawValue, Enumerator.syncAnchor(at: anchorDate).rawValue, "The scan is complete.")
+    }
+
+    func testFileDeletedOnTheServerInAFolderRenamedDuringTheScanIsDeleted() async throws {
+        let db = Self.dbManager.ncDatabase(); debugPrint(db)
+        let dbManager = Self.dbManager
+
+        let (observer, _, nestedFile) = try await scanWhileFolderIsRenamed(deletingNestedFile: true) { folderId in
+            _ = dbManager.renameDirectoryAndPropagateToChildren(ocId: folderId, newServerUrl: Self.account.davFilesUrl, newFileName: "new")
+        }
+
+        XCTAssertNil(observer.error)
+        XCTAssertEqual(observer.deletedItemIdentifiers.map(\.rawValue), [nestedFile.identifier])
+    }
+
+    /// The server has completed the move, but the database does not have the new location yet.
+    func testFolderStillBeingMovedIsNotDeleted() async throws {
+        let db = Self.dbManager.ncDatabase(); debugPrint(db)
+        let dbManager = Self.dbManager
+        let moveToken = dbManager.itemMoveActivity.begin(sourcePath: Self.account.davFilesUrl + "/old")
+        defer { dbManager.itemMoveActivity.finish(moveToken) }
+
+        let (observer, items, _) = try await scanWhileFolderIsRenamed { _ in }
+
+        XCTAssertNil(observer.error)
+        XCTAssertEqual(observer.deletedItemIdentifiers.map(\.rawValue), [])
+        for item in items {
+            XCTAssertEqual(dbManager.itemMetadata(ocId: item.identifier)?.deleted, false, "\(item.name) must be kept.")
+        }
+        XCTAssertEqual(observer.finishes.last?.anchor.rawValue, Enumerator.syncAnchor(at: anchorDate).rawValue, "The items must be checked again.")
+    }
+
+    func testFolderTrashedDuringTheScanKeepsItsTrashLocation() async throws {
+        let db = Self.dbManager.ncDatabase(); debugPrint(db)
+        let dbManager = Self.dbManager
+
+        let (observer, items, _) = try await scanWhileFolderIsRenamed { folderId in
+            _ = dbManager.renameDirectoryAndPropagateToChildren(ocId: folderId, newServerUrl: Self.account.trashUrl, newFileName: "old")
+        }
+
+        XCTAssertNil(observer.error)
+        XCTAssertEqual(observer.deletedItemIdentifiers.map(\.rawValue), [])
+        for item in items {
+            XCTAssertEqual(dbManager.itemMetadata(ocId: item.identifier)?.isTrashed, true, "\(item.name) must stay in the trash.")
+        }
+    }
+
     // MARK: - Folders deleted on the server
 
     /// A visited folder `parent` holding the visited folder `gone`, which holds the downloaded file `f.txt` and the

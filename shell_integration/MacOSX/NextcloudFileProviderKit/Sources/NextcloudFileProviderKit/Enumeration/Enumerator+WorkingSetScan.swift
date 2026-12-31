@@ -263,7 +263,50 @@ extension Enumerator {
         // Items a successful read listed, which exist on the server whatever their own read at an older path returned.
         var listedOcIds = Set<String>()
 
-        while let waveDepth = scanQueue.keys.min() {
+        // Items missing at the path they were read at. The paths are from the start of the scan, so an item or a folder
+        // above it may have been moved or renamed since.
+        var notFoundItems = [SendableItemMetadata]()
+
+        /// Decide what the 404s collected so far mean: queue items which have another location by now to be read
+        /// there, and take the others for deleted.
+        func resolveNotFoundItems() {
+            // Before looking up the rows: a move finished by now has its new location in the database.
+            let runningMoveSources = dbManager.itemMoveActivity.runningSourcePaths
+
+            for item in notFoundItems where !listedOcIds.contains(item.ocId) {
+                let path = item.remotePath()
+
+                if runningMoveSources.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) {
+                    logger.info("Item not found on the server is being moved; checking it in the next scan.", [.item: item.ocId, .url: path])
+                    hadReadFailure = true
+                    failedItemIds.insert(item.ocId)
+                    failedPaths.append(path.precomposedStringWithCanonicalMapping)
+                    continue
+                }
+
+                guard let current = dbManager.itemMetadata(ocId: item.ocId), !current.deleted, current.remotePath() != path else {
+                    accumulatedDeletions.append(item)
+                    continue
+                }
+
+                // Like at the start of the scan, neither trashed items nor the contents of packages are read.
+                guard !current.isTrashed, !isInsidePackage(current) else { continue }
+
+                logger.info("Item not found on the server was moved during the scan; checking its new location.", [.item: item.ocId, .url: current.remotePath()])
+                scannedItemIds.remove(item.ocId)
+                scanQueue[remotePathDepth(current), default: []].append(current)
+            }
+
+            notFoundItems.removeAll()
+        }
+
+        while true {
+            if scanQueue.isEmpty {
+                resolveNotFoundItems()
+            }
+
+            guard let waveDepth = scanQueue.keys.min() else { break }
+
             let wave = scanQueue.removeValue(forKey: waveDepth) ?? []
 
             let toRead = wave.filter { candidate in
@@ -289,7 +332,7 @@ extension Enumerator {
                 let changes = readResult.changes ?? ChangeSet()
 
                 if readResult.error?.errorCode == 404 {
-                    accumulatedDeletions.append(itemToScan)
+                    notFoundItems.append(itemToScan)
                     scannedItemIds.insert(itemToScan.ocId)
                     // Children are not marked deleted here — they may have moved with their parent.
                     logger.debug("Parent returned 404; children will be checked individually.", [.url: itemRemoteUrl])
