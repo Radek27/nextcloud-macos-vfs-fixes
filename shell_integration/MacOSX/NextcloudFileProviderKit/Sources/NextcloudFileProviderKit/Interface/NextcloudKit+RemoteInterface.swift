@@ -28,6 +28,11 @@ extension NextcloudKit: RemoteInterface {
         setup(delegate: delegate)
     }
 
+    public func file(withFileId fileId: String, account: Account) async -> (file: NKFile?, error: NKError) {
+        let (_, file, _, error) = await getFileFromFileIdAsync(fileId: fileId, account: account.ncKitAccount)
+        return (file, error)
+    }
+
     public func createFolder(
         remotePath: String,
         account: Account,

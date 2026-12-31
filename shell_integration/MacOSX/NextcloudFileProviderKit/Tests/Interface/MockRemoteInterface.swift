@@ -681,6 +681,12 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
     /// The remote paths `markAsBundle` was called with, in order.
     public var markAsBundleCalls: [String] = []
 
+    /// The answers to the next folder creations, which fail with them in order.
+    public var createFolderErrors: [NKError] = []
+
+    /// The answer to a search by file identifier, if it is to fail.
+    public var fileSearchError: NKError?
+
     /// Handler to track enumerate calls
     public var enumerateCallHandler: ((String, EnumerateDepth, Bool, [String], Data?, Account, NKRequestOptions, @escaping (URLSessionTask) -> Void) -> Void)?
 
@@ -819,6 +825,10 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
         options _: NKRequestOptions = .init(),
         taskHandler _: @escaping (URLSessionTask) -> Void = { _ in }
     ) async -> (account: String, ocId: String?, date: NSDate?, error: NKError) {
+        if !createFolderErrors.isEmpty {
+            return (account.ncKitAccount, nil, nil, createFolderErrors.removeFirst())
+        }
+
         var itemName: String
         do {
             itemName = try name(from: remotePath)
@@ -1169,6 +1179,11 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
             return (account.ncKitAccount, nil, .urlError)
         }
 
+        // Like the server: "The destination node is not found".
+        guard isTrashing || isRestoreFromTrash || parentItem(path: remotePathDestination, account: account) != nil else {
+            return (account.ncKitAccount, nil, NKError(statusCode: 409, fallbackDescription: "Conflict"))
+        }
+
         if rejectsMoveOntoExistingName, !overwrite, !isTrashing, !isRestoreFromTrash,
            let destinationName = try? name(from: remotePathDestination),
            parentItem(path: remotePathDestination, account: account)?.children.contains(where: { $0.name == destinationName && $0 !== sourceItem }) == true
@@ -1292,6 +1307,21 @@ public class MockRemoteInterface: RemoteInterface, @unchecked Sendable {
         }
 
         return (account.ncKitAccount, nil, .success)
+    }
+
+    public func file(withFileId fileId: String, account _: Account) async -> (file: NKFile?, error: NKError) {
+        if let fileSearchError {
+            return (nil, fileSearchError)
+        }
+        var pending = rootItem?.children ?? []
+        while let item = pending.popLast() {
+            let file = item.toNKFile()
+            if file.fileId == fileId {
+                return (file, .success)
+            }
+            pending += item.children
+        }
+        return (nil, .success)
     }
 
     public func markAsBundle(remotePath: String, account: Account, options _: NKRequestOptions) async -> NKError {

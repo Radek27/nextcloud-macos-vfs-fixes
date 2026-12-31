@@ -133,6 +133,17 @@ public extension Item {
                     "Could not move the item.",
                     [.item: itemIdentifier, .url: newRemotePath, .error: moveError]
                 )
+                if newParentItemIdentifier != parentItemIdentifier {
+                    return await (nil, Self.errorForRefusedPlacement(
+                        moveError,
+                        remotePath: newRemotePath,
+                        parentItemIdentifier: newParentItemIdentifier,
+                        account: account,
+                        remoteInterface: remoteInterface,
+                        dbManager: dbManager,
+                        logger: logger
+                    ))
+                }
                 return await (nil, moveError.fileProviderError(
                     handlingCollisionAgainstItemInRemotePath: newRemotePath,
                     dbManager: dbManager,
@@ -416,6 +427,17 @@ public extension Item {
             return UploadOutcome(etag: etag, date: date, size: size, error: error)
         }
 
+        /// Record a failure the system tries again later.
+        func retryLater(_ error: Error) -> (Item?, Error?) {
+            progress.completedUnitCount = progress.totalUnitCount
+            metadata.chunkUploadId = dbManager.itemMetadata(ocId: ocId)?.chunkUploadId
+            metadata.status = Status.uploadError.rawValue
+            metadata.sessionError = error.localizedDescription
+            dbManager.addItemMetadata(metadata)
+            Self.signalWorkingSet(domain: domain)
+            return (nil, error)
+        }
+
         var outcome = isKnownConflict
             ? UploadOutcome(error: NKError(statusCode: 412, fallbackDescription: "The file changed on the server."))
             : await performUpload(to: remotePath, headers: headers, uploadIdentifier: ocId)
@@ -454,15 +476,32 @@ public extension Item {
 
                 case let .failed(error):
                     logger.error("Could not settle the conflict with the server's version.", [.item: itemIdentifier, .name: filename, .error: error])
-                    progress.completedUnitCount = progress.totalUnitCount
-                    metadata.chunkUploadId = dbManager.itemMetadata(ocId: ocId)?.chunkUploadId
-                    metadata.status = Status.uploadError.rawValue
-                    metadata.sessionError = error.localizedDescription
-                    dbManager.addItemMetadata(metadata)
-                    Self.signalWorkingSet(domain: domain)
-                    return (nil, error)
+                    return retryLater(error)
             }
         }
+
+        if outcome.error.isNotFoundError || outcome.error.isConflictError {
+            switch await prepareUploadAfterDeletion(to: remotePath, dbManager: dbManager) {
+                case .ready:
+                    // The precondition keeps a file that appears there meanwhile.
+                    outcome = await performUpload(to: remotePath, headers: ["If-None-Match": "*"], uploadIdentifier: ocId)
+                    if outcome.error.isPreconditionFailedError {
+                        return retryLater(Self.retryableConflictError("Upload rejected: the file appeared on the server again."))
+                    }
+                    if outcome.error == .success {
+                        // The folders created again have new identifiers.
+                        Self.signalWorkingSet(domain: domain)
+                    }
+
+                case .notDeleted:
+                    break
+
+                case let .failed(error):
+                    logger.error("Could not restore the deleted folder of the edited file.", [.item: itemIdentifier, .name: filename, .error: error])
+                    return retryLater(error)
+            }
+        }
+
         let (etag, date, size, error) = (outcome.etag, outcome.date, outcome.size, outcome.error)
         // Also after an error or cancellation, so the system's global upload progress doesn't stay short for good.
         progress.completedUnitCount = progress.totalUnitCount
@@ -741,7 +780,7 @@ public extension Item {
                 logger.error("Not modifying item, could not find metadata for target parentItemIdentifier \"\(newParentItemIdentifier.rawValue)\"!", [.item: modifiedItem])
                 return (
                     nil,
-                    NSError.fileProviderErrorForNonExistentItem(withIdentifier: itemIdentifier)
+                    NSError.fileProviderErrorForNonExistentItem(withIdentifier: newParentItemIdentifier)
                 )
             }
 
@@ -969,7 +1008,7 @@ public extension Item {
                     NSFileProviderManager(for: domain)?.register(task, forItemWithIdentifier: bundleItemIdentifier, completionHandler: { _ in })
                 }
             }
-            let outcome = await BundleSync.uploadChanges(
+            var outcome = await BundleSync.uploadChanges(
                 bundleAt: newContents,
                 to: newServerUrlFileName,
                 itemIdentifier: bundleItemIdentifier.rawValue,
@@ -981,6 +1020,36 @@ public extension Item {
                 taskHandler: registerTask,
                 log: logger.log
             )
+            // Deleted on the server while it was edited here: the edit wins, as for a file.
+            if outcome.error.isNotFoundError || outcome.error.isConflictError {
+                switch await modifiedItem.prepareUploadAfterDeletion(to: newServerUrlFileName, dbManager: dbManager) {
+                    case .ready:
+                        let uploadError = await BundleSync.uploadNew(
+                            bundleAt: newContents,
+                            to: newServerUrlFileName,
+                            itemIdentifier: bundleItemIdentifier.rawValue,
+                            account: account,
+                            remoteInterface: remoteInterface,
+                            dbManager: dbManager,
+                            progress: progress,
+                            taskHandler: registerTask,
+                            log: logger.log
+                        )
+                        outcome = BundleSync.Outcome(error: uploadError)
+                        if uploadError == .success {
+                            // The folders created again have new identifiers.
+                            Self.signalWorkingSet(domain: domain)
+                        }
+
+                    case .notDeleted:
+                        break
+
+                    case let .failed(error):
+                        progress.completedUnitCount = progress.totalUnitCount
+                        logger.error("Could not restore the deleted folder of the edited bundle.", [.item: modifiedItem, .error: error])
+                        return (nil, error)
+                }
+            }
             let copyError: (any Error)? = if outcome.isConflict {
                 await BundleSync.uploadConflictCopy(
                     bundleAt: newContents,
@@ -1001,6 +1070,11 @@ public extension Item {
 
             guard outcome.error == .success else {
                 logger.error("Could not upload bundle changes.", [.item: modifiedItem, .error: outcome.error])
+                // The system would delete the edited bundle if it was reported as missing.
+                guard !outcome.error.isNotFoundError else {
+                    Self.signalWorkingSet(domain: domain)
+                    return (nil, NSFileProviderError(.cannotSynchronize))
+                }
                 return (nil, outcome.error.fileProviderError ?? NSFileProviderError(.cannotSynchronize))
             }
             if let copyError {

@@ -104,6 +104,10 @@ public struct TestableRemoteInterface: RemoteInterface, @unchecked Sendable {
         .invalidResponseError
     }
 
+    public func file(withFileId _: String, account _: Account) async -> (file: NKFile?, error: NKError) {
+        (nil, .invalidResponseError)
+    }
+
     public func downloadAsync(
         serverUrlFileName _: Any,
         fileNameLocalPath _: String,

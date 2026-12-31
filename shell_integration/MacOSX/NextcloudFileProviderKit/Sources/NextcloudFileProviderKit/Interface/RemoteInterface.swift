@@ -96,6 +96,13 @@ public protocol RemoteInterface: Sendable {
     ///
     func markAsBundle(remotePath: String, account: Account, options: NKRequestOptions) async -> NKError
 
+    ///
+    /// Find a file or folder by its numeric server identifier, wherever the user has it. Trashed items are not found.
+    ///
+    /// - Returns: No file and `.success` when there is none.
+    ///
+    func file(withFileId fileId: String, account: Account) async -> (file: NKFile?, error: NKError)
+
     func downloadAsync(
         serverUrlFileName: Any,
         fileNameLocalPath: String,

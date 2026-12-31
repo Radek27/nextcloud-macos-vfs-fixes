@@ -9,13 +9,13 @@ import UniformTypeIdentifiers
 
 public extension Item {
     ///
-    /// The error to report when the server refused to create an item.
+    /// The error to report when the server refused to create an item in a folder, or to move one there.
     ///
     /// For a parent folder missing on the server the system expects "no such item" and then creates the folder again,
-    /// followed by the item. The server answers 404 to a file and 409 to a folder there, but both can have other
-    /// causes, so the parent is looked up. Any other error for it would leave the item on this Mac only, for good.
+    /// followed by the item. The server answers 404 to a new file and 409 to a new folder or a move there, but both can
+    /// have other causes, so the parent is looked up. Any other error for it would leave the item on this Mac only, for good.
     ///
-    private static func creationError(
+    internal static func errorForRefusedPlacement(
         _ error: NKError,
         remotePath: String,
         parentItemIdentifier: NSFileProviderItemIdentifier,
@@ -123,7 +123,7 @@ public extension Item {
                     \(createError.errorDescription)
                 """
             )
-            return await (nil, Self.creationError(
+            return await (nil, Self.errorForRefusedPlacement(
                 createError,
                 remotePath: remotePath,
                 parentItemIdentifier: parentItemIdentifier,
@@ -322,7 +322,7 @@ public extension Item {
                 await InsufficientQuotaReporter.reportSummary(domainIdentifier: domain?.identifier, appProxy: appProxy, log: log)
             }
 
-            return await (nil, Self.creationError(error, remotePath: remotePath, parentItemIdentifier: itemTemplate.parentItemIdentifier, account: account, remoteInterface: remoteInterface, dbManager: dbManager, logger: logger) ?? NSFileProviderError(.cannotSynchronize))
+            return await (nil, Self.errorForRefusedPlacement(error, remotePath: remotePath, parentItemIdentifier: itemTemplate.parentItemIdentifier, account: account, remoteInterface: remoteInterface, dbManager: dbManager, logger: logger) ?? NSFileProviderError(.cannotSynchronize))
         }
 
         // Re-arm the per-domain dedup so a future quota event can surface a fresh summary.
@@ -473,7 +473,7 @@ public extension Item {
 
         guard outcome.error == .success else {
             logger.error("Could not upload bundle.", [.name: itemTemplate.filename, .error: outcome.error])
-            return await (nil, Self.creationError(
+            return await (nil, Self.errorForRefusedPlacement(
                 outcome.error,
                 remotePath: remotePath,
                 parentItemIdentifier: parentItemIdentifier,
