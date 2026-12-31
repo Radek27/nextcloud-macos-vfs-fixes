@@ -55,15 +55,7 @@ extension Item {
             showHiddenFiles: true,
             account: account.ncKitAccount,
             options: .init(),
-            taskHandler: { task in
-                if let domain {
-                    NSFileProviderManager(for: domain)?.register(
-                        task,
-                        forItemWithIdentifier: modifiedItem.itemIdentifier,
-                        completionHandler: { _ in }
-                    )
-                }
-            }
+            taskHandler: { _ in }
         )
 
         guard error == .success else {
@@ -116,15 +108,7 @@ extension Item {
             requestBody: nil,
             account: account,
             options: .init(),
-            taskHandler: { task in
-                if let domain {
-                    NSFileProviderManager(for: domain)?.register(
-                        task,
-                        forItemWithIdentifier: modifiedItem.itemIdentifier,
-                        completionHandler: { _ in }
-                    )
-                }
-            }
+            taskHandler: { _ in }
         )
 
         guard childError == .success else {

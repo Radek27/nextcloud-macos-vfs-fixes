@@ -210,8 +210,6 @@ extension Enumerator {
         sourceMetadata: SendableItemMetadata? = nil,
         remoteInterface: RemoteInterface,
         dbManager: FilesDatabaseManager,
-        domain: NSFileProviderDomain? = nil,
-        enumeratedItemIdentifier: NSFileProviderItemIdentifier? = nil,
         depth: EnumerateDepth = .targetAndDirectChildren,
         log: any FileProviderLogging
     ) async -> RemoteReadResult {
@@ -258,15 +256,7 @@ extension Enumerator {
             requestBody: BundleSync.isEnabled ? BundleMark.propfindBody : nil,
             account: account,
             options: options,
-            taskHandler: { task in
-                if let domain, let enumeratedItemIdentifier {
-                    NSFileProviderManager(for: domain)?.register(
-                        task,
-                        forItemWithIdentifier: enumeratedItemIdentifier,
-                        completionHandler: { _ in }
-                    )
-                }
-            }
+            taskHandler: { _ in }
         )
 
         ServerReachability.shared.record(error, account: account.ncKitAccount)

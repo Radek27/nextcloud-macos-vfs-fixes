@@ -5,6 +5,20 @@ import Alamofire
 import Foundation
 
 extension Progress {
+    ///
+    /// Mark the operation as ended, whether it succeeded or failed.
+    ///
+    /// Finder can go on showing the progress of an item's operation when it never completes, e.g. for a created folder
+    /// or a move, which have no bytes to count.
+    ///
+    func finish() {
+        if totalUnitCount <= 0 {
+            totalUnitCount = 1
+        }
+
+        completedUnitCount = totalUnitCount
+    }
+
     func setHandlersFromAfRequest(_ request: Request) {
         cancellationHandler = { request.cancel() }
         pausingHandler = { request.suspend() }

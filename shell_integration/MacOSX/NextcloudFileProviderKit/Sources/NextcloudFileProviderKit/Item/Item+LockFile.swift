@@ -9,19 +9,11 @@ extension Item {
     ///
     /// Shared capability assertion before dispatching (un)lock requests to the server.
     ///
-    private static func assertRequiredCapabilities(domain: NSFileProviderDomain?, itemIdentifier: NSFileProviderItemIdentifier, account: Account, remoteInterface: RemoteInterface, logger: FileProviderLogger) async -> Bool {
+    private static func assertRequiredCapabilities(account: Account, remoteInterface: RemoteInterface, logger: FileProviderLogger) async -> Bool {
         let (_, capabilities, _, capabilitiesError) = await remoteInterface.currentCapabilities(
             account: account,
             options: .init(),
-            taskHandler: { task in
-                if let domain {
-                    NSFileProviderManager(for: domain)?.register(
-                        task,
-                        forItemWithIdentifier: itemIdentifier,
-                        completionHandler: { _ in }
-                    )
-                }
-            }
+            taskHandler: { _ in }
         )
 
         guard capabilitiesError == .success else {
@@ -51,7 +43,7 @@ extension Item {
     ///     - parentItemIdentifier: Passed through as received from the file provider framework.
     ///     - parentItemRemotePath: Passed through as received from the file provider framework.
     ///     - progress: Passed through as received from the file provider framework.
-    ///     - domain: File provider domain with which the background network task should be associated with.
+    ///     - domain: File provider domain to notify when the locked file turns out to have changed on the server.
     ///     - account: The Nextcloud account to use for interaction with the server.
     ///     - remoteInterface: The server API abstraction to use for calls.
     ///     - dbManager: The database manager to use for managing metadata.
@@ -72,7 +64,7 @@ extension Item {
         let logger = FileProviderLogger(category: "Item", log: log)
         progress.totalUnitCount = 1
 
-        guard await assertRequiredCapabilities(domain: domain, itemIdentifier: itemTemplate.itemIdentifier, account: account, remoteInterface: remoteInterface, logger: logger) else {
+        guard await assertRequiredCapabilities(account: account, remoteInterface: remoteInterface, logger: logger) else {
             logger.debug("Excluding lock file from synchronizing due to lack of server-side locking capability.", [.item: itemTemplate.itemIdentifier, .name: itemTemplate.filename])
             return (nil, NSFileProviderError(.excludedFromSync))
         }
@@ -121,15 +113,7 @@ extension Item {
         var errorToReturn: Error?
 
         do {
-            let lock = try await remoteInterface.lockUnlockFile(serverUrlFileName: targetFileRemotePath, type: .token, shouldLock: true, account: account, options: .init(), taskHandler: { task in
-                if let domain {
-                    NSFileProviderManager(for: domain)?.register(
-                        task,
-                        forItemWithIdentifier: itemTemplate.itemIdentifier,
-                        completionHandler: { _ in }
-                    )
-                }
-            })
+            let lock = try await remoteInterface.lockUnlockFile(serverUrlFileName: targetFileRemotePath, type: .token, shouldLock: true, account: account, options: .init(), taskHandler: { _ in })
 
             if let lock {
                 logger.info("Locked file and received lock, will update target item.", [.name: targetFileName, .lock: lock])
@@ -289,7 +273,7 @@ extension Item {
         // server lacks the locking capability or the guarded document cannot be determined.
         dbManager.deleteItemMetadata(ocId: metadata.ocId)
 
-        guard await Self.assertRequiredCapabilities(domain: domain, itemIdentifier: itemIdentifier, account: account, remoteInterface: remoteInterface, logger: logger) else {
+        guard await Self.assertRequiredCapabilities(account: account, remoteInterface: remoteInterface, logger: logger) else {
             logger.info("Server does not support locking; removed local lock metadata without contacting the server.", [.name: metadata.fileName])
             return nil
         }
@@ -316,15 +300,7 @@ extension Item {
                 shouldLock: false,
                 account: account,
                 options: .init(),
-                taskHandler: { task in
-                    if let domain {
-                        NSFileProviderManager(for: domain)?.register(
-                            task,
-                            forItemWithIdentifier: self.itemIdentifier,
-                            completionHandler: { _ in }
-                        )
-                    }
-                }
+                taskHandler: { _ in }
             )
 
             if let lock {

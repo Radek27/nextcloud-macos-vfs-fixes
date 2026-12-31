@@ -46,7 +46,7 @@ public extension Item {
         // `Enumerator.readServerUrl` (see `readServerUrl`'s trailing branch)
         // because it can produce extreme server load on large subtrees.
         if metadata.directory, keepDownloaded {
-            try await enumerateSubtreeBreadthFirst(domain: domain)
+            try await enumerateSubtreeBreadthFirst()
         }
 
         try await signalKeepDownloaded(keepDownloaded: keepDownloaded, identifier: itemIdentifier, isDirectory: metadata.directory, isDownloaded: isDownloaded, manager: manager)
@@ -254,7 +254,7 @@ public extension Item {
     /// top-level target is propagated — the user explicitly asked to pin this
     /// item, so it must succeed there.
     ///
-    private func enumerateSubtreeBreadthFirst(domain: NSFileProviderDomain) async throws {
+    private func enumerateSubtreeBreadthFirst() async throws {
         var remoteDirectories = [metadata]
         var isTopLevel = true
 
@@ -268,8 +268,6 @@ public extension Item {
                 sourceMetadata: directory,
                 remoteInterface: remoteInterface,
                 dbManager: dbManager,
-                domain: domain,
-                enumeratedItemIdentifier: itemIdentifier,
                 log: logger.log
             )
 

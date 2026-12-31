@@ -373,7 +373,7 @@ public extension Item {
         return (localPath, fpItem, nil)
     }
 
-    func fetchThumbnail(size: CGSize, domain: NSFileProviderDomain? = nil) async -> (Data?, Error?) {
+    func fetchThumbnail(size: CGSize, domain _: NSFileProviderDomain? = nil) async -> (Data?, Error?) {
         guard let thumbnailUrl = metadata.thumbnailUrl(size: size) else {
             logger.debug("Unknown thumbnail URL.", [.item: itemIdentifier, .name: filename])
             return (nil, NSError.fileProviderErrorForNonExistentItem(withIdentifier: itemIdentifier))
@@ -382,15 +382,7 @@ public extension Item {
         logger.debug("Fetching thumbnail.", [.name: filename, .url: thumbnailUrl])
 
         let (_, data, error) = await remoteInterface.downloadThumbnail(
-            url: thumbnailUrl, account: account, options: .init(), taskHandler: { task in
-                if let domain {
-                    NSFileProviderManager(for: domain)?.register(
-                        task,
-                        forItemWithIdentifier: self.itemIdentifier,
-                        completionHandler: { _ in }
-                    )
-                }
-            }
+            url: thumbnailUrl, account: account, options: .init(), taskHandler: { _ in }
         )
 
         if error != .success {

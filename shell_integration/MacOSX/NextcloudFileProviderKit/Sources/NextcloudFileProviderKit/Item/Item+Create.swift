@@ -53,7 +53,6 @@ public extension Item {
         remotePath: String,
         parentItemIdentifier: NSFileProviderItemIdentifier,
         parentKeepDownloaded: Bool,
-        domain: NSFileProviderDomain? = nil,
         account: Account,
         remoteInterface: RemoteInterface,
         progress _: Progress,
@@ -85,15 +84,7 @@ public extension Item {
         // processing didUpdate renames. If it does not, wrapping rename propagation in an
         // NSFileCoordinator coordinated write would notify registered presenters.
         let (_, _, _, createError) = await remoteInterface.createFolder(
-            remotePath: remotePath, account: account, options: .init(), taskHandler: { task in
-                if let domain, let itemTemplate {
-                    NSFileProviderManager(for: domain)?.register(
-                        task,
-                        forItemWithIdentifier: itemTemplate.itemIdentifier,
-                        completionHandler: { _ in }
-                    )
-                }
-            }
+            remotePath: remotePath, account: account, options: .init(), taskHandler: { _ in }
         )
 
         // 405: something already has this name. A folder there is used as the created one, like the classic sync
@@ -143,15 +134,7 @@ public extension Item {
             requestBody: nil,
             account: account,
             options: .init(),
-            taskHandler: { task in
-                if let domain, let itemTemplate {
-                    NSFileProviderManager(for: domain)?.register(
-                        task,
-                        forItemWithIdentifier: itemTemplate.itemIdentifier,
-                        completionHandler: { _ in }
-                    )
-                }
-            }
+            taskHandler: { _ in }
         )
 
         guard readError == .success else {
@@ -795,7 +778,6 @@ public extension Item {
                 remotePath: newServerUrlFileName,
                 parentItemIdentifier: parentItemIdentifier,
                 parentKeepDownloaded: parentKeepDownloaded,
-                domain: domain,
                 account: account,
                 remoteInterface: remoteInterface,
                 progress: progress,

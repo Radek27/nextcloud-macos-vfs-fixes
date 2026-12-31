@@ -89,7 +89,7 @@ public extension Item {
         let isTrashbinPurge = !trashing && metadata.serverUrl.hasPrefix(account.trashUrl)
         var usedAuthoritativeTrashbinPath = false
         if isTrashbinPurge {
-            switch await resolveTrashbinItemRemotePath(domain: domain) {
+            switch await resolveTrashbinItemRemotePath() {
                 case let .resolved(resolvedUrl):
                     serverFileNameUrl = resolvedUrl
                     usedAuthoritativeTrashbinPath = true
@@ -115,15 +115,7 @@ public extension Item {
             remotePath: serverFileNameUrl,
             account: account,
             options: .init(),
-            taskHandler: { task in
-                if let domain {
-                    NSFileProviderManager(for: domain)?.register(
-                        task,
-                        forItemWithIdentifier: self.itemIdentifier,
-                        completionHandler: { _ in }
-                    )
-                }
-            }
+            taskHandler: { _ in }
         )
 
         guard error == .success else {
@@ -245,27 +237,16 @@ public extension Item {
     /// ``Item/trash(_:account:dbManager:domain:log:)``) yields the real on-server name.
     ///
     /// The listing holds only the items directly in the trash, so an item inside a trashed folder is found through that folder.
-    private func resolveTrashbinItemRemotePath(
-        domain: NSFileProviderDomain?
-    ) async -> TrashbinItemRemotePathResolution {
+    private func resolveTrashbinItemRemotePath() async -> TrashbinItemRemotePathResolution {
         let account = account
         let remoteInterface = remoteInterface
-        let itemIdentifier = itemIdentifier
         let fetch: @Sendable () async -> [NKTrash]? = {
             let (_, items, _, error) = await remoteInterface.listingTrashAsync(
                 filename: nil,
                 showHiddenFiles: true,
                 account: account.ncKitAccount,
                 options: .init(),
-                taskHandler: { task in
-                    if let domain {
-                        NSFileProviderManager(for: domain)?.register(
-                            task,
-                            forItemWithIdentifier: itemIdentifier,
-                            completionHandler: { _ in }
-                        )
-                    }
-                }
+                taskHandler: { _ in }
             )
 
             return error == .success ? (items ?? []) : nil

@@ -140,23 +140,12 @@ extension Enumerator {
                 return
             }
 
-            let domain = domain
-            let enumeratedItemIdentifier = enumeratedItemIdentifier
-
             let (_, trashedItems, _, trashReadError) = await remoteInterface.listingTrashAsync(
                 filename: nil,
                 showHiddenFiles: true,
                 account: account.ncKitAccount,
                 options: .init(),
-                taskHandler: { task in
-                    if let domain {
-                        NSFileProviderManager(for: domain)?.register(
-                            task,
-                            forItemWithIdentifier: enumeratedItemIdentifier,
-                            completionHandler: { _ in }
-                        )
-                    }
-                }
+                taskHandler: { _ in }
             )
 
             guard trashReadError == .success else {

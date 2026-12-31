@@ -16,7 +16,6 @@ public extension Item {
     }
 
     private func deleteRemoteItem(
-        domain: NSFileProviderDomain?,
         dbManager: FilesDatabaseManager
     ) async -> RemoteDeletionResult {
         let remotePath = metadata.remotePath()
@@ -25,15 +24,7 @@ public extension Item {
             remotePath: remotePath,
             account: account,
             options: .init(),
-            taskHandler: { task in
-                if let domain {
-                    NSFileProviderManager(for: domain)?.register(
-                        task,
-                        forItemWithIdentifier: self.itemIdentifier,
-                        completionHandler: { _ in }
-                    )
-                }
-            }
+            taskHandler: { _ in }
         )
 
         guard error == .success || error.isNotFoundError else {
@@ -76,15 +67,6 @@ public extension Item {
         let ocId = itemIdentifier.rawValue
         let oldRemotePath = metadata.serverUrl + "/" + filename
         let newRemotePath = newParentItemRemotePath + "/" + newFileName
-        let registerTask: @Sendable (URLSessionTask) -> Void = { task in
-            if let domain {
-                NSFileProviderManager(for: domain)?.register(
-                    task,
-                    forItemWithIdentifier: self.itemIdentifier,
-                    completionHandler: { _ in }
-                )
-            }
-        }
         // A document we hold a token lock on (e.g. open in Excel/Word, which made a "~$" lock
         // file) can only be moved with that token; without it the server answers 423 Locked and
         // renaming from the app's title bar fails. Directories never carry our token lock.
@@ -103,7 +85,7 @@ public extension Item {
             overwrite: false,
             account: account,
             options: NKRequestOptions(customHeader: moveHeaders),
-            taskHandler: registerTask
+            taskHandler: { _ in }
         )
 
         func renameStoredItem() -> SendableItemMetadata? {
@@ -136,7 +118,6 @@ public extension Item {
                         to: newRemotePath,
                         newFileName: newFileName,
                         newParentItemRemotePath: newParentItemRemotePath,
-                        registerTask: registerTask,
                         progress: progress,
                         dbManager: dbManager
                     )
@@ -213,7 +194,6 @@ public extension Item {
         to destinationPath: String,
         newFileName: String,
         newParentItemRemotePath: String,
-        registerTask: @Sendable @escaping (URLSessionTask) -> Void,
         progress: Progress,
         dbManager: FilesDatabaseManager
     ) async throws -> SendableItemMetadata {
@@ -241,7 +221,6 @@ public extension Item {
                     if progress.isCancelled {
                         task.cancel()
                     }
-                    registerTask(task)
                 }
             )
             try checkCancellation()
@@ -848,7 +827,7 @@ public extension Item {
 
             let hasRemoteCounterpart = modifiedItem.isUploaded || !modifiedItem.metadata.etag.isEmpty
             if hasRemoteCounterpart, !modifiedItem.metadata.isTrashed {
-                switch await modifiedItem.deleteRemoteItem(domain: domain, dbManager: dbManager) {
+                switch await modifiedItem.deleteRemoteItem(dbManager: dbManager) {
                     case .success:
                         if let domain, let destinationRelativePath {
                             ItemExclusionReporter.report(

@@ -233,12 +233,14 @@ import OSLog
                 ncAccount = try await awaitAccount()
             } catch {
                 logger.error("Not fetching item because account was never set up.", [.item: identifier])
+                progress.finish()
                 completionHandler(nil, NSFileProviderError(.notAuthenticated))
                 return
             }
 
             guard let dbManager else {
                 logger.debug("Not fetching item because database is unavailable.", [.item: identifier])
+                progress.finish()
                 completionHandler(nil, NSFileProviderError(.notAuthenticated))
                 return
             }
@@ -252,9 +254,10 @@ import OSLog
                     includeDeleted: false,
                     log: log
                 )
-                progress.completedUnitCount = 1
+                progress.finish()
                 completionHandler(item, nil)
             } catch {
+                progress.finish()
                 completionHandler(nil, error)
             }
         }
@@ -288,6 +291,7 @@ import OSLog
             } catch {
                 logger.error("Not fetching contents for item because account was never set up.", [.item: itemIdentifier])
                 endActionWaitingForSetup(actionId)
+                progress.finish()
                 completionHandler(nil, nil, NSFileProviderError(.notAuthenticated))
                 return
             }
@@ -296,6 +300,7 @@ import OSLog
                 logger.debug("Not fetching contents for item because database is unavailable.", [.item: itemIdentifier])
                 endActionWaitingForSetup(actionId)
                 // Retried once the setup signals that `.notAuthenticated` is resolved, unlike `.cannotSynchronize`.
+                progress.finish()
                 completionHandler(nil, nil, NSFileProviderError(.notAuthenticated))
                 return
             }
@@ -311,6 +316,7 @@ import OSLog
                 )
             } catch {
                 logger.error("Could not resolve the item to fetch its contents.", [.item: itemIdentifier, .error: error])
+                progress.finish()
                 completionHandler(nil, nil, error)
                 insertErrorAction(actionId)
                 return
@@ -322,6 +328,7 @@ import OSLog
                 removeSyncAction(actionId)
                 // Makes the system learn the current version, which it can then ask for.
                 signalEnumerator { _ in }
+                progress.finish()
                 completionHandler(nil, nil, NSFileProviderError(.versionNoLongerAvailable))
                 return
             }
@@ -340,10 +347,12 @@ import OSLog
 
             if cancelledByApp, error != nil {
                 logger.info("Download cancelled from the app.", [.item: itemIdentifier])
+                progress.finish()
                 completionHandler(nil, nil, cancelledTransferError())
                 return
             }
 
+            progress.finish()
             completionHandler(localUrl, updatedItem, error)
         }
 
@@ -423,6 +432,7 @@ import OSLog
                 // Cancelled because the user paused synchronization: not a failure, the system asks again after resuming.
                 logger.info("Upload cancelled from the app.", [.item: itemTemplate.itemIdentifier])
                 removeSyncAction(actionId)
+                progress.finish()
                 completionHandler(nil, [], false, cancelledTransferError())
                 return
             }
@@ -453,6 +463,7 @@ import OSLog
 
             logger.debug("Calling item creation completion handler.", [.item: item?.itemIdentifier, .name: item?.filename, .error: error])
 
+            progress.finish()
             completionHandler(
                 item ?? itemTemplate,
                 NSFileProviderItemFields(),
@@ -532,6 +543,7 @@ import OSLog
                     operation: changedFields.contains(.contents) ? .modifyContents : .modifyMetadata,
                     error: error
                 )
+                progress.finish()
                 completionHandler(item, [], false, error)
                 return
             }
@@ -581,6 +593,7 @@ import OSLog
                 // Cancelled because the user paused synchronization: not a failure, the system asks again after resuming.
                 logger.info("Upload cancelled from the app.", [.item: identifier])
                 removeSyncAction(actionId)
+                progress.finish()
                 completionHandler(nil, [], false, cancelledTransferError())
                 return
             }
@@ -613,6 +626,7 @@ import OSLog
             }
 
             logger.debug("Calling item modification completion handler.", [.item: item.itemIdentifier, .name: item.filename, .error: error])
+            progress.finish()
             completionHandler(modifiedItem ?? item, [], modifiedItem?.shouldFetchContent ?? false, error)
         }
 
